@@ -42,10 +42,28 @@ def _admin_usernames(session: Session) -> set[str]:
     names = {get_settings().local_admin_username}
     names.update(
         session.scalars(
-            select(LocalUser.username).where(LocalUser.is_global_admin.is_(True))
+            select(UserIdentity.username).where(UserIdentity.is_global_admin.is_(True))
         ).all()
     )
     return names
+
+
+def _active_admin_count(session: Session, admins: set[str] | None = None) -> int:
+    admin_names = _admin_usernames(session) if admins is None else admins
+    if not admin_names:
+        return 0
+    return len(
+        session.scalars(
+            select(UserIdentity.id).where(
+                UserIdentity.username.in_(admin_names),
+                UserIdentity.is_active.is_(True),
+            )
+        ).all()
+    )
+
+
+def _is_row_global_admin(row: UserIdentity, admins: set[str]) -> bool:
+    return bool(row.is_global_admin or row.username in admins)
 
 
 def _revoke_user_sessions(session: Session, username: str) -> None:
@@ -81,7 +99,7 @@ def list_users(request: Request, session: Session = Depends(get_db)) -> list[dic
             "username": row.username,
             "auth_source": row.auth_source,
             "is_active": bool(row.is_active),
-            "is_global_admin": row.username in admins,
+            "is_global_admin": _is_row_global_admin(row, admins),
             "first_login_at": row.first_login_at.isoformat() if row.first_login_at else None,
             "last_login_at": row.last_login_at.isoformat() if row.last_login_at else None,
             "local_user_id": local_ids.get(row.username),
@@ -98,48 +116,80 @@ def update_user_identity(
     session: Session = Depends(get_db),
 ) -> dict:
     actor = require(request, "manage_roles")
+    if body.is_active is None and body.is_global_admin is None:
+        raise HTTPException(status_code=422, detail="no user updates supplied")
     row = identity(session, username)
     if row is None:
         raise HTTPException(status_code=404, detail="user not found")
-    if not body.is_active:
+
+    settings = get_settings()
+    admins = _admin_usernames(session)
+    was_admin = _is_row_global_admin(row, admins)
+    was_active = bool(row.is_active)
+
+    if body.is_global_admin is False:
+        if username == settings.local_admin_username:
+            raise HTTPException(
+                status_code=409,
+                detail="cannot demote the built-in local admin",
+            )
+        if was_admin and was_active and _active_admin_count(session, admins) <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="cannot demote the last active global admin",
+            )
+
+    if body.is_active is False:
         if username == actor.username:
             raise HTTPException(
                 status_code=409,
                 detail="cannot disable the signed-in account",
             )
-        admins = _admin_usernames(session)
-        if username in admins and row.is_active:
-            active = session.scalars(
-                select(UserIdentity).where(
-                    UserIdentity.username.in_(admins),
-                    UserIdentity.is_active.is_(True),
-                )
-            ).all()
-            if len(active) <= 1:
-                raise HTTPException(
-                    status_code=409,
-                    detail="cannot disable the last active global admin",
-                )
-        row.is_active = False
-        _revoke_user_sessions(session, username)
-        action = "user_disabled"
-    else:
-        row.is_active = True
-        action = "user_enabled"
-    append_audit(
-        session,
-        actor=actor.username,
-        action=action,
-        resource_type="user",
-        resource_id=username,
-        detail={"username": username, "auth_source": row.auth_source},
-    )
-    session.commit()
-    return {
-        "username": row.username,
+        if was_admin and was_active and _active_admin_count(session, admins) <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="cannot disable the last active global admin",
+            )
+
+    # Also guard disabling and demoting simultaneously only if this was the sole admin
+    actions: list[str] = []
+    if body.is_active is not None:
+        if not body.is_active:
+            row.is_active = False
+            _revoke_user_sessions(session, username)
+            actions.append("user_disabled")
+        else:
+            row.is_active = True
+            actions.append("user_enabled")
+
+    if body.is_global_admin is not None:
+        next_admin = bool(body.is_global_admin)
+        row.is_global_admin = next_admin
+        local_user = session.scalar(
+            select(LocalUser).where(LocalUser.username == username)
+        )
+        if local_user is not None:
+            local_user.is_global_admin = next_admin
+        actions.append("user_role_updated")
+
+    session.flush()
+    detail = {
+        "username": username,
         "auth_source": row.auth_source,
         "is_active": bool(row.is_active),
+        "is_global_admin": bool(row.is_global_admin or username == settings.local_admin_username),
     }
+    for act in actions:
+        append_audit(
+            session,
+            actor=actor.username,
+            action=act,
+            resource_type="user",
+            resource_id=username,
+            detail=detail,
+        )
+    session.commit()
+    return detail
 
 
 @router.get("/local-users")
@@ -148,12 +198,16 @@ def list_local_users(
 ) -> list[dict]:
     require(request, "manage_roles")
     rows = session.scalars(select(LocalUser).order_by(LocalUser.username.asc())).all()
+    identities = {
+        row.username: bool(row.is_global_admin)
+        for row in session.scalars(select(UserIdentity)).all()
+    }
     session.commit()
     return [
         {
             "id": row.id,
             "username": row.username,
-            "is_global_admin": bool(row.is_global_admin),
+            "is_global_admin": identities.get(row.username, bool(row.is_global_admin)),
             "created_at": row.created_at.isoformat() if row.created_at else None,
         }
         for row in rows
@@ -188,9 +242,15 @@ def create_local_user(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="username already exists") from None
-    row_identity = ensure_identity(session, row.username, "local")
+    row_identity = ensure_identity(
+        session,
+        row.username,
+        "local",
+        is_global_admin=bool(body.is_global_admin),
+    )
     row_identity.auth_source = "local"
     row_identity.is_active = True
+    row_identity.is_global_admin = bool(body.is_global_admin)
     for team in teams:
         session.add(
             TeamMember(
@@ -232,10 +292,31 @@ def update_local_user(
     row = session.get(LocalUser, user_id)
     if row is None:
         raise HTTPException(status_code=404, detail="local user not found")
+    row_identity = identity(session, row.username)
+    admins = _admin_usernames(session)
+    was_admin = bool(
+        row_identity.is_global_admin if row_identity is not None else row.is_global_admin
+    )
+    was_active = bool(row_identity.is_active) if row_identity is not None else True
+    if (
+        body.is_global_admin is False
+        and was_admin
+        and was_active
+        and _active_admin_count(session, admins) <= 1
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="cannot demote the last active global admin",
+        )
     if body.password is not None:
         row.password_hash = hash_password(body.password)
     if body.is_global_admin is not None:
-        row.is_global_admin = bool(body.is_global_admin)
+        next_admin = bool(body.is_global_admin)
+        row.is_global_admin = next_admin
+        synced = ensure_identity(
+            session, row.username, "local", is_global_admin=next_admin
+        )
+        synced.is_global_admin = next_admin
     session.flush()
     append_audit(
         session,
@@ -265,9 +346,20 @@ def delete_local_user(
     if actor.local_user_id == row.id:
         raise HTTPException(status_code=409, detail="cannot delete the signed-in account")
     username = row.username
+    row_identity = identity(session, username)
+    admins = _admin_usernames(session)
+    if (
+        row_identity is not None
+        and row_identity.is_active
+        and _is_row_global_admin(row_identity, admins)
+        and _active_admin_count(session, admins) <= 1
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="cannot delete the last active global admin",
+        )
     session.delete(row)
     _revoke_user_sessions(session, username)
-    row_identity = identity(session, username)
     if row_identity is not None and row_identity.auth_source == "local":
         session.delete(row_identity)
     append_audit(
@@ -278,6 +370,4 @@ def delete_local_user(
         resource_id=str(user_id),
         detail={"username": username},
     )
-
-
     session.commit()

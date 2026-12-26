@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -11,6 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import {
+  DEFAULT_WORKSPACE_TAGLINE,
+  resolveWorkspaceName,
+  resolveWorkspaceTagline,
+} from "@/lib/appearance";
 import { useBrandIconVersion } from "@/lib/brandIcon";
 import { useSystemEnv } from "@/lib/envBadge";
 import { endSessionEnd } from "@/lib/session";
@@ -18,7 +23,6 @@ import { cn } from "@/lib/utils";
 
 const DENIAL_MESSAGES = new Map<string, string>([
   ["invalid credentials", "Username or password is incorrect"],
-  ["ldap group is not mapped", "This LDAP group has no role mapping"],
   ["ldap user is not whitelisted", "This LDAP user is not on the login whitelist"],
   ["account disabled", "This account is disabled. Ask an administrator to enable it."],
 ]);
@@ -29,6 +33,11 @@ export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
   const router = useRouter();
   const env = useSystemEnv();
   const brandIconVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
+  const workspaceName = resolveWorkspaceName(env?.workspace_name);
+  const workspaceTagline =
+    env && "workspace_tagline" in env
+      ? resolveWorkspaceTagline(env.workspace_tagline)
+      : DEFAULT_WORKSPACE_TAGLINE;
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [username, setUsername] = useState("");
@@ -94,12 +103,19 @@ export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
           <div className="mb-7 flex items-center gap-3">
             <BrandMark
               version={brandIconVersion}
+              alt={workspaceName}
               className="size-10 rounded-xl"
               textClassName="text-xs"
             />
-            <div>
-              <div className="text-sm font-semibold leading-5 text-foreground">TaskOps</div>
-              <div className="text-xs leading-4 text-fg-muted">Task control plane</div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold leading-5 text-foreground">
+                {workspaceName}
+              </div>
+              {workspaceTagline ? (
+                <div className="truncate text-xs leading-4 text-fg-muted">
+                  {workspaceTagline}
+                </div>
+              ) : null}
             </div>
             <span className="ml-auto shrink-0">
               {badge ?? <EnvBadgeView env={env} />}
@@ -109,9 +125,6 @@ export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
           <div className="rounded-xl border border-border bg-card p-6 shadow-[0_1px_2px_rgba(9,9,11,0.04),0_12px_32px_-16px_rgba(9,9,11,0.18)] sm:p-7">
             <div className="mb-6">
               <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
-              <p className="mt-1.5 text-sm leading-6 text-fg-muted">
-                Sign in with your local account or LDAP directory account. TaskOps access is assigned per task and folder.
-              </p>
             </div>
 
             <form onSubmit={(event) => void onSubmit(event)} noValidate className="space-y-4">
@@ -187,19 +200,6 @@ export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
                 Sign in
               </Button>
             </form>
-
-            <div className="mt-5 flex items-start gap-2 border-t border-border pt-4 text-xs leading-5 text-fg-muted">
-              <LockKeyhole className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                Local accounts and mapped LDAP identities can sign in. Ask an administrator for
-                TaskOps task access.
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-fg-muted">
-            <ShieldCheck className="size-3.5" aria-hidden="true" />
-            <span>Session cookies are HttpOnly and expire after 12 hours.</span>
           </div>
         </div>
       </main>

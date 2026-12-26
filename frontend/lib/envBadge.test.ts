@@ -18,6 +18,8 @@ describe("environment badge response parsing", () => {
         environment_label: "UAT",
         environment_tone,
         brand_icon_version: null,
+        workspace_name: "TaskOps",
+        workspace_tagline: "Task control plane",
       });
     }
     expect(
@@ -25,6 +27,8 @@ describe("environment badge response parsing", () => {
         environment_label: " PROD\nEU ",
         environment_tone: "red",
         brand_icon_version: "0123456789ab",
+        workspace_name: " Acme\nOps ",
+        workspace_tagline: "  Ops\tHub  ",
         secret: "hidden",
         version: "1.2.3",
       }),
@@ -32,6 +36,8 @@ describe("environment badge response parsing", () => {
       environment_label: "PROD EU",
       environment_tone: "red",
       brand_icon_version: "0123456789ab",
+      workspace_name: "Acme Ops",
+      workspace_tagline: "Ops Hub",
     });
     expect(
       readEnvBadge({

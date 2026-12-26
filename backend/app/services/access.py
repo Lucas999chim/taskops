@@ -28,8 +28,7 @@ from app.models.access import (
     TeamMember,
 )
 from app.models.dag import Dag
-from app.models.role_mapping import RoleMapping
-from app.services.rbac import Actor, choose_role
+from app.services.rbac import Actor
 from app.services.system_settings import show_builtin_examples
 
 Permission = Literal[
@@ -685,12 +684,3 @@ def provisioned_username(session: Session, username: str) -> bool:
         )
         is not None
     )
-
-
-def ldap_global_admin(session: Session, groups: Iterable[str]) -> bool:
-    """Recompute the mapped role from the current role mappings."""
-    mapped = {
-        item.ldap_group: item.role.value if hasattr(item.role, "value") else str(item.role)
-        for item in session.scalars(select(RoleMapping)).all()
-    }
-    return choose_role(list(groups), mapped) == "admin"

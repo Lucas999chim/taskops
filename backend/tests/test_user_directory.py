@@ -32,10 +32,7 @@ def _user(client, username: str) -> dict:
 
 
 def _ldap_user(client, username: str = "ldap-bob") -> None:
-    set_directory(FakeDirectory({username: ("secret", ["readers"])}))
-    assert client.post(
-        "/role-mappings", json={"ldap_group": "readers", "role": "viewer"}
-    ).status_code == 201
+    set_directory(FakeDirectory({username: ("secret", [])}))
     assert client.post("/login-whitelist", json={"username": username}).status_code == 201
     logged = _login(client, username)
     assert logged.status_code == 200, logged.text
@@ -141,27 +138,108 @@ def test_admin_cannot_disable_the_signed_in_or_only_active_admin_account(client)
     assert self_disable.status_code == 409, self_disable.text
     assert self_disable.json()["detail"] == "cannot disable the signed-in account"
 
-    set_directory(FakeDirectory({"ldap-admin": ("secret", ["admins"])}))
-    assert client.post(
-        "/role-mappings", json={"ldap_group": "admins", "role": "admin"}
-    ).status_code == 201
+    set_directory(FakeDirectory({"ldap-admin": ("secret", [])}))
     assert client.post(
         "/login-whitelist", json={"username": "ldap-admin"}
     ).status_code == 201
     boss = _login(client, "ldap-admin")
     assert boss.status_code == 200, boss.text
+    assert client.patch(
+        "/users/ldap-admin", json={"is_global_admin": True}
+    ).status_code == 200
     boss_headers = {"Authorization": f"Bearer {boss.json()['token']}"}
 
-    last_admin = client.patch(
-        "/users/local-admin", json={"is_active": False}, headers=boss_headers
+    # Built-in local admin cannot be demoted even when another admin exists.
+    demote_builtin = client.patch(
+        "/users/local-admin", json={"is_global_admin": False}, headers=boss_headers
     )
-    assert last_admin.status_code == 409, last_admin.text
-    assert last_admin.json()["detail"] == "cannot disable the last active global admin"
+    assert demote_builtin.status_code == 409, demote_builtin.text
+    assert demote_builtin.json()["detail"] == "cannot demote the built-in local admin"
+
+    # Self-disable is rejected for ldap-admin as well.
     own = client.patch(
         "/users/ldap-admin", json={"is_active": False}, headers=boss_headers
     )
     assert own.status_code == 409, own.text
     assert own.json()["detail"] == "cannot disable the signed-in account"
+
+    # Because ldap-admin is now an active global admin, disabling local-admin
+    # succeeds; once ldap-admin is the sole remaining active global admin, it
+    # cannot be demoted either.
+    disabled_builtin = client.patch(
+        "/users/local-admin", json={"is_active": False}, headers=boss_headers
+    )
+    assert disabled_builtin.status_code == 200, disabled_builtin.text
+    demote_last = client.patch(
+        "/users/ldap-admin", json={"is_global_admin": False}, headers=boss_headers
+    )
+    assert demote_last.status_code == 409, demote_last.text
+    assert demote_last.json()["detail"] == "cannot demote the last active global admin"
+
+    # Re-enable local-admin and demote ldap-admin so subsequent tests keep a
+    # single clean built-in admin.
+    assert client.patch(
+        "/users/local-admin", json={"is_active": True}, headers=boss_headers
+    ).status_code == 200
+    assert client.patch(
+        "/users/ldap-admin", json={"is_global_admin": False}, headers=boss_headers
+    ).status_code == 200
+
+
+def test_cannot_demote_the_last_active_global_admin(client):
+    user_id = create_local_user(client, "solo-admin", is_global_admin=True)
+    headers = {"Authorization": f"Bearer {_login(client, 'solo-admin').json()['token']}"}
+    with get_session_factory()() as session:
+        builtin = session.scalar(
+            select(UserIdentity).where(UserIdentity.username == "local-admin")
+        )
+        assert builtin is not None
+        builtin.is_active = False
+        session.commit()
+    try:
+        demote = client.patch(
+            "/users/solo-admin", json={"is_global_admin": False}, headers=headers
+        )
+        assert demote.status_code == 409, demote.text
+        assert demote.json()["detail"] == "cannot demote the last active global admin"
+        demote_local = client.patch(
+            f"/local-users/{user_id}", json={"is_global_admin": False}, headers=headers
+        )
+        assert demote_local.status_code == 409, demote_local.text
+        assert demote_local.json()["detail"] == "cannot demote the last active global admin"
+        delete_last = client.delete(f"/local-users/{user_id}", headers=headers)
+        assert delete_last.status_code == 409, delete_last.text
+        # Deleting self hits self-delete guard; verify last-admin disable guard
+        # directly when a different admin disables the sole active admin? No,
+        # solo-admin cannot disable itself either.
+        disable_self = client.patch(
+            "/users/solo-admin", json={"is_active": False}, headers=headers
+        )
+        assert disable_self.status_code == 409, disable_self.text
+        assert disable_self.json()["detail"] == "cannot disable the signed-in account"
+    finally:
+        with get_session_factory()() as session:
+            builtin = session.scalar(
+                select(UserIdentity).where(UserIdentity.username == "local-admin")
+            )
+            if builtin is not None:
+                builtin.is_active = True
+                session.commit()
+
+
+def test_local_user_admin_flag_stays_synced_between_endpoints(client):
+    user_id = create_local_user(client, "sync-local", is_global_admin=False)
+    assert _user(client, "sync-local")["is_global_admin"] is False
+
+    promoted = client.patch("/users/sync-local", json={"is_global_admin": True})
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["is_global_admin"] is True
+    local_rows = client.get("/local-users").json()
+    assert next(row for row in local_rows if row["id"] == user_id)["is_global_admin"] is True
+
+    demoted = client.patch(f"/local-users/{user_id}", json={"is_global_admin": False})
+    assert demoted.status_code == 200, demoted.text
+    assert _user(client, "sync-local")["is_global_admin"] is False
 
 
 def test_migration_backfills_the_directory_for_existing_local_users(client):

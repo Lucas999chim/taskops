@@ -224,8 +224,8 @@ class Settings(BaseSettings):
     # Exactly one local emergency admin. The password is hashed on first boot.
     local_admin_username: str = "admin"
     local_admin_password: str = ""
-    # Empty LDAP_URL disables directory login. Group values must match
-    # RoleMapping.ldap_group exactly. Unmapped groups are denied.
+    # Empty LDAP_URL disables directory login. Allowlisted, pre-provisioned,
+    # or already active LDAP users sign in directly without group mapping.
     ldap_url: str = ""
     ldap_base_dn: str = ""
     ldap_user_dn_template: str = "uid={username},{base}"

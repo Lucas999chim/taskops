@@ -1,7 +1,8 @@
 """LDAP bind and group read.
 
 Tests replace the directory with a double. A configured server is used only
-when LDAP_URL is set. Group values must match RoleMapping.ldap_group exactly.
+when LDAP_URL is set. Allowlisted, pre-provisioned, or existing active LDAP
+users sign in directly without group role mappings.
 """
 
 from __future__ import annotations

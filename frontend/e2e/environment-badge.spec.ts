@@ -24,12 +24,18 @@ test("environment badge and title prefix appear on login and in the header witho
     environment_label: string;
     environment_tone: string;
     brand_icon_version: string | null;
+    workspace_name: string;
+    workspace_tagline: string;
   };
   expect(Object.keys(env).sort()).toEqual([
     "brand_icon_version",
     "environment_label",
     "environment_tone",
+    "workspace_name",
+    "workspace_tagline",
   ]);
+  expect(env.workspace_name).toBe("TaskOps");
+  expect(env.workspace_tagline).toBe("Task control plane");
   expect(env.environment_label.length).toBeGreaterThan(0);
   expect(TONES).toContain(env.environment_tone);
   expect(

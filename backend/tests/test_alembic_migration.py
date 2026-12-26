@@ -130,7 +130,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -172,7 +172,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -268,7 +268,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -297,7 +297,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -369,7 +369,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -411,7 +411,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -459,7 +459,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -510,7 +510,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -555,7 +555,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
 
     assert "alert_on_failure" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert {
         "alert_on_failure",
         "alert_smtp_connection_id",
@@ -634,7 +634,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "alert_on_failure" in _columns(database, "dags")
     assert _scalar(
         database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
@@ -704,7 +704,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0008_dag_enabled_switch"
+            ).scalar_one() == "0009_users_admin_drop_mappings"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -752,7 +752,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert "variables" not in _tables(database)
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "variables" in _tables(database)
     assert {
         "id",
@@ -857,7 +857,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "variables" in _tables(database)
     assert _variable_global_index_is_partial(database)
 
@@ -909,7 +909,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert "sla_alerted_at" not in _columns(database, "runs")
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     checks = _check_constraints(database, "dags")
@@ -987,7 +987,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert _scalar(database, f"SELECT count(*) FROM runs WHERE id = {int(run_id)}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT sla_seconds FROM dags WHERE name = 'sla-existing-task'") is None
@@ -1026,7 +1026,7 @@ def test_trigger_task_parent_migration_round_trip_and_constraints(database):
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
     foreign_keys = [
         fk
@@ -1075,7 +1075,7 @@ def test_trigger_task_parent_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT count(*) FROM runs") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT trigger_depth FROM runs") == 0
     assert _scalar(database, "SELECT parent_run_id FROM runs") is None
@@ -1099,7 +1099,7 @@ def test_dag_enabled_switch_migration_round_trip_and_index(database):
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert "is_enabled" in _columns(database, "dags")
     assert "ix_dags_is_enabled" in _index_names(database, "dags")
     assert _scalar(
@@ -1130,5 +1130,84 @@ def test_dag_enabled_switch_migration_round_trip_and_index(database):
     assert _scalar(database, "SELECT count(*) FROM dags") == 2
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
     assert _scalar(database, "SELECT count(*) FROM dags WHERE is_enabled IS TRUE") == 2
+
+
+def test_users_global_admin_and_drop_role_mappings_round_trip(database):
+    _run_alembic(database, "upgrade", "0008_dag_enabled_switch")
+    assert "role_mappings" in _tables(database)
+    assert "is_global_admin" not in _columns(database, "user_identities")
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO local_users (username, password_hash, is_global_admin, created_at) "
+                    "VALUES ('mig-admin', 'hash', TRUE, now()), "
+                    "('mig-user', 'hash', FALSE, now()), "
+                    "('mig-missing-identity', 'hash', TRUE, now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO user_identities (username, auth_source, is_active) "
+                    "VALUES ('mig-admin', 'local', TRUE), ('mig-user', 'local', TRUE), "
+                    "('mig-ldap', 'ldap', TRUE)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO local_admins (username, password_hash, created_at) "
+                    "VALUES ('builtin-root', 'hash', now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO role_mappings (ldap_group, role) "
+                    "VALUES ('legacy-group', 'viewer')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    # 0008 -> 0009
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert "role_mappings" not in _tables(database)
+    assert "is_global_admin" in _columns(database, "user_identities")
+    assert _scalar(
+        database, "SELECT is_global_admin FROM user_identities WHERE username = 'mig-admin'"
+    ) is True
+    assert _scalar(
+        database, "SELECT is_global_admin FROM user_identities WHERE username = 'mig-user'"
+    ) is False
+    assert _scalar(
+        database,
+        "SELECT is_global_admin FROM user_identities WHERE username = 'mig-missing-identity'",
+    ) is True
+    assert _scalar(
+        database, "SELECT is_global_admin FROM user_identities WHERE username = 'builtin-root'"
+    ) is True
+    assert _scalar(
+        database, "SELECT is_global_admin FROM user_identities WHERE username = 'mig-ldap'"
+    ) is False
+
+    # 0009 -> 0008
+    _run_alembic(database, "downgrade", "0008_dag_enabled_switch")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0008_dag_enabled_switch"
+    assert "role_mappings" in _tables(database)
+    assert "is_global_admin" not in _columns(database, "user_identities")
+
+    # 0008 -> 0009 again
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert "role_mappings" not in _tables(database)
+    assert "is_global_admin" in _columns(database, "user_identities")
+    assert _scalar(
+        database, "SELECT is_global_admin FROM user_identities WHERE username = 'mig-admin'"
+    ) is True
+    assert _scalar(
+        database, "SELECT is_global_admin FROM user_identities WHERE username = 'builtin-root'"
+    ) is True

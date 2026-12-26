@@ -204,7 +204,7 @@ test("admin and connections tabs stay mounted with URL history and no RSC refres
   );
   await expect(rolesPanel).toBeVisible();
 
-  await page.getByRole("tab", { name: "Identities" }).click();
+  await page.getByRole("tab", { name: "Users" }).click();
   await expect(page).toHaveURL(/\/admin\?tab=users$/);
   await expect(usersPanel).toBeVisible();
   await expect(usersPanel).toHaveAttribute("data-e2e-probe", "users-original");
@@ -504,7 +504,7 @@ test("connections SMTP deep link avoids the sources fallback and repeat tab clic
   await expect(page).toHaveURL(/\/admin\?tab=teams$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/admin\?tab=users$/);
-  await expect(page.getByRole("tab", { name: "Identities" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Users" })).toHaveAttribute(
     "aria-selected",
     "true",
   );

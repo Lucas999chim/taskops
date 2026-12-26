@@ -89,20 +89,25 @@ test("admin splits into four sections and shows the one-time API secret card", a
   await page.goto("/admin");
 
   for (const label of [
-    "Identities",
+    "Users",
     "Teams",
     "Roles",
     "Folders",
-    "LDAP Mapping",
+    "Appearance",
     "API Clients",
+    "API Docs",
+    "Plugins",
     "System Health",
   ]) {
     await expect(page.getByRole("tab", { name: label })).toBeVisible();
   }
+  await expect(page.getByRole("tab", { name: "LDAP Mapping" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Identities" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Branding" })).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Identities" }).click();
-  await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Login whitelist" })).toBeVisible();
+  await page.getByRole("tab", { name: "Users" }).click();
+  await expect(page.getByRole("heading", { name: "Users directory" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toBeVisible();
 
   await page.getByRole("tab", { name: "API Clients" }).click();
   const clientName = `E2E client ${Date.now()}`;

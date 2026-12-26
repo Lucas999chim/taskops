@@ -16,6 +16,11 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.services.brand_icon import brand_icon, brand_icon_version
+from app.services.system_settings import (
+    DEFAULT_WORKSPACE_NAME,
+    DEFAULT_WORKSPACE_TAGLINE,
+    appearance_settings,
+)
 
 router = APIRouter()
 
@@ -26,20 +31,27 @@ class SystemEnvResponse(BaseModel):
     environment_label: str
     environment_tone: EnvBannerTone
     brand_icon_version: str | None = None
+    workspace_name: str = DEFAULT_WORKSPACE_NAME
+    workspace_tagline: str = DEFAULT_WORKSPACE_TAGLINE
 
 
 @router.get(
     "/system/env",
     response_model=SystemEnvResponse,
-    summary="Public environment display badge",
+    summary="Public environment display badge and workspace appearance",
 )
 def system_env(
     response: Response, session: Session = Depends(get_db)
 ) -> SystemEnvResponse:
     response.headers["Cache-Control"] = "no-store"
     payload = get_settings().env_banner()
+    appearance = appearance_settings(session)
     return SystemEnvResponse.model_validate(
-        {**payload, "brand_icon_version": brand_icon_version(session)}
+        {
+            **payload,
+            "brand_icon_version": brand_icon_version(session),
+            **appearance,
+        }
     )
 
 

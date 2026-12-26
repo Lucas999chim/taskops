@@ -14,11 +14,13 @@ export function BrandMark({
   className,
   textClassName,
   testId = "brand-mark",
+  alt = "TaskOps",
 }: {
   version: string | null;
   className?: string;
   textClassName?: string;
   testId?: string;
+  alt?: string;
 }) {
   const url = brandIconUrl(version);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export function BrandMark({
         data-testid={testId}
         data-brand-icon-version={version ?? undefined}
         src={url}
-        alt="TaskOps"
+        alt={alt}
         className={cn("size-7 shrink-0 rounded-lg object-contain shadow-sm", className)}
         onError={() => setFailedUrl(url)}
         onLoad={() => setFailedUrl(null)}

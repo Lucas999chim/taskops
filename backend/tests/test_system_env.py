@@ -131,7 +131,12 @@ def test_endpoint_returns_inferred_badge_without_authentication(
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {**expected, "brand_icon_version": None}
+    assert response.json() == {
+        **expected,
+        "brand_icon_version": None,
+        "workspace_name": "TaskOps",
+        "workspace_tagline": "Task control plane",
+    }
 
 
 def test_endpoint_honours_custom_badge_and_exposes_only_safe_metadata(
@@ -156,11 +161,15 @@ def test_endpoint_honours_custom_badge_and_exposes_only_safe_metadata(
         "environment_label": "PROD EU",
         "environment_tone": "blue",
         "brand_icon_version": None,
+        "workspace_name": "TaskOps",
+        "workspace_tagline": "Task control plane",
     }
     assert set(body) == {
         "environment_label",
         "environment_tone",
         "brand_icon_version",
+        "workspace_name",
+        "workspace_tagline",
     }
     assert body["environment_tone"] in ENV_BANNER_TONES
     serialized = response.text
@@ -192,6 +201,8 @@ def test_endpoint_falls_back_to_inferred_tone_for_unknown_override(
         "environment_label": "UAT",
         "environment_tone": "amber",
         "brand_icon_version": None,
+        "workspace_name": "TaskOps",
+        "workspace_tagline": "Task control plane",
     }
 
 
@@ -201,3 +212,77 @@ def test_endpoint_supports_public_head_probe(client) -> None:
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     assert response.content == b""
+
+
+def test_admin_updates_appearance_settings_and_system_env_reflects_immediately(client) -> None:
+    from tests.rbac_helpers import create_local_user, login
+
+    updated = client.patch(
+        "/admin/settings/appearance",
+        json={
+            "workspace_name": "  Acme\n\tOps  ",
+            "workspace_tagline": "  Internal\tautomation hub  ",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json() == {
+        "workspace_name": "Acme Ops",
+        "workspace_tagline": "Internal automation hub",
+    }
+
+    # Public /system/env returns sanitized values immediately without auth.
+    auth = client.headers.pop("Authorization", None)
+    env = client.get("/system/env")
+    assert env.status_code == 200
+    assert env.json()["workspace_name"] == "Acme Ops"
+    assert env.json()["workspace_tagline"] == "Internal automation hub"
+    if auth:
+        client.headers["Authorization"] = auth
+
+    # Audited.
+    audits = client.get("/audits", params={"action": "appearance_updated"}).json()
+    assert audits["total"] == 1
+    assert audits["items"][0]["detail"]["to"]["workspace_name"] == "Acme Ops"
+
+    # Validation limits.
+    assert (
+        client.patch("/admin/settings/appearance", json={"workspace_name": "   "}).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            "/admin/settings/appearance", json={"workspace_name": "A" * 41}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            "/admin/settings/appearance", json={"workspace_tagline": "T" * 81}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            "/admin/settings/appearance", json={"unknown_field": "x"}
+        ).status_code
+        == 422
+    )
+
+    # Empty tagline is permitted and persists cleanly.
+    cleared = client.patch(
+        "/admin/settings/appearance", json={"workspace_tagline": "   "}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json() == {"workspace_name": "Acme Ops", "workspace_tagline": ""}
+
+    # Non-admin users are forbidden.
+    create_local_user(client, "non-admin-appearance")
+    user_headers = login(client, "non-admin-appearance")
+    assert (
+        client.patch(
+            "/admin/settings/appearance",
+            json={"workspace_name": "Nope"},
+            headers=user_headers,
+        ).status_code
+        == 403
+    )

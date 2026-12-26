@@ -238,8 +238,7 @@ export function UsersPanel() {
   }
 
   async function toggleAdmin(row: UserRow, value: boolean) {
-    if (row.local_user_id === null) return;
-    const response = await apiFetch(`/local-users/${row.local_user_id}`, {
+    const response = await apiFetch(`/users/${encodeURIComponent(row.username)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ is_global_admin: value }),
@@ -248,6 +247,11 @@ export function UsersPanel() {
       message.error(explain(await readJson(response), response.status));
       return;
     }
+    message.success(
+      value
+        ? `${row.username} promoted to Global Admin`
+        : `${row.username} set to Standard user`,
+    );
     await load();
   }
 
@@ -311,21 +315,32 @@ export function UsersPanel() {
     {
       title: "Access",
       key: "access",
-      width: 170,
-      render: (_value, row) =>
-        row.is_global_admin ? (
-          row.local_user_id === null ? (
-            <Tag color="gold">Global admin</Tag>
-          ) : (
+      width: 190,
+      render: (_value, row) => {
+        const isBuiltinAdmin =
+          row.auth_source === "local" && row.local_user_id === null && row.is_global_admin;
+        if (isBuiltinAdmin) {
+          return <Tag color="gold">Global Admin</Tag>;
+        }
+        return (
+          <div className="flex items-center gap-2">
             <Switch
               aria-label={`Global admin for ${row.username}`}
               checked={row.is_global_admin}
               onChange={(checked) => void toggleAdmin(row, checked)}
             />
-          )
-        ) : (
-          <span className="text-xs text-fg-muted">Standard</span>
-        ),
+            <span
+              className={
+                row.is_global_admin
+                  ? "text-xs font-medium text-amber-700 dark:text-amber-300"
+                  : "text-xs text-fg-muted"
+              }
+            >
+              {row.is_global_admin ? "Global Admin" : "Standard user"}
+            </span>
+          </div>
+        );
+      },
     },
     {
       title: "First login",

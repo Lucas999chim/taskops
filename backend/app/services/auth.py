@@ -23,21 +23,25 @@ from app.models.auth_session import AuthSession
 from app.models.access import LocalUser
 from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
-from app.models.role_mapping import RoleMapping
 from app.models.service_account import (
     ServiceAccount,
     ServiceAccountSecret,
     ServiceToken,
 )
 from app.services.access import (
-    ldap_global_admin,
     provisioned_username,
 )
 from app.services.ldap_auth import get_directory
 from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
-from app.services.user_directory import ensure_identity, identity, is_active, touch_login
-from app.services.rbac import Actor, choose_role
+from app.services.user_directory import (
+    ensure_identity,
+    identity,
+    is_active,
+    is_user_global_admin,
+    touch_login,
+)
+from app.services.rbac import Actor
 
 logger = logging.getLogger("task_orchestrator.auth")
 
@@ -49,7 +53,6 @@ _LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
 class LoginDenial(str, enum.Enum):
     INVALID_CREDENTIALS = "invalid credentials"
     NOT_WHITELISTED = "ldap user is not whitelisted"
-    UNMAPPED_GROUP = "ldap group is not mapped"
     DISABLED = "account disabled"
 
 
@@ -104,7 +107,12 @@ def bootstrap_local_admin() -> None:
                 password_hash=hash_password(password),
             )
         )
-        ensure_identity(session, settings.local_admin_username, "local")
+        ensure_identity(
+            session,
+            settings.local_admin_username,
+            "local",
+            is_global_admin=True,
+        )
         session.commit()
     except Exception:
         session.rollback()
@@ -145,7 +153,7 @@ def authenticate(session: Session, username: str, password: str) -> Actor:
         row = session.scalar(select(LocalAdmin).where(LocalAdmin.username == username))
         if row is None or not verify_password(password, row.password_hash):
             raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
-        _complete_login(session, row.username, "local")
+        _complete_login(session, row.username, "local", is_global_admin=True)
         return Actor(
             username=row.username,
             role="admin",
@@ -162,46 +170,59 @@ def authenticate(session: Session, username: str, password: str) -> Actor:
     if local_user is not None:
         if not verify_password(password, local_user.password_hash):
             raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
-        _complete_login(session, local_user.username, "local")
+        user_row = _complete_login(
+            session,
+            local_user.username,
+            "local",
+            is_global_admin=bool(local_user.is_global_admin),
+        )
+        admin = bool(user_row.is_global_admin)
         return Actor(
             username=local_user.username,
-            role="admin" if local_user.is_global_admin else "user",
+            role="admin" if admin else "user",
             auth_source="local_user",
-            is_global_admin=bool(local_user.is_global_admin),
+            is_global_admin=admin,
             local_user_id=local_user.id,
         )
 
     groups = get_directory().authenticate(username, password)
     if groups is None:
         raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
-    # An LDAP identity may sign in when it is on the legacy whitelist or when a
-    # team/ACL pre-provisioned it before its first login.
-    if not _is_whitelisted(session, username) and not provisioned_username(
-        session, username
+    existing = identity(session, username)
+    if existing is not None and not existing.is_active:
+        raise LoginDenied(LoginDenial.DISABLED)
+    # An LDAP identity may sign in when it is on the allowlist, pre-provisioned
+    # in a team or ACL, or already an active LDAP identity in the directory.
+    if (
+        not _is_whitelisted(session, username)
+        and not provisioned_username(session, username)
+        and not (existing is not None and existing.auth_source == "ldap" and existing.is_active)
     ):
         raise LoginDenied(LoginDenial.NOT_WHITELISTED)
-    mapped = {
-        item.ldap_group: item.role.value if hasattr(item.role, "value") else str(item.role)
-        for item in session.scalars(select(RoleMapping)).all()
-    }
-    role = choose_role(groups, mapped)
-    if role is None and not provisioned_username(session, username):
-        raise LoginDenied(LoginDenial.UNMAPPED_GROUP)
-    _complete_login(session, username, "ldap")
+    user_row = _complete_login(session, username, "ldap")
+    admin = bool(user_row.is_global_admin)
     return Actor(
         username=username,
-        role="admin" if role == "admin" else "user",
+        role="admin" if admin else "user",
         auth_source="ldap",
-        is_global_admin=role == "admin",
+        is_global_admin=admin,
         ldap_groups=tuple(groups),
     )
 
 
-def _complete_login(session: Session, username: str, auth_source: str) -> None:
+def _complete_login(
+    session: Session,
+    username: str,
+    auth_source: str,
+    *,
+    is_global_admin: bool | None = None,
+):
     row = identity(session, username)
     if row is not None and not row.is_active:
         raise LoginDenied(LoginDenial.DISABLED)
-    touch_login(session, username, auth_source)
+    return touch_login(
+        session, username, auth_source, is_global_admin=is_global_admin
+    )
 
 
 def _is_whitelisted(session: Session, username: str) -> bool:
@@ -280,17 +301,23 @@ def _actor_for_session_row(session: Session, row: AuthSession) -> Actor:
         )
         if local_user is None:
             raise SessionDenied(SessionDenial.REVOKED)
+        user_row = identity(session, row.username)
+        admin = (
+            bool(user_row.is_global_admin)
+            if user_row is not None
+            else bool(local_user.is_global_admin)
+        )
         return Actor(
             username=row.username,
-            role="admin" if local_user.is_global_admin else "user",
+            role="admin" if admin else "user",
             auth_source="local_user",
             service_account_id=None,
-            is_global_admin=bool(local_user.is_global_admin),
+            is_global_admin=admin,
             local_user_id=local_user.id,
         )
     if row.auth_source == "ldap":
         groups = tuple(row.ldap_groups or ())
-        admin = ldap_global_admin(session, groups)
+        admin = is_user_global_admin(session, row.username)
         return Actor(
             username=row.username,
             role="admin" if admin else "user",

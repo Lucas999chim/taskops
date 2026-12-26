@@ -17,7 +17,6 @@ from app.database import get_session_factory
 from app.models.local_admin import LocalAdmin
 from app.services.auth import bootstrap_local_admin
 from app.services.ldap_auth import set_directory
-from app.services.rbac import choose_role
 from tests.rbac_helpers import (
     add_team_member,
     create_folder,
@@ -44,12 +43,6 @@ class FakeDirectory:
 def _login(client, username: str, password: str) -> dict:
     response = client.post("/auth/login", json={"username": username, "password": password})
     return response
-
-
-def test_choose_role_denies_unmapped_groups():
-    assert choose_role(["strangers"], {"ops": "operator"}) is None
-    assert choose_role([], {"ops": "operator"}) is None
-    assert choose_role(["ops", "admins"], {"ops": "operator", "admins": "admin"}) == "admin"
 
 
 def test_local_admin_login_and_logout(client):
@@ -129,36 +122,55 @@ def test_ldap_team_member_can_sign_in_before_whitelist_and_is_default_denied(cli
     ).status_code == 403
 
 
-def test_unprovisioned_unmapped_ldap_user_is_denied(client):
+def test_unprovisioned_ldap_user_is_denied_and_allowlisted_signs_in_without_mapping(client):
     set_directory(FakeDirectory({"bob": ("secret", ["strangers"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
     denied = _login(client, "bob", "secret")
     assert denied.status_code == 403
     assert denied.json()["detail"] == "ldap user is not whitelisted"
 
     assert client.post("/login-whitelist", json={"username": "bob"}).status_code == 201
-    unmapped = _login(client, "bob", "secret")
-    assert unmapped.status_code == 403
-    assert unmapped.json()["detail"] == "ldap group is not mapped"
+    allowed = _login(client, "bob", "secret")
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["role"] == "user"
+    assert allowed.json()["is_global_admin"] is False
+    # Removed role-mappings endpoints return 404.
+    assert client.get("/role-mappings").status_code == 404
 
 
-def test_admin_role_mapping_grants_global_admin_live(client):
-    set_directory(FakeDirectory({"boss": ("secret", ["admins"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "admins", "role": "admin"}).status_code == 201
+def test_ldap_global_admin_toggle_applies_live(client):
+    set_directory(FakeDirectory({"boss": ("secret", [])}))
     assert client.post("/login-whitelist", json={"username": "boss"}).status_code == 201
     boss = _login(client, "boss", "secret")
     assert boss.status_code == 200, boss.text
-    assert boss.json()["role"] == "admin"
+    assert boss.json()["role"] == "user"
+    assert boss.json()["is_global_admin"] is False
     headers = {"Authorization": f"Bearer {boss.json()['token']}"}
     task = publish_task(client, "boss-task")
+    assert client.get(f"/dags/{task}", headers=headers).status_code == 403
+
+    # Promoting the LDAP identity takes effect on the next request.
+    promoted = client.patch("/users/boss", json={"is_global_admin": True})
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["is_global_admin"] is True
     assert client.get(f"/dags/{task}", headers=headers).status_code == 200
 
-    # Removing the mapping takes effect on the next request: the role is not
-    # cached in the session row.
-    mappings = client.get("/role-mappings").json()
-    mapping_id = next(row["id"] for row in mappings if row["ldap_group"] == "admins")
-    assert client.delete(f"/role-mappings/{mapping_id}").status_code == 204
+    # Demoting takes effect live as well.
+    demoted = client.patch("/users/boss", json={"is_global_admin": False})
+    assert demoted.status_code == 200, demoted.text
+    assert demoted.json()["is_global_admin"] is False
     assert client.get(f"/dags/{task}", headers=headers).status_code == 403
+
+
+def test_existing_active_ldap_identity_signs_in_after_allowlist_removal(client):
+    set_directory(FakeDirectory({"returning": ("secret", [])}))
+    entry = client.post("/login-whitelist", json={"username": "returning"})
+    assert entry.status_code == 201
+    first = _login(client, "returning", "secret")
+    assert first.status_code == 200, first.text
+
+    assert client.delete(f"/login-whitelist/{entry.json()['id']}").status_code == 204
+    second = _login(client, "returning", "secret")
+    assert second.status_code == 200, second.text
 
 
 def test_local_users_are_created_by_admin_and_default_denied(client):
@@ -199,8 +211,6 @@ def test_whitelist_match_is_exact_and_case_sensitive(client):
             }
         )
     )
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-
     created = client.post("/login-whitelist", json={"username": "Alice"})
     assert created.status_code == 201
     assert created.json()["username"] == "Alice"
@@ -225,7 +235,6 @@ def test_whitelist_match_is_exact_and_case_sensitive(client):
 
 def test_admin_manages_whitelist_and_non_admin_cannot(client):
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
     assert client.post("/login-whitelist", json={"username": "view"}).status_code == 201
 
     created = client.post("/login-whitelist", json={"username": "view2"})

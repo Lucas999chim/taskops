@@ -69,7 +69,7 @@ npm run dev
 | # | 操作 | 期望 |
 |---|---|---|
 | B1 | 確認目錄 | 根下有 `backend/` `frontend/` `docs/` `.github/workflows/ci.yml` `docker-compose.yml` `docker-compose.live-sql.yml` `README.md` |
-| B2 | `ls backend/app/models/` | 含 `dag.py` `dag_version.py` `run.py` `attempt.py` `variable.py` `access.py` `audit.py` `data_source.py` `host.py` `http_connection.py` `smtp_connection.py` `role_mapping.py` |
+| B2 | `ls backend/app/models/` | 含 `dag.py` `dag_version.py` `run.py` `attempt.py` `variable.py` `access.py` `audit.py` `data_source.py` `host.py` `http_connection.py` `smtp_connection.py` `user_identity.py` |
 | B3 | `ls "frontend/app/(console)/"` 與 `ls frontend/app/` | Console 路由含 `page.tsx` `tasks` `runs` `connections` `variables` `operator-guide` `audit` `admin`；`frontend/app/` 另有 `login` 與 `api-docs` |
 | B4 | 常量自檢（在 `backend/` + venv） | 見下命令 |
 
@@ -138,7 +138,7 @@ PY
 | 7 | `/operator-guide` | 應用內指南打開，覆蓋全部內建算子加 `start` |
 | 8 | `/api-docs`（未登入亦可） | Scalar API Reference 渲染公開 Integration 子集；Global Admin 可切換 Full API |
 | 9 | `/audit` | Admin 見到 Delete / Purge earlier records；非 admin 無刪改入口（見 UC-12） |
-| 10 | `/admin` | Global Admin 見到分頁 Identities、Teams、Roles、Folders、Branding、LDAP Mapping、API Clients、API Docs、Plugins、System Health；非 admin 導航隱藏 Admin，直接打 admin API 回 403 |
+| 10 | `/admin` | Global Admin 見到分頁 Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、System Health；非 admin 導航隱藏 Admin，直接打 admin API 回 403 |
 | 11 | 依次點側欄項目 | URL 同高亮一致（`AppShell.tsx`）；頁頭有 Operator Guide 連結、環境徽章，本地密碼帳號有 `Change password` |
 
 ---
@@ -327,7 +327,7 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | Global Admin 打開 `/admin` | Admin 分頁：Identities、Teams、Roles、Folders、Branding、LDAP Mapping、API Clients、API Docs、Plugins、System Health（Scheduler Maintenance Mode + API health probe） |
+| 1 | Global Admin 打開 `/admin` | Admin 分頁：Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、System Health（Scheduler Maintenance Mode + API health probe） |
 | 2 | 非 admin 打開控制台 | 導航隱藏 Admin 入口；非 admin 直接打 `/admin/settings/*` 回 403 |
 | 3 | Global Admin 改角色/團隊/資料夾/API Docs 設定 | 儲存成功並寫審計；Team Admin 只可管理自己團隊成員 |
 | 4 | 嘗試再建本地應急 admin | 不可行；本地帳號維持單一 `LOCAL_ADMIN_USERNAME` 身份 |

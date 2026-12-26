@@ -16,15 +16,15 @@ from sqlalchemy import select
 
 from app.api.identity_routes import (
     create_login_whitelist_entry,
-    create_role_mapping,
     delete_login_whitelist_entry,
-    delete_role_mapping,
 )
+from app.api.user_admin_routes import update_user_identity
 from app.database import get_session_factory
 from app.models.login_whitelist import LoginWhitelistEntry
-from app.models.role_mapping import RoleMapping
-from app.schemas import LoginWhitelistCreate, RoleMappingCreate
+from app.models.user_identity import UserIdentity
+from app.schemas import LoginWhitelistCreate, UserIdentityUpdate
 from app.services.rbac import Actor
+from app.services.user_directory import ensure_identity
 
 
 def _request() -> SimpleNamespace:
@@ -37,29 +37,26 @@ def _request() -> SimpleNamespace:
     return SimpleNamespace(state=SimpleNamespace(actor=actor))
 
 
-def test_role_mapping_create_and_delete_commit_within_the_handler(client):
-    group = "commit-check-ldap"
+def test_user_identity_admin_update_commits_within_the_handler(client):
+    username = "commit-check-ldap-admin"
     with get_session_factory()() as writer:
-        created = create_role_mapping(
-            RoleMappingCreate(ldap_group=group, role="developer"),
+        ensure_identity(writer, username, "ldap")
+        writer.commit()
+
+    with get_session_factory()() as writer:
+        updated = update_user_identity(
+            username,
+            UserIdentityUpdate(is_global_admin=True),
             _request(),
             writer,
         )
-    assert created["ldap_group"] == group
+    assert updated["is_global_admin"] is True
     with get_session_factory()() as reader:
         row = reader.scalar(
-            select(RoleMapping).where(RoleMapping.ldap_group == group)
+            select(UserIdentity).where(UserIdentity.username == username)
         )
         assert row is not None
-        mapping_id = row.id
-
-    with get_session_factory()() as writer:
-        delete_role_mapping(mapping_id, _request(), writer)
-    with get_session_factory()() as reader:
-        assert (
-            reader.scalar(select(RoleMapping).where(RoleMapping.id == mapping_id))
-            is None
-        )
+        assert row.is_global_admin is True
 
 
 def test_login_whitelist_create_and_delete_commit_within_the_handler(client):

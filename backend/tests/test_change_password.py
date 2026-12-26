@@ -223,9 +223,6 @@ def test_successful_change_clears_failed_attempt_counter(client):
 
 def test_ldap_user_is_rejected_without_touching_directory_password(client):
     set_directory(FakeDirectory({"ldap-bob": ("ldap-secret", ["admins"])}))
-    assert client.post(
-        "/role-mappings", json={"ldap_group": "admins", "role": "admin"}
-    ).status_code == 201
     assert client.post("/login-whitelist", json={"username": "ldap-bob"}).status_code == 201
     logged_in = _login(client, "ldap-bob", "ldap-secret")
     assert logged_in.status_code == 200, logged_in.text

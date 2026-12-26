@@ -6,6 +6,7 @@ on its next request with no restart. Missing rows mean the documented default.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -17,6 +18,13 @@ DEFAULT_SHOW_BUILTIN_EXAMPLES = True
 
 SCHEDULER_MAINTENANCE = "scheduler_maintenance"
 SCHEDULER_REASON_MAX_CHARS = 240
+
+APPEARANCE_SETTINGS = "appearance_settings"
+DEFAULT_WORKSPACE_NAME = "TaskOps"
+DEFAULT_WORKSPACE_TAGLINE = "Task control plane"
+WORKSPACE_NAME_MAX_CHARS = 40
+WORKSPACE_TAGLINE_MAX_CHARS = 80
+_CONTROL_AND_SPACE_RE = re.compile(r"[\u0000-\u001f\u007f\s]+")
 
 
 def get_setting(session: Session, key: str, default: object = None) -> object:
@@ -114,3 +122,73 @@ def scheduler_maintenance_banner(session: Session) -> dict:
         "reason": state["reason"],
         "paused_at": state["paused_at"],
     }
+
+
+def sanitize_workspace_text(value: str) -> str:
+    """Strip control characters and collapse whitespace into clean plain text."""
+    return _CONTROL_AND_SPACE_RE.sub(" ", value).strip()
+
+
+def default_appearance_settings() -> dict[str, str]:
+    return {
+        "workspace_name": DEFAULT_WORKSPACE_NAME,
+        "workspace_tagline": DEFAULT_WORKSPACE_TAGLINE,
+    }
+
+
+def appearance_settings(session: Session) -> dict[str, str]:
+    """Read public workspace identity metadata from ``system_settings``."""
+    raw = get_setting(session, APPEARANCE_SETTINGS, None)
+    defaults = default_appearance_settings()
+    if not isinstance(raw, dict):
+        return defaults
+    name_raw = raw.get("workspace_name")
+    if isinstance(name_raw, str):
+        cleaned_name = sanitize_workspace_text(name_raw)[:WORKSPACE_NAME_MAX_CHARS].strip()
+        name = cleaned_name or DEFAULT_WORKSPACE_NAME
+    else:
+        name = DEFAULT_WORKSPACE_NAME
+    if "workspace_tagline" in raw and isinstance(raw.get("workspace_tagline"), str):
+        tagline = sanitize_workspace_text(raw["workspace_tagline"])[
+            :WORKSPACE_TAGLINE_MAX_CHARS
+        ].strip()
+    else:
+        tagline = DEFAULT_WORKSPACE_TAGLINE
+    return {"workspace_name": name, "workspace_tagline": tagline}
+
+
+def save_appearance_settings(
+    session: Session,
+    *,
+    workspace_name: str | None = None,
+    workspace_tagline: str | None = None,
+) -> dict[str, str]:
+    """Validate, sanitize, and persist workspace identity settings."""
+    current = appearance_settings(session)
+    next_name = current["workspace_name"]
+    next_tagline = current["workspace_tagline"]
+
+    if workspace_name is not None:
+        cleaned = sanitize_workspace_text(workspace_name)
+        if not cleaned:
+            raise ValueError("workspace name is required")
+        if len(cleaned) > WORKSPACE_NAME_MAX_CHARS:
+            raise ValueError(
+                f"workspace name must be {WORKSPACE_NAME_MAX_CHARS} characters or fewer"
+            )
+        next_name = cleaned
+
+    if workspace_tagline is not None:
+        cleaned = sanitize_workspace_text(workspace_tagline)
+        if len(cleaned) > WORKSPACE_TAGLINE_MAX_CHARS:
+            raise ValueError(
+                f"workspace tagline must be {WORKSPACE_TAGLINE_MAX_CHARS} characters or fewer"
+            )
+        next_tagline = cleaned
+
+    payload = {
+        "workspace_name": next_name,
+        "workspace_tagline": next_tagline,
+    }
+    set_setting(session, APPEARANCE_SETTINGS, payload)
+    return payload

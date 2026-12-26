@@ -414,22 +414,17 @@ def test_clear_policy_refuses_queued_and_running_and_requires_exact_text(client)
 
 
 def test_role_names_are_viewer_operator_developer_admin():
-    from app.models.role_mapping import RoleName
+    from app.services.rbac import _ROLE_ORDER
 
-    assert [role.value for role in RoleName] == [
-        "viewer",
-        "operator",
-        "developer",
-        "admin",
-    ]
+    assert set(_ROLE_ORDER) == {"viewer", "operator", "developer", "admin"}
 
 
 def test_trigger_actor_is_the_logged_in_user_not_a_role(client):
-    from app.models.role_mapping import RoleName
+    from app.services.rbac import _ROLE_ORDER
 
     dag_id = _dag(client, "default-actor")
     response = client.post(f"/dags/{dag_id}/trigger", json={})
     assert response.status_code == 201, response.text
     actor = response.json()["triggered_by"]
     assert actor == "local-admin"
-    assert actor not in {role.value for role in RoleName}
+    assert actor not in set(_ROLE_ORDER)

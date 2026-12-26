@@ -21,6 +21,7 @@ from app.models.access import (
 )
 from app.schemas import (
     ApiDocsSettingWrite,
+    AppearanceSettingsWrite,
     ExamplesSettingWrite,
     RoleCreate,
     RoleUpdate,
@@ -48,6 +49,7 @@ from app.services.api_docs_settings import (
     unknown_operations,
 )
 from app.services.audit_log import (
+    APPEARANCE_UPDATED,
     BRAND_ICON_RESET,
     BRAND_ICON_UPDATED,
     SCHEDULER_PAUSED,
@@ -67,12 +69,15 @@ from app.services.lifecycle import utcnow
 from app.services.rbac import can
 from app.services.schedule import advance_schedule_cursors
 from app.services.system_settings import (
+    APPEARANCE_SETTINGS,
     DEFAULT_SHOW_BUILTIN_EXAMPLES,
     SCHEDULER_MAINTENANCE,
     SHOW_BUILTIN_EXAMPLES,
+    appearance_settings,
     bounded_scheduler_reason,
     default_scheduler_maintenance,
     iso_utc_timestamp,
+    save_appearance_settings,
     scheduler_maintenance,
     set_setting,
     show_builtin_examples,
@@ -600,6 +605,39 @@ def delete_brand_icon(
     )
     session.commit()
     return {"has_custom_icon": False, "version": None}
+
+
+@router.patch("/admin/settings/appearance")
+def update_appearance_settings(
+    body: AppearanceSettingsWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Update workspace name and tagline. Global admin only; audited."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if body.workspace_name is None and body.workspace_tagline is None:
+        raise HTTPException(status_code=422, detail="no appearance updates supplied")
+    previous = appearance_settings(session)
+    try:
+        updated = save_appearance_settings(
+            session,
+            workspace_name=body.workspace_name,
+            workspace_tagline=body.workspace_tagline,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action=APPEARANCE_UPDATED,
+        resource_type="system_setting",
+        resource_id=APPEARANCE_SETTINGS,
+        detail={"from": previous, "to": updated},
+    )
+    session.commit()
+    return updated
 
 
 @router.get("/admin/settings/scheduler")

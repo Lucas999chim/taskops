@@ -20,9 +20,9 @@ export function EnvBadgeView({
   env: EnvBadgeInfo | null;
   className?: string;
 }) {
-  useEnvDocumentTitle(env?.environment_label ?? "");
+  useEnvDocumentTitle(env?.environment_label ?? "", env?.workspace_name);
 
-  if (!env) return null;
+  if (!env || !env.environment_label) return null;
 
   return (
     <span

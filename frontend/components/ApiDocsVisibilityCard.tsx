@@ -13,6 +13,7 @@ import {
   type ApiDocsGroup,
   type ApiDocsSetting,
 } from "@/lib/apiDocsSettings";
+import { apiDocsHref } from "@/lib/returnPath";
 
 const METHOD_TONES: Record<string, string> = {
   GET: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300",
@@ -188,7 +189,7 @@ export function ApiDocsVisibilityCard() {
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Link
-            href="/api-docs"
+            href={apiDocsHref("/admin?tab=api-docs")}
             className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             Open API Reference

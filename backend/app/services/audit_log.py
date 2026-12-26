@@ -34,6 +34,7 @@ SCHEDULER_PAUSED = "scheduler_paused"
 SCHEDULER_RESUMED = "scheduler_resumed"
 BRAND_ICON_UPDATED = "brand_icon_updated"
 BRAND_ICON_RESET = "brand_icon_reset"
+APPEARANCE_UPDATED = "appearance_updated"
 
 
 def append_audit(

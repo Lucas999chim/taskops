@@ -37,9 +37,9 @@ from app.models.dag_version import DagVersion
 from app.models.service_account import ServiceAccount
 from app.services.access import (
     is_global_admin,
-    ldap_global_admin,
     visible_connection_team_ids,
 )
+from app.services.user_directory import identity as user_identity, is_user_global_admin
 from app.services.connection_refs import (
     CONNECTION_KINDS,
     ConnectionKind,
@@ -395,7 +395,13 @@ def run_connection_team_ids(
         select(LocalUser).where(LocalUser.username == username)
     )
     if local_user is not None:
-        if local_user.is_global_admin:
+        identity_row = user_identity(session, username)
+        admin = (
+            bool(identity_row.is_global_admin)
+            if identity_row is not None
+            else bool(local_user.is_global_admin)
+        )
+        if admin:
             return None
         actor = Actor(
             username=username,
@@ -411,14 +417,13 @@ def run_connection_team_ids(
         .limit(1)
     ).first()
     if latest is not None and latest.auth_source == "ldap":
-        groups = tuple(latest.ldap_groups or ())
-        if ldap_global_admin(session, groups):
+        if is_user_global_admin(session, username):
             return None
         actor = Actor(
             username=username,
             role="user",
             auth_source="ldap",
-            ldap_groups=groups,
+            ldap_groups=tuple(latest.ldap_groups or ()),
         )
     else:
         actor = Actor(username=username, role="user", auth_source="unknown")

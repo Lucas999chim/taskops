@@ -508,18 +508,60 @@ def _ensure_user_identities(connection: Connection) -> None:
     New installations get the table from ``create_all``. Old ones may already
     have local users and the built-in admin, so seed those rows once.
     """
-    if _table_columns(connection, "user_identities") is None:
+    columns = _table_columns(connection, "user_identities")
+    if columns is None:
         return
-    for table in ("local_users", "local_admins"):
-        if _table_columns(connection, table) is None:
-            continue
-        connection.execute(
-            text(
-                f"INSERT INTO user_identities (username, auth_source, is_active) "
-                f"SELECT username, 'local', TRUE FROM {table} "
-                "ON CONFLICT (username) DO NOTHING"
+    has_admin_col = "is_global_admin" in columns
+    if _table_columns(connection, "local_users") is not None:
+        if has_admin_col:
+            connection.execute(
+                text(
+                    "INSERT INTO user_identities "
+                    "(username, auth_source, is_active, is_global_admin) "
+                    "SELECT username, 'local', TRUE, is_global_admin FROM local_users "
+                    "ON CONFLICT (username) DO NOTHING"
+                )
             )
-        )
+            connection.execute(
+                text(
+                    "UPDATE user_identities SET is_global_admin = TRUE "
+                    "WHERE username IN ("
+                    "SELECT username FROM local_users WHERE is_global_admin = TRUE"
+                    ")"
+                )
+            )
+        else:
+            connection.execute(
+                text(
+                    "INSERT INTO user_identities (username, auth_source, is_active) "
+                    "SELECT username, 'local', TRUE FROM local_users "
+                    "ON CONFLICT (username) DO NOTHING"
+                )
+            )
+    if _table_columns(connection, "local_admins") is not None:
+        if has_admin_col:
+            connection.execute(
+                text(
+                    "INSERT INTO user_identities "
+                    "(username, auth_source, is_active, is_global_admin) "
+                    "SELECT username, 'local', TRUE, TRUE FROM local_admins "
+                    "ON CONFLICT (username) DO NOTHING"
+                )
+            )
+            connection.execute(
+                text(
+                    "UPDATE user_identities SET is_global_admin = TRUE "
+                    "WHERE username IN (SELECT username FROM local_admins)"
+                )
+            )
+        else:
+            connection.execute(
+                text(
+                    "INSERT INTO user_identities (username, auth_source, is_active) "
+                    "SELECT username, 'local', TRUE FROM local_admins "
+                    "ON CONFLICT (username) DO NOTHING"
+                )
+            )
 
 
 def _ensure_auth_session_indexes(connection: Connection) -> None:

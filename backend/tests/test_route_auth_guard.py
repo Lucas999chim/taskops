@@ -157,12 +157,29 @@ def test_system_env_route_is_public_and_returns_only_display_metadata(client) ->
         "environment_label",
         "environment_tone",
         "brand_icon_version",
+        "workspace_name",
+        "workspace_tagline",
     }
     assert isinstance(body["environment_label"], str) and body["environment_label"]
     assert body["environment_tone"] in {"red", "amber", "blue", "neutral"}
     assert body["brand_icon_version"] is None
+    assert body["workspace_name"] == "TaskOps"
+    assert body["workspace_tagline"] == "Task control plane"
     assert client.get("/system/brand-icon").status_code == 404
     assert client.head("/system/brand-icon").status_code == 404
+
+
+def test_role_mapping_routes_removed_and_appearance_requires_session(client) -> None:
+    registered = _registered_operations()
+    assert not any(path.startswith("/role-mappings") for _method, path in registered)
+    assert ("PATCH", "/admin/settings/appearance") in registered
+
+    client.headers.pop("Authorization", None)
+    response = client.patch(
+        "/admin/settings/appearance",
+        json={"workspace_name": "Acme Ops"},
+    )
+    assert response.status_code == 401, response.text
 
 
 def test_activate_version_route_requires_a_session(client) -> None:

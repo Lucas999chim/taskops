@@ -280,10 +280,6 @@ export function invalidateQueryCacheForMutation(path: string, method = "POST"): 
     invalidateQueryCache(["admin:roles", "audits:"]);
     return;
   }
-  if (clean.startsWith("/role-mappings")) {
-    invalidateQueryCache(["admin:role-mappings", "audits:"]);
-    return;
-  }
   if (clean.startsWith("/login-whitelist")) {
     invalidateQueryCache(["admin:login-whitelist", "audits:"]);
     return;
