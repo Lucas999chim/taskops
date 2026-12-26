@@ -436,6 +436,7 @@ export function ExportFields({
             <Field
               label="Filename"
               fieldName="filename"
+              templateable
               hint="Optional exact filename in the run folder (max 120 chars; no slashes or '..'). Supports templates; extension is added if omitted. Defaults to export.csv."
             >
               <Input
@@ -450,6 +451,7 @@ export function ExportFields({
             <Field
               label="Filename"
               fieldName="filename"
+              templateable
               hint="Optional exact filename in the run folder (max 120 chars; no slashes or '..'). Supports templates; extension is added if omitted. Defaults to export.xlsx."
             >
               <Input
@@ -569,6 +571,7 @@ export function FileImportFields({
             label="Source path"
             fieldName="source_path"
             required
+            templateable
             hint="Relative path inside the run file folder, such as feed.csv or {{ xcom.export.output_path }}. Run Input file paths from {{ input.<field> }} are also accepted."
           >
             <Input
@@ -733,6 +736,7 @@ export function sheetEditors({
         <Field
           label="Sheet name"
           fieldName={`sheet_name_${index}`}
+          templateable
           hint="Worksheet name shown in the Excel file."
           headerActions={
             sheets.length > 1 ? (

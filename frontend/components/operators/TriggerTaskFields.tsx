@@ -344,6 +344,7 @@ export function TriggerTaskFields({
           <Field
             label={showStructured ? "Operator Inputs" : "Inputs (JSON)"}
             fieldName="inputs"
+            templateable
             hint={inputsHint}
             headerActions={inputActions}
           >

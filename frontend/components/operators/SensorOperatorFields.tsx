@@ -154,6 +154,7 @@ export function WaitFields({
                 label="Target time"
                 fieldName="target_time"
                 required
+                templateable
                 hint="ISO-8601, for example 2026-12-11T09:30:00, or a template such as {{ var.release_at }}."
               >
                 <Input
@@ -165,6 +166,7 @@ export function WaitFields({
               <Field
                 label="Time zone"
                 fieldName="timezone"
+                templateable
                 hint="IANA zone used when the target time has no offset. Defaults to UTC."
               >
                 <Input
@@ -226,6 +228,7 @@ export function SensorFields({
             label="Remote path"
             fieldName="remote_path"
             required
+            templateable
             hint="Directory on the remote server that the sensor polls for new files."
           >
             <Input
@@ -237,6 +240,7 @@ export function SensorFields({
             label="Match pattern"
             fieldName="match_pattern"
             required
+            templateable
             hint="The node waits until a matching file appears, for example orders-*.csv."
           >
             <Input
@@ -727,6 +731,7 @@ export function ExternalTaskSensorFields({
               label="Run id"
               fieldName="external_run_id"
               required
+              templateable
               hint="A numeric run id or a template such as {{ xcom.upstream.run_id }}."
             >
               <Input

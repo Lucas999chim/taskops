@@ -2,6 +2,120 @@ export type SourceField = "command" | "code" | "sql";
 
 export type VariableScope = "task" | "team" | "global";
 
+export type BuiltinMacro = {
+  readonly name: string;
+  readonly description: string;
+  readonly sample: string;
+};
+
+export type XcomKeySuggestion = {
+  readonly key: string;
+  readonly description: string;
+};
+
+/**
+ * Built-in Date & Run macros matching backend `run_macro_values` in
+ * `backend/app/services/run_inputs.py` and `_MACRO_NAMES` in `xcom.py`.
+ */
+export const BUILTIN_MACROS: readonly BuiltinMacro[] = Object.freeze([
+  Object.freeze({ name: "ds", description: "Logical date (YYYY-MM-DD)", sample: "2026-12-26" }),
+  Object.freeze({ name: "ds_nodash", description: "Logical date without dashes", sample: "20261226" }),
+  Object.freeze({ name: "yesterday_ds", description: "Previous day (YYYY-MM-DD)", sample: "2026-12-25" }),
+  Object.freeze({ name: "tomorrow_ds", description: "Next day (YYYY-MM-DD)", sample: "2026-12-27" }),
+  Object.freeze({ name: "ts_nodash", description: "Compact logical timestamp", sample: "20261226T000000" }),
+  Object.freeze({ name: "run.id", description: "Current run ID", sample: "42" }),
+  Object.freeze({ name: "run.dag_name", description: "Current task name", sample: "daily_sales" }),
+  Object.freeze({ name: "yesterday_ds_nodash", description: "Previous day without dashes", sample: "20261225" }),
+  Object.freeze({ name: "tomorrow_ds_nodash", description: "Next day without dashes", sample: "20261227" }),
+  Object.freeze({ name: "ts", description: "Logical timestamp (ISO-8601)", sample: "2026-12-26T00:00:00+08:00" }),
+  Object.freeze({ name: "run.dag_id", description: "Current task ID", sample: "7" }),
+  Object.freeze({ name: "run.trigger_type", description: "How this run started", sample: "manual" }),
+  Object.freeze({ name: "run.logical_date", description: "Logical date timestamp", sample: "2026-12-26T00:00:00+08:00" }),
+  Object.freeze({ name: "run.timezone", description: "Macro evaluation timezone", sample: "Asia/Macau" }),
+]);
+
+const GENERIC_XCOM_KEYS: readonly XcomKeySuggestion[] = Object.freeze([
+  Object.freeze({ key: "value", description: "Custom key printed via XCOM JSON" }),
+]);
+
+/**
+ * Common XCom output keys verified against backend operator implementations in
+ * `backend/app/services/operators/`.
+ */
+export const OPERATOR_XCOM_KEYS: Readonly<Record<string, readonly XcomKeySuggestion[]>> =
+  Object.freeze({
+    sql_export: Object.freeze([
+      Object.freeze({ key: "output_path", description: "Exported file path in run folder" }),
+      Object.freeze({ key: "row_count", description: "Number of exported rows" }),
+      Object.freeze({ key: "format", description: "Export format (csv or xlsx)" }),
+      Object.freeze({ key: "byte_size", description: "Output file size in bytes" }),
+    ]),
+    sql_execute: Object.freeze([
+      Object.freeze({ key: "scalar", description: "First column value (fetch_mode=scalar)" }),
+      Object.freeze({ key: "first_row", description: "First row JSON object (fetch_mode=first_row)" }),
+    ]),
+    sql_check: Object.freeze([
+      Object.freeze({ key: "passed", description: "Check passed flag" }),
+      Object.freeze({ key: "check_mode", description: "Configured check mode" }),
+      Object.freeze({ key: "first_row", description: "First matched row as JSON" }),
+    ]),
+    sql_sensor: Object.freeze([
+      Object.freeze({ key: "first_row", description: "First matched row as JSON" }),
+      Object.freeze({ key: "success_condition", description: "Sensor condition that matched" }),
+    ]),
+    file_compress: Object.freeze([
+      Object.freeze({ key: "output_path", description: "Archive or extracted output path" }),
+      Object.freeze({ key: "file_count", description: "Number of files processed" }),
+      Object.freeze({ key: "size_bytes", description: "Result size in bytes" }),
+      Object.freeze({ key: "files", description: "Processed file list as JSON" }),
+    ]),
+    file_import: Object.freeze([
+      Object.freeze({ key: "rows_imported", description: "Number of rows imported" }),
+      Object.freeze({ key: "target_table", description: "Destination database table" }),
+      Object.freeze({ key: "source_path", description: "Imported source file path" }),
+    ]),
+    http: Object.freeze([
+      Object.freeze({ key: "output_path", description: "Saved response body file path" }),
+      Object.freeze({ key: "status_code", description: "HTTP response status code" }),
+      Object.freeze({ key: "headers", description: "Response headers as JSON" }),
+    ]),
+    http_sensor: Object.freeze([
+      Object.freeze({ key: "status_code", description: "Matched HTTP status code" }),
+      Object.freeze({ key: "body", description: "Matched response body preview" }),
+      Object.freeze({ key: "matched", description: "Condition matched flag" }),
+    ]),
+    sftp: Object.freeze([
+      Object.freeze({ key: "local_path", description: "Local file path in run folder" }),
+      Object.freeze({ key: "remote_path", description: "Remote file path on server" }),
+      Object.freeze({ key: "byte_size", description: "Transferred file size in bytes" }),
+      Object.freeze({ key: "direction", description: "Transfer direction (put or get)" }),
+    ]),
+    sftp_sensor: Object.freeze([
+      Object.freeze({ key: "matched_path", description: "Matched remote paths as JSON" }),
+      Object.freeze({ key: "host", description: "SFTP host name" }),
+    ]),
+    trigger_task: Object.freeze([
+      Object.freeze({ key: "child_run_id", description: "Triggered child run ID" }),
+      Object.freeze({ key: "target_dag_id", description: "Target task ID" }),
+      Object.freeze({ key: "child_status", description: "Child run status" }),
+    ]),
+    external_task_sensor: Object.freeze([
+      Object.freeze({ key: "external_run_id", description: "Matched external run ID" }),
+      Object.freeze({ key: "external_status", description: "Matched external status" }),
+      Object.freeze({ key: "external_node_id", description: "Matched external node ID" }),
+    ]),
+    python_sensor: Object.freeze([
+      Object.freeze({ key: "ready", description: "Sensor ready flag" }),
+      Object.freeze({ key: "result_type", description: "Python return value type" }),
+      Object.freeze({ key: "result", description: "Serialized poke result (if non-null)" }),
+    ]),
+  });
+
+export function xcomKeysForOperator(operator: string | undefined): readonly XcomKeySuggestion[] {
+  if (!operator) return GENERIC_XCOM_KEYS;
+  return OPERATOR_XCOM_KEYS[operator] ?? GENERIC_XCOM_KEYS;
+}
+
 export type CentralizedVariableLike = {
   readonly key: string;
   readonly team_id: number | null;
@@ -22,15 +136,32 @@ export type ScopedVariableItem = {
 const placeholderCatalogBrand: unique symbol = Symbol("PlaceholderCatalog");
 
 export type PlaceholderEntry =
-  | { readonly kind: "input"; readonly name: string }
+  | {
+      readonly kind: "macro";
+      readonly name: string;
+      readonly description: string;
+      readonly sample: string;
+    }
+  | {
+      readonly kind: "input";
+      readonly name: string;
+      readonly inputType?: string;
+    }
   | {
       readonly kind: "variable";
       readonly name: string;
       readonly scope?: VariableScope;
       readonly teamName?: string | null;
       readonly isSecret?: boolean;
+      readonly description?: string;
     }
-  | { readonly kind: "xcom"; readonly nodeId: string; readonly displayName: string | null };
+  | {
+      readonly kind: "xcom";
+      readonly nodeId: string;
+      readonly displayName: string | null;
+      readonly operator?: string;
+      readonly suggestedKeys?: readonly XcomKeySuggestion[];
+    };
 
 export type PlaceholderCatalog = {
   readonly [placeholderCatalogBrand]: true;
@@ -44,11 +175,11 @@ export type PlaceholderGraph = {
     data: {
       operator: string;
       displayName?: string;
-      inputs?: readonly { name: string }[];
+      inputs?: readonly { name: string; type?: string }[];
     };
   }[];
   edges: readonly { source: string; target: string }[];
-  variables: readonly { name: string }[];
+  variables: readonly { name: string; description?: string }[];
   centralizedVariables?: readonly CentralizedVariableLike[];
 };
 
@@ -146,20 +277,33 @@ export function buildPlaceholderCatalog(graph: PlaceholderGraph): PlaceholderCat
   const variableNames = new Set<string>();
   const parentIds = new Set<string>();
 
-  const pushInput = (name: string) => {
-    if (!NAME.test(name) || inputNames.has(name)) return;
-    inputNames.add(name);
-    entries.push({ kind: "input", name });
+  for (const macro of BUILTIN_MACROS) {
+    entries.push({
+      kind: "macro",
+      name: macro.name,
+      description: macro.description,
+      sample: macro.sample,
+    });
+  }
+
+  const pushInput = (input: { name: string; type?: string }) => {
+    if (!NAME.test(input.name) || inputNames.has(input.name)) return;
+    inputNames.add(input.name);
+    entries.push(
+      input.type
+        ? { kind: "input", name: input.name, inputType: input.type }
+        : { kind: "input", name: input.name },
+    );
   };
 
   if (selected.data.operator === "start") {
-    for (const input of selected.data.inputs ?? []) pushInput(input.name);
+    for (const input of selected.data.inputs ?? []) pushInput(input);
   } else {
     const start = graph.nodes.find((node) => node.data.operator === "start");
     if (start) {
-      for (const input of start.data.inputs ?? []) pushInput(input.name);
+      for (const input of start.data.inputs ?? []) pushInput(input);
     }
-    for (const input of selected.data.inputs ?? []) pushInput(input.name);
+    for (const input of selected.data.inputs ?? []) pushInput(input);
   }
 
   const mergedVariables = mergeScopedVariables(
@@ -175,6 +319,7 @@ export function buildPlaceholderCatalog(graph: PlaceholderGraph): PlaceholderCat
       scope: variable.scope,
       teamName: variable.teamName,
       isSecret: variable.isSecret,
+      ...(variable.description ? { description: variable.description } : {}),
     });
   }
 
@@ -189,6 +334,8 @@ export function buildPlaceholderCatalog(graph: PlaceholderGraph): PlaceholderCat
       kind: "xcom",
       nodeId: edge.source,
       displayName: blankToNull(parent.data.displayName),
+      operator: parent.data.operator,
+      suggestedKeys: xcomKeysForOperator(parent.data.operator),
     });
   }
 

@@ -92,6 +92,7 @@ export function HttpFields({
             <Field
               label="Path"
               fieldName="path"
+              templateable
               hint="Appended to the connection's Base URL, for example /v1/orders."
             >
               <Input
@@ -104,6 +105,7 @@ export function HttpFields({
           <Field
             label="Headers"
             fieldName="headers"
+            templateable
             hint="Extra request headers. Values support {{...}} placeholders."
             headerActions={
               <Button
@@ -173,6 +175,7 @@ export function HttpFields({
               label="Body file"
               fieldName="body_file"
               required
+              templateable
               hint="File name inside the task run folder."
             >
               <Input
@@ -185,6 +188,7 @@ export function HttpFields({
             <Field
               label="Body"
               fieldName="body"
+              templateable
               hint="Request body. Supports {{...}} placeholders from upstream output."
             >
               <Input.TextArea
@@ -319,6 +323,7 @@ export function HttpSensorFields({
               label="Path"
               fieldName="path"
               required
+              templateable
               hint="Appended to the connection's Base URL, for example /jobs/42. Supports {{...}} templates."
             >
               <Input
@@ -331,6 +336,7 @@ export function HttpSensorFields({
           <Field
             label="Headers (JSON)"
             fieldName="headers"
+            templateable
             hint='Optional JSON object, for example {"Accept": "application/json"}. Values support {{...}} templates.'
           >
             <Input.TextArea
@@ -344,6 +350,7 @@ export function HttpSensorFields({
           <Field
             label="Body"
             fieldName="body"
+            templateable
             hint="Optional request body for POST. Text or JSON; supports {{...}} templates."
           >
             <Input.TextArea
@@ -416,6 +423,7 @@ export function HttpSensorFields({
                 label="Expected value"
                 fieldName="expected_value"
                 required
+                templateable
                 hint="Value to compare. Use JSON syntax for numbers, booleans, or objects; plain text matches a string. Supports {{...}} templates."
               >
                 <Input
@@ -523,7 +531,7 @@ export function EmailFields({
             required
             fieldName="smtp_connection"
           />
-          <Field label="To" fieldName="to" required hint="Separate addresses with commas or new lines.">
+          <Field label="To" fieldName="to" required templateable hint="Separate addresses with commas or new lines.">
             <Input.TextArea
               value={config.to ?? ""}
               autoSize={{ minRows: 1, maxRows: 4 }}
@@ -531,14 +539,14 @@ export function EmailFields({
             />
           </Field>
           <FieldGrid>
-            <Field label="Cc" fieldName="cc" hint="Optional. Separate addresses with commas or new lines.">
+            <Field label="Cc" fieldName="cc" templateable hint="Optional. Separate addresses with commas or new lines.">
               <Input.TextArea
                 value={config.cc ?? ""}
                 autoSize={{ minRows: 1, maxRows: 3 }}
                 onChange={(event) => patch({ cc: event.target.value })}
               />
             </Field>
-            <Field label="Bcc" fieldName="bcc" hint="Optional. Separate addresses with commas or new lines.">
+            <Field label="Bcc" fieldName="bcc" templateable hint="Optional. Separate addresses with commas or new lines.">
               <Input.TextArea
                 value={config.bcc ?? ""}
                 autoSize={{ minRows: 1, maxRows: 3 }}
@@ -555,7 +563,7 @@ export function EmailFields({
         fieldNames={["subject", "body_html", "attachments"]}
       >
         <Fields readOnly={readOnly}>
-          <Field label="Subject" fieldName="subject" hint="Supports {{...}} placeholders.">
+          <Field label="Subject" fieldName="subject" templateable hint="Supports {{...}} placeholders.">
             <Input
               value={config.subject ?? ""}
               onChange={(event) => patch({ subject: event.target.value })}
@@ -564,6 +572,7 @@ export function EmailFields({
           <Field
             label="Body"
             fieldName="body_html"
+            templateable
             hint="HTML email body. Supports {{...}} placeholders from upstream output."
           >
             <HtmlMessageEditor
@@ -574,6 +583,7 @@ export function EmailFields({
           <Field
             label="Attachments"
             fieldName="attachments"
+            templateable
             hint="One path per line, from the run working directory or an upstream output. This node does not upload local files."
           >
             <Input.TextArea
@@ -645,6 +655,7 @@ export function SftpFields({
           label="Local path"
           fieldName="local_path"
           required
+          templateable
           hint="Relative to the run working directory."
         >
           <Input
@@ -656,6 +667,7 @@ export function SftpFields({
           label="Remote path"
           fieldName="remote_path"
           required
+          templateable
           hint="Full path on the remote server."
         >
           <Input

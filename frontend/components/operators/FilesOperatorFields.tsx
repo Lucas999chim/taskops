@@ -73,6 +73,7 @@ export function FileCompressFields({
               label="Source paths"
               fieldName="source_paths"
               required
+              templateable
               hint="Relative paths or glob patterns inside the run file folder, one per line or comma-separated, for example exports/*.xlsx. Supports templates."
             >
               <Input.TextArea
@@ -88,6 +89,7 @@ export function FileCompressFields({
               label="Archive path"
               fieldName="source_paths"
               required
+              templateable
               hint="One archive path inside the run file folder, such as archives/bundle.zip or {{ xcom.export.output_path }}. Supports templates."
             >
               <Input
@@ -101,6 +103,7 @@ export function FileCompressFields({
             label="Output path"
             fieldName="output_path"
             required
+            templateable
             hint={
               action === "compress"
                 ? "Target archive file inside the run file folder, for example archives/bundle.zip. Parent folders are created."

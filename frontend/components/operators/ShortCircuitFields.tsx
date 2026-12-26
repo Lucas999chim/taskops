@@ -162,6 +162,7 @@ export function ShortCircuitFields({
             <Field
               label="Compare value"
               fieldName="value"
+              templateable
               hint={
                 xcomComparator === "contains"
                   ? "Substring to find in the upstream string."
@@ -184,6 +185,7 @@ export function ShortCircuitFields({
             label="Value template"
             fieldName="template"
             required
+            templateable
             hint="Rendered before comparison. Supports {{ var.* }}, {{ input.* }}, {{ xcom.* }}, and date macros such as {{ ds }}."
           >
             <Input
@@ -212,6 +214,7 @@ export function ShortCircuitFields({
               <Field
                 label="Compare value"
                 fieldName="value"
+                templateable
                 hint="Exact text compared with the rendered template."
               >
                 <Input
