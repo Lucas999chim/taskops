@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -10,8 +11,8 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.database import get_session_factory
-from app.models.attempt import Attempt
-from app.models.run import Run, RunStatus
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.logs import (
     LOG_PREFIX,
     append_log,
@@ -529,3 +530,226 @@ def test_runner_api_isolation_and_editor_toggle(client):
     assert trig.status_code == 201, trig.text
     assert trig.json()["can_view_technical_logs"] is False
     assert all(a["log_path"] is None for a in trig.json()["attempts"])
+
+
+OPERATOR_MUTATION_DEF = {
+    "nodes": [
+        {"id": "start", "display_name": "Start", "operator": "start", "config": {}},
+        {
+            "id": "bash_fail",
+            "display_name": "Bash Fail",
+            "operator": "bash",
+            "config": {"command": "echo 'bash step' >&2; exit 42"},
+        },
+        {
+            "id": "sql_fail",
+            "display_name": "SQL Fail",
+            "operator": "sql_execute",
+            "config": {},
+        },
+    ],
+    "edges": [
+        {"source": "start", "target": "bash_fail"},
+        {"source": "bash_fail", "target": "sql_fail"},
+    ],
+}
+
+_BASH_SECRET = "BASH_FAIL_STDERR_SECRET_123"
+_SQL_SECRET = "nonexistent_secret_table_xyz_999"
+_RESCHEDULE_SECRET = "internal-reschedule-host.local"
+
+
+def _seed_operator_mutation_dag(client, name: str):
+    created = client.post("/dags", json={"name": name, "concurrency": 10})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={"definition": OPERATOR_MUTATION_DEF},
+    )
+    assert version.status_code == 201, version.text
+    version_id = version.json()["id"]
+    return dag_id, version_id
+
+
+def _seed_failed_formal_run(dag_id: int, version_id: int) -> int:
+    moment = datetime(2026, 12, 27, 0, 30, 0)
+    with get_session_factory()() as session:
+        run = Run(
+            dag_id=dag_id,
+            dag_version_id=version_id,
+            status=RunStatus.FAILED,
+            debug=False,
+            dry_run=False,
+            triggered_by="local-admin",
+            created_at=moment,
+            started_at=moment,
+            finished_at=moment + timedelta(seconds=20),
+        )
+        session.add(run)
+        session.flush()
+        specs = [
+            ("start", RunStatus.SUCCESS, 0, 2, None, None, None),
+            (
+                "bash_fail",
+                RunStatus.FAILED,
+                2,
+                10,
+                f"bash exited with code 42: echo '{_BASH_SECRET}' >&2; exit 42",
+                "operator_failed",
+                {"kind": "bash", "__summary__": f"retry host={_RESCHEDULE_SECRET}"},
+            ),
+            (
+                "sql_fail",
+                RunStatus.FAILED,
+                10,
+                20,
+                f'sql_execute failed: relation "{_SQL_SECRET}" does not exist',
+                "operator_failed",
+                {"kind": "sql", "__summary__": f"wait host={_RESCHEDULE_SECRET}"},
+            ),
+        ]
+        for node_id, st, start_s, end_s, err, cause, sensor in specs:
+            attempt = Attempt(
+                run_id=run.id,
+                node_id=node_id,
+                attempt_number=1,
+                retry_index=0,
+                status=st,
+                read_only=False,
+                created_at=moment + timedelta(seconds=start_s),
+                started_at=moment + timedelta(seconds=start_s),
+                finished_at=moment + timedelta(seconds=end_s),
+                error_summary=err,
+                failure_cause=cause,
+                sensor_state=sensor,
+            )
+            session.add(attempt)
+            session.flush()
+            attempt.log_path = LOG_PATH_TEMPLATE.format(
+                dag_id=dag_id,
+                run_id=run.id,
+                attempt_id=attempt.id,
+            )
+        session.commit()
+        return run.id
+
+
+def _assert_sanitized_run_payload(body: dict) -> None:
+    assert body["can_view_technical_logs"] is False
+    attempts = body["attempts"]
+    assert attempts
+    for attempt in attempts:
+        assert attempt["log_path"] is None
+        assert attempt["failure_cause"] is None
+        assert attempt["reschedule_summary"] is None
+        assert attempt["sensor_state"] is None
+        if attempt["status"] == "failed":
+            assert "Node failed." in (attempt["error_summary"] or "")
+    serialized = json.dumps(body)
+    assert _BASH_SECRET not in serialized
+    assert _SQL_SECRET not in serialized
+    assert _RESCHEDULE_SECRET not in serialized
+
+
+def test_operator_mutation_endpoints_sanitize_run_payload(client):
+    dag_id, version_id = _seed_operator_mutation_dag(client, "op-mutate-iso")
+
+    create_local_user(client, "operator-iso")
+    grant_task_acl(client, dag_id, "operator-iso", "Operator")
+    op_headers = login(client, "operator-iso")
+
+    create_local_user(client, "editor-iso")
+    grant_task_acl(client, dag_id, "editor-iso", "Editor")
+    editor_headers = login(client, "editor-iso")
+
+    # 1. Operator calls POST /runs/{run_id}/clear (cascade=true)
+    clear_run_id = _seed_failed_formal_run(dag_id, version_id)
+    clear_res = client.post(
+        f"/runs/{clear_run_id}/clear",
+        headers=op_headers,
+        json={
+            "confirm_text": CLEAR_CONFIRM_TEXT,
+            "node_id": "bash_fail",
+            "cascade": True,
+        },
+    )
+    assert clear_res.status_code == 200, clear_res.text
+    clear_body = clear_res.json()
+    _assert_sanitized_run_payload(clear_body)
+    assert any(a["node_id"] == "sql_fail" and a["read_only"] and a["status"] == "failed" for a in clear_body["attempts"])
+    assert any(a["node_id"] == "bash_fail" and not a["read_only"] and a["status"] == "queued" for a in clear_body["attempts"])
+
+    # 2. Operator calls POST /runs/{run_id}/nodes/{node_id}/mark-success
+    node_ms_run_id = _seed_failed_formal_run(dag_id, version_id)
+    node_ms_res = client.post(
+        f"/runs/{node_ms_run_id}/nodes/bash_fail/mark-success",
+        headers=op_headers,
+    )
+    assert node_ms_res.status_code == 200, node_ms_res.text
+    node_ms_body = node_ms_res.json()
+    _assert_sanitized_run_payload(node_ms_body)
+    by_node = {a["node_id"]: a for a in node_ms_body["attempts"]}
+    assert by_node["bash_fail"]["status"] == "success"
+    assert by_node["sql_fail"]["status"] == "failed"
+
+    # 3. Operator calls POST /runs/{run_id}/mark-success
+    run_ms_run_id = _seed_failed_formal_run(dag_id, version_id)
+    run_ms_res = client.post(
+        f"/runs/{run_ms_run_id}/mark-success",
+        headers=op_headers,
+    )
+    assert run_ms_res.status_code == 200, run_ms_res.text
+    run_ms_body = run_ms_res.json()
+    _assert_sanitized_run_payload(run_ms_body)
+    assert run_ms_body["status"] == "success"
+
+    # 4. Editor and Global Admin still receive full technical details on all 3 endpoints
+    for headers in (editor_headers, {}):
+        ed_clear_id = _seed_failed_formal_run(dag_id, version_id)
+        ed_clear = client.post(
+            f"/runs/{ed_clear_id}/clear",
+            headers=headers,
+            json={
+                "confirm_text": CLEAR_CONFIRM_TEXT,
+                "node_id": "bash_fail",
+                "cascade": True,
+            },
+        )
+        assert ed_clear.status_code == 200, ed_clear.text
+        ed_clear_body = ed_clear.json()
+        assert ed_clear_body["can_view_technical_logs"] is True
+        assert all(a["log_path"] for a in ed_clear_body["attempts"])
+        old_sql = next(a for a in ed_clear_body["attempts"] if a["node_id"] == "sql_fail" and a["read_only"])
+        assert old_sql["failure_cause"] == "operator_failed"
+        assert _SQL_SECRET in (old_sql["error_summary"] or "")
+        assert _RESCHEDULE_SECRET in (old_sql["reschedule_summary"] or "")
+        assert old_sql["sensor_state"] is not None
+
+        ed_node_ms_id = _seed_failed_formal_run(dag_id, version_id)
+        ed_node_ms = client.post(
+            f"/runs/{ed_node_ms_id}/nodes/bash_fail/mark-success",
+            headers=headers,
+        )
+        assert ed_node_ms.status_code == 200, ed_node_ms.text
+        ed_node_ms_body = ed_node_ms.json()
+        assert ed_node_ms_body["can_view_technical_logs"] is True
+        assert all(a["log_path"] for a in ed_node_ms_body["attempts"])
+        sql_att = next(a for a in ed_node_ms_body["attempts"] if a["node_id"] == "sql_fail")
+        assert sql_att["failure_cause"] == "operator_failed"
+        assert _SQL_SECRET in (sql_att["error_summary"] or "")
+        assert _RESCHEDULE_SECRET in (sql_att["reschedule_summary"] or "")
+        assert sql_att["sensor_state"] is not None
+
+        ed_run_ms_id = _seed_failed_formal_run(dag_id, version_id)
+        ed_run_ms = client.post(
+            f"/runs/{ed_run_ms_id}/mark-success",
+            headers=headers,
+        )
+        assert ed_run_ms.status_code == 200, ed_run_ms.text
+        ed_run_ms_body = ed_run_ms.json()
+        assert ed_run_ms_body["can_view_technical_logs"] is True
+        assert all(a["log_path"] for a in ed_run_ms_body["attempts"])
+        sql_ms_att = next(a for a in ed_run_ms_body["attempts"] if a["node_id"] == "sql_fail")
+        assert _RESCHEDULE_SECRET in (sql_ms_att["reschedule_summary"] or "")
+        assert sql_ms_att["sensor_state"] is not None

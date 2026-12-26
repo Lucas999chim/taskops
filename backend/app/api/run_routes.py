@@ -551,10 +551,7 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
     else:
         require_task_perm(session, actor, run.dag_id, "task.cancel")
     payload = _transition(session, run_id, RunStatus.CANCELLED, actor=actor.username)
-    if not can_view_technical_logs(session, actor, run.dag_id):
-        sanitize_run_payload(payload)
-    else:
-        payload["can_view_technical_logs"] = True
+    _apply_technical_log_visibility(payload, can_view_technical_logs(session, actor, run.dag_id))
     if actor.service_account_id is not None:
         strip_run_definition(payload)
     return payload
@@ -570,13 +567,14 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     require_task_perm(session, actor, run.dag_id, "task.clear")
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
     if "inputs" in body.model_fields_set:
         raise HTTPException(
             status_code=400,
             detail={"message": "clear rejected", "reason": "inputs_not_editable"},
         )
     try:
-        return clear_run(
+        payload = clear_run(
             run_id=run_id,
             confirm_text=body.confirm_text,
             cascade=body.cascade,
@@ -601,6 +599,7 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
                 "target": exc.target.value,
             },
         ) from None
+    return _apply_technical_log_visibility(payload, can_tech)
 
 
 @router.post("/runs/{run_id}/complete")
@@ -638,10 +637,11 @@ def mark_run_success_route(
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     require_task_perm(session, actor, run.dag_id, "task.clear")
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
     # The request session must not hold a read lock across the override write.
     session.rollback()
     try:
-        return mark_run_success(run_id=run_id, actor=actor.username)
+        payload = mark_run_success(run_id=run_id, actor=actor.username)
     except RunNotFound:
         raise HTTPException(status_code=404, detail="run not found") from None
     except MarkSuccessRejected as exc:
@@ -649,6 +649,7 @@ def mark_run_success_route(
             status_code=exc.status_code,
             detail={"message": "mark success rejected", "reason": exc.reason},
         ) from None
+    return _apply_technical_log_visibility(payload, can_tech)
 
 
 @router.post(
@@ -675,10 +676,11 @@ def mark_success(
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     require_task_perm(session, actor, run.dag_id, "task.clear")
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
     # The request session must not hold a read lock across the override write.
     session.rollback()
     try:
-        return mark_node_success(
+        payload = mark_node_success(
             run_id=run_id,
             node_id=node_id,
             actor=actor.username,
@@ -690,6 +692,16 @@ def mark_success(
             status_code=exc.status_code,
             detail={"message": "mark success rejected", "reason": exc.reason},
         ) from None
+    return _apply_technical_log_visibility(payload, can_tech)
+
+
+def _apply_technical_log_visibility(payload: dict, can_tech: bool) -> dict:
+    """Mask technical attempt fields when the caller lacks technical log access."""
+    if can_tech:
+        payload["can_view_technical_logs"] = True
+    else:
+        sanitize_run_payload(payload)
+    return payload
 
 
 def _resolve_log_view(requested: str | None, can_tech: bool) -> str:
