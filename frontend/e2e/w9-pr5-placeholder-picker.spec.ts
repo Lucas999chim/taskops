@@ -400,8 +400,17 @@ test("W9-PR5 {x} placeholder picker works across templateable fields, 4 groups, 
     await expect(popover).toBeHidden();
 
     // Verify Read-only mode hides {x} (publish draft and view published version, or switch node inspection after version view).
+    await expect(page.getByText("Unsaved", { exact: true })).toBeVisible();
+    const saveDraftResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/dags/${dagId}/draft`) &&
+        response.request().method() === "PUT" &&
+        response.status() === 200,
+    );
     await page.getByRole("button", { name: "Save draft" }).click();
-    await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    await saveDraftResponse;
+    await expect(page.getByText("Draft saved").last()).toBeVisible();
+    await expect(page.getByText("Unsaved", { exact: true })).toHaveCount(0);
 
     // Trigger publish check via a separate valid task so read-only mode is strictly verified.
     const bodyText = await page.locator("body").innerText();
