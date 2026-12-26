@@ -71,6 +71,15 @@ export function validateEnvRows(rows: readonly EnvRow[]): Record<string, string>
   return errors;
 }
 
+export function firstEnvRowError(rows: readonly EnvRow[]): string | null {
+  const errors = validateEnvRows(rows);
+  for (const row of rows) {
+    const error = errors[row.id];
+    if (error) return error;
+  }
+  return null;
+}
+
 function stableEnvKey(env: Record<string, string> | undefined): string {
   if (!env) return "";
   return JSON.stringify(
@@ -83,24 +92,52 @@ export function EnvVarsEditor({
   onChange,
   onValidationChange,
   readOnly = false,
+  rows: controlledRows,
+  onRowsChange,
 }: {
   value: Record<string, string> | undefined;
   onChange: (next: Record<string, string> | undefined) => void;
   onValidationChange?: (hasError: boolean) => void;
   readOnly?: boolean;
+  /** Optional controlled draft rows so orphan/duplicate rows survive tab switches. */
+  rows?: EnvRow[];
+  onRowsChange?: (nextRows: EnvRow[]) => void;
 }) {
-  const [rows, setRows] = useState<EnvRow[]>(() => rowsFromEnv(value));
+  const [innerRows, setInnerRows] = useState<EnvRow[]>(() => rowsFromEnv(value));
+  const [innerSyncedKey, setInnerSyncedKey] = useState<string>(() => stableEnvKey(value));
+  const [innerEmittedKey, setInnerEmittedKey] = useState<string>(() => stableEnvKey(value));
+  const isControlled = onRowsChange !== undefined;
+  const rows = controlledRows ?? innerRows;
   const lastEmittedRef = useRef<string>(stableEnvKey(value));
+  const incomingKey = stableEnvKey(value);
+
+  if (!isControlled && incomingKey !== innerSyncedKey) {
+    setInnerSyncedKey(incomingKey);
+    if (incomingKey !== innerEmittedKey) {
+      setInnerEmittedKey(incomingKey);
+      setInnerRows(rowsFromEnv(value));
+    }
+  }
 
   useEffect(() => {
-    const incoming = stableEnvKey(value);
-    if (incoming === lastEmittedRef.current) return;
-    lastEmittedRef.current = incoming;
-    setRows(rowsFromEnv(value));
-  }, [value]);
+    if (!isControlled) return;
+    if (incomingKey === lastEmittedRef.current) return;
+    lastEmittedRef.current = incomingKey;
+    onRowsChange(rowsFromEnv(value));
+  }, [incomingKey, isControlled, onRowsChange, value]);
+
+  const setRows = (nextOrUpdater: EnvRow[] | ((current: EnvRow[]) => EnvRow[])) => {
+    const next = typeof nextOrUpdater === "function" ? nextOrUpdater(rows) : nextOrUpdater;
+    if (onRowsChange) {
+      onRowsChange(next);
+    } else {
+      setInnerRows(next);
+    }
+  };
 
   const errors = validateEnvRows(rows);
-  const hasError = Object.keys(errors).length > 0;
+  const firstErrorRowId = rows.find((row) => errors[row.id] !== undefined)?.id ?? null;
+  const hasError = firstErrorRowId !== null;
 
   useEffect(() => {
     onValidationChange?.(hasError);
@@ -108,8 +145,19 @@ export function EnvVarsEditor({
 
   function commit(nextRows: EnvRow[]) {
     setRows(nextRows);
+    const nextErrors = validateEnvRows(nextRows);
+    const hasDuplicate = Object.values(nextErrors).some((msg) =>
+      msg.startsWith("Duplicate key "),
+    );
+    // Avoid silently dropping a duplicate value into config.env while live row
+    // validation errors block Save draft and Publish version.
+    if (hasDuplicate) return;
     const nextEnv = envFromRows(nextRows);
-    lastEmittedRef.current = stableEnvKey(nextEnv);
+    const nextKey = stableEnvKey(nextEnv);
+    lastEmittedRef.current = nextKey;
+    if (!isControlled) {
+      setInnerEmittedKey(nextKey);
+    }
     onChange(nextEnv);
   }
 
@@ -122,7 +170,7 @@ export function EnvVarsEditor({
   }
 
   function addRow() {
-    setRows((current) => [...current, { id: createRowId(), key: "", value: "" }]);
+    setRows([...rows, { id: createRowId(), key: "", value: "" }]);
   }
 
   function handleKeyPaste(event: ClipboardEvent<HTMLInputElement>, rowId: string) {
@@ -171,6 +219,7 @@ export function EnvVarsEditor({
                     placeholder="KEY"
                     aria-label={`Environment key ${index + 1}`}
                     aria-invalid={error ? "true" : undefined}
+                    data-focus-target={row.id === firstErrorRowId ? "true" : undefined}
                     status={error ? "error" : undefined}
                     spellCheck={false}
                     className="env-kv-editor__key font-mono text-xs"

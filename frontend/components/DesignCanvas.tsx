@@ -305,6 +305,7 @@ function CanvasInner({
                 className="canvas-tool"
                 aria-label="Zoom out"
                 title="Zoom out"
+                disabled={viewport.zoom <= CANVAS_MIN_ZOOM}
                 onClick={() => void flow.zoomOut({ duration: 150 })}
               >
                 <Minus aria-hidden="true" />

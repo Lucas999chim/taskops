@@ -19,6 +19,7 @@ export type InputField = {
 export type TaskVariable = {
   name: string;
   value: string;
+  description?: string;
 };
 
 export type InputFileValue = {
@@ -54,7 +55,11 @@ export function readVariables(raw: unknown): TaskVariable[] {
     const record = item as Record<string, unknown>;
     const name = typeof record.name === "string" ? record.name : "";
     const value = typeof record.value === "string" ? record.value : "";
-    variables.push({ name, value });
+    const description =
+      typeof record.description === "string" && record.description.trim() !== ""
+        ? record.description.trim()
+        : undefined;
+    variables.push(description ? { name, value, description } : { name, value });
   }
   return variables;
 }

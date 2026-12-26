@@ -30,6 +30,7 @@ import {
 
 const FILE_IMPORT_TABLE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const FILE_IMPORT_COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const FILE_COMPRESS_GLOB = /[*?[]/;
 
 /** True when a relative run-folder path escapes or is malformed. */
@@ -1620,6 +1621,23 @@ function configRules(node: DagNode): ValidationRule[] {
           "advanced",
         ),
       );
+    }
+  }
+  if (config.env && typeof config.env === "object" && !Array.isArray(config.env)) {
+    for (const key of Object.keys(config.env)) {
+      if (!ENV_KEY_PATTERN.test(key)) {
+        rules.push(
+          rule(
+            node,
+            "env",
+            `Invalid environment key "${key}". Use letters, digits, and underscores only; cannot start with a digit.`,
+            `${node.id}: env key '${key}' must match [A-Za-z_][A-Za-z0-9_]*`,
+            "config",
+            "advanced",
+          ),
+        );
+        break;
+      }
     }
   }
   return rules;

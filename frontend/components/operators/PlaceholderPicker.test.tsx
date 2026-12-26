@@ -31,7 +31,7 @@ function makeCatalog(operator = "sql_export") {
       { id: "target", data: { operator } },
     ],
     edges: [{ source: "exp_1", target: "target" }],
-    variables: [{ name: "ENV_NAME" }],
+    variables: [{ name: "ENV_NAME", description: "Target runtime environment" }],
     centralizedVariables: [
       { key: "DB_TOKEN", team_id: 2, team_name: "Data", is_secret: true, description: "Prod token" },
     ],
@@ -113,7 +113,9 @@ describe("PlaceholderPicker & Field {x} trigger", () => {
     expect(popover.querySelector('[data-testid="placeholder-group-xcom"]')).not.toBeNull();
     expect(popover.textContent).toContain("DB_TOKEN");
     expect(popover.textContent).toContain("Secret");
+    expect(popover.textContent).toContain("Target runtime environment");
     expect(popover.textContent).toContain("output_path");
+    expect(popover.textContent).toContain("sheets");
 
     const search = popover.querySelector<HTMLInputElement>('[data-testid="placeholder-picker-search"]')!;
     act(() => setInputValue(search, "ds_nodash"));

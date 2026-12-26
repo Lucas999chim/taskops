@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readVariables } from "@/lib/runInputs";
 import {
   BUILTIN_MACROS,
   OPERATOR_XCOM_KEYS,
@@ -183,6 +184,7 @@ describe("buildPlaceholderCatalog", () => {
       "row_count",
       "format",
       "byte_size",
+      "sheets",
     ]);
     expect(xcom.find((e) => e.nodeId === "zip_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
       "output_path",
@@ -212,6 +214,33 @@ describe("buildPlaceholderCatalog", () => {
       { key: "value", description: "Custom key printed via XCOM JSON" },
     ]);
     expect(OPERATOR_XCOM_KEYS.sql_export?.map((k) => k.key)).toContain("output_path");
+    expect(OPERATOR_XCOM_KEYS.sql_export?.map((k) => k.key)).toContain("sheets");
+  });
+
+  it("preserves task-level variable descriptions through readVariables and buildPlaceholderCatalog", () => {
+    const parsedVars = readVariables([
+      { name: "REPORT_TAG", value: "daily", description: "Tag added to report filenames" },
+    ]);
+    expect(parsedVars).toEqual([
+      { name: "REPORT_TAG", value: "daily", description: "Tag added to report filenames" },
+    ]);
+    const catalog = buildPlaceholderCatalog({
+      nodeId: "n1",
+      nodes: [{ id: "n1", data: { operator: "bash" } }],
+      edges: [],
+      variables: parsedVars,
+    });
+    const entry = catalog.entries.find(
+      (item) => item.kind === "variable" && item.name === "REPORT_TAG",
+    );
+    expect(entry).toEqual({
+      kind: "variable",
+      name: "REPORT_TAG",
+      scope: "task",
+      teamName: null,
+      isSecret: false,
+      description: "Tag added to report filenames",
+    });
   });
 
   it("never attaches secret variable values to catalog entries", () => {

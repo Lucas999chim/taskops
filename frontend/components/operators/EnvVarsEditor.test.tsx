@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   envFromRows,
   EnvVarsEditor,
+  firstEnvRowError,
   validateEnvRows,
+  type EnvRow,
 } from "@/components/operators/EnvVarsEditor";
+import { envDefinitionError } from "@/lib/dagDefinition";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,6 +49,25 @@ describe("EnvVarsEditor helpers", () => {
     expect(errors.c).toMatch(/Duplicate key "DUP_KEY"/);
     expect(errors.d).toMatch(/Duplicate key "DUP_KEY"/);
     expect(errors.e).toBeUndefined();
+  });
+
+  it("returns the first row validation error in order and ignores blank rows", () => {
+    expect(firstEnvRowError([])).toBeNull();
+    expect(firstEnvRowError([{ id: "blank", key: "", value: "" }])).toBeNull();
+    expect(firstEnvRowError([{ id: "ok", key: "GOOD", value: "1" }])).toBeNull();
+    expect(
+      firstEnvRowError([
+        { id: "ok", key: "GOOD", value: "1" },
+        { id: "orphan", key: "", value: "keep-me" },
+        { id: "bad", key: "1BAD", value: "x" },
+      ]),
+    ).toBe("Key is required.");
+    expect(
+      firstEnvRowError([
+        { id: "d1", key: "DUP_KEY", value: "v1" },
+        { id: "d2", key: "DUP_KEY", value: "v2" },
+      ]),
+    ).toBe('Duplicate key "DUP_KEY".');
   });
 });
 
@@ -113,9 +135,45 @@ describe("EnvVarsEditor component", () => {
     act(() => setInputValue(keyInput, "API_KEY"));
 
     expect(onValidationChange).toHaveBeenLastCalledWith(true);
+    expect(onChange).not.toHaveBeenCalled();
     const alerts = container.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(2);
     expect(alerts[0]?.textContent).toContain('Duplicate key "API_KEY"');
+    expect(
+      container
+        .querySelector<HTMLInputElement>('input[aria-label="Environment key 1"]')
+        ?.getAttribute("data-focus-target"),
+    ).toBe("true");
+
+    // Resolving the duplicate key emits the preserved values without dropping either entry.
+    act(() => setInputValue(keyInput, "API_KEY_2"));
+    expect(onValidationChange).toHaveBeenLastCalledWith(false);
+    expect(onChange).toHaveBeenLastCalledWith({ API_KEY: "one", API_KEY_2: "" });
+  });
+
+  it("marks the offending orphan row as the focus target and ignores fully blank rows", () => {
+    const onValidationChange = vi.fn();
+    act(() => {
+      root.render(
+        <EnvVarsEditor
+          value={{ OK: "1" }}
+          onChange={vi.fn()}
+          onValidationChange={onValidationChange}
+        />,
+      );
+    });
+
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="env-kv-add"]')!.click());
+    expect(onValidationChange).toHaveBeenLastCalledWith(false);
+
+    const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="Environment value 2"]')!;
+    act(() => setInputValue(valueInput, "keep-me"));
+    expect(onValidationChange).toHaveBeenLastCalledWith(true);
+    expect(
+      container
+        .querySelector<HTMLInputElement>('input[aria-label="Environment key 2"]')
+        ?.getAttribute("data-focus-target"),
+    ).toBe("true");
   });
 
   it("disables editing controls in readOnly mode", () => {
@@ -158,5 +216,77 @@ describe("EnvVarsEditor component", () => {
 
     expect(onChange).toHaveBeenLastCalledWith({ FOO: "bar", QUOTED: "a=b" });
     expect(container.querySelectorAll('[data-testid^="env-kv-row-"]')).toHaveLength(2);
+  });
+
+  it("preserves orphan draft rows when controlled rows survive unmount/remount", () => {
+    let draftRows: EnvRow[] = [];
+    const onChange = vi.fn();
+    const onRowsChange = vi.fn((next: EnvRow[]) => {
+      draftRows = next;
+      act(() => {
+        root.render(
+          <EnvVarsEditor
+            value={undefined}
+            rows={draftRows}
+            onRowsChange={onRowsChange}
+            onChange={onChange}
+          />,
+        );
+      });
+    });
+
+    act(() => {
+      root.render(
+        <EnvVarsEditor
+          value={undefined}
+          rows={draftRows}
+          onRowsChange={onRowsChange}
+          onChange={onChange}
+        />,
+      );
+    });
+
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="env-kv-add"]')!.click());
+    const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="Environment value 1"]')!;
+    act(() => setInputValue(valueInput, "orphan_value"));
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Key is required.");
+
+    // Simulate switching away and back (remount with preserved parent draftRows).
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <EnvVarsEditor
+          value={undefined}
+          rows={draftRows}
+          onRowsChange={onRowsChange}
+          onChange={onChange}
+        />,
+      );
+    });
+    expect(
+      container.querySelector<HTMLInputElement>('input[aria-label="Environment value 1"]')?.value,
+    ).toBe("orphan_value");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Key is required.");
+  });
+
+  it("rejects invalid env keys via envDefinitionError", () => {
+    const err = envDefinitionError({
+      nodes: [
+        {
+          id: "n1",
+          operator: "bash",
+          display_name: "Run",
+          config: { command: "echo hi", env: { "1BAD": "x" } },
+          pass_output_to_downstream: false,
+          inputs: [],
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+      variables: [],
+    });
+    expect(err).toContain("1BAD");
   });
 });

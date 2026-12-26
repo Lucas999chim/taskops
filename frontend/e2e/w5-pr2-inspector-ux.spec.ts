@@ -181,11 +181,11 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
   const runLimitsBlock = inspector
     .locator("section.inspector-block")
     .filter({ hasText: "Run limits" });
-  await runLimitsBlock.getByLabel("Timeout (seconds)").fill("bad");
+  await runLimitsBlock.getByLabel("Timeout (seconds)", { exact: true }).fill("bad");
   await runLimitsBlock.getByRole("button", { name: "Run limits" }).click();
   await expect(runLimitsBlock).toHaveAttribute("data-expanded", "false");
   await expect(runLimitsBlock.getByTestId("inspector-block-error-dot")).toBeVisible();
   await page.getByRole("button", { name: "Publish version" }).click();
   await expect(runLimitsBlock).toHaveAttribute("data-expanded", "true");
-  await expect(runLimitsBlock.getByLabel("Timeout (seconds)")).toBeFocused();
+  await expect(runLimitsBlock.getByLabel("Timeout (seconds)", { exact: true })).toBeFocused();
 });

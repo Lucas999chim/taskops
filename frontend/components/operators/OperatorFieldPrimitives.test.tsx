@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   Block,
@@ -203,11 +203,18 @@ describe("Block collapsible sections", () => {
       container.querySelector<HTMLButtonElement>("button.inspector-block__header")?.getAttribute("aria-expanded"),
     ).toBe("true");
 
-    // User manually collapses it; error dot appears on the collapsed header.
+    // User manually collapses it; error dot appears on the collapsed header without polluting accessible name.
     act(() => {
       container.querySelector<HTMLButtonElement>("button.inspector-block__header")?.click();
     });
-    expect(container.querySelector('[data-testid="inspector-block-error-dot"]')).not.toBeNull();
+    const collapsedHeader = container.querySelector<HTMLButtonElement>("button.inspector-block__header")!;
+    const dot = container.querySelector('[data-testid="inspector-block-error-dot"]')!;
+    expect(dot).not.toBeNull();
+    expect(dot.getAttribute("aria-hidden")).toBe("true");
+    expect(collapsedHeader.textContent?.trim()).toBe("Run limits");
+    const descId = collapsedHeader.getAttribute("aria-describedby")!;
+    expect(descId).toBeTruthy();
+    expect(document.getElementById(descId)?.textContent).toBe("Section has validation errors");
 
     // focusField targeting timeout_seconds auto-expands the section again.
     act(() => {
@@ -316,47 +323,71 @@ describe("Option A primitives (Field, FieldHelpTip, InlineToggleField, FieldGrid
     expect(labelEl.getAttribute("for")).toBe(inputEl.id);
     const helpBtn = container.querySelector<HTMLButtonElement>('[data-testid="field-help-trigger"]')!;
     expect(helpBtn.closest("label")).toBeNull();
-    expect(helpBtn.getAttribute("aria-label")).toBe("Field help");
+    expect(helpBtn.getAttribute("aria-label")).toBe("Help for Target table");
   });
 
-  it("opens FieldHelpTip on hover/focus/click, closes on Escape without propagating to document", () => {
-    act(() => {
-      root.render(
-        <FieldHelpTip label="Retry delay" content="Wait seconds." extra="Max 86400s." />,
-      );
-    });
-    const trigger = container.querySelector<HTMLButtonElement>('[data-testid="field-help-trigger"]')!;
-    expect(document.querySelector('[role="tooltip"]')).toBeNull();
-
-    // Hover opens
-    act(() => {
-      trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    });
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Wait seconds.");
-    act(() => {
-      trigger.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
-    });
-    expect(document.querySelector('[role="tooltip"]')).toBeNull();
-
-    // Click pins open, Escape closes and stops propagation before React Flow / Guide drawer.
-    act(() => trigger.click());
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Max 86400s.");
-
-    let docReceivedEscape = false;
-    const docListener = () => {
-      docReceivedEscape = true;
-    };
-    document.addEventListener("keydown", docListener);
+  it("opens FieldHelpTip on hover/focus/click with a 120ms close bridge and closes on Escape without propagating to document", () => {
+    vi.useFakeTimers();
     try {
       act(() => {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+        root.render(
+          <FieldHelpTip label="Retry delay" content="Wait seconds." extra="Max 86400s." />,
+        );
       });
+      const trigger = container.querySelector<HTMLButtonElement>('[data-testid="field-help-trigger"]')!;
+      expect(trigger.getAttribute("aria-label")).toBe("Help for Retry delay");
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+      // Hover opens and stays open briefly across the 6px hover bridge.
+      act(() => {
+        trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Wait seconds.");
+      act(() => {
+        trigger.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(60);
+      });
+      const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]');
+      expect(tooltip).not.toBeNull();
+
+      // Entering tooltip before delay cancels close.
+      act(() => {
+        tooltip!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(200);
+      });
+      expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+
+      // Leaving tooltip closes after 120ms delay.
+      act(() => {
+        tooltip!.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+        vi.advanceTimersByTime(125);
+      });
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+      // Click pins open, Escape closes and stops propagation before React Flow / Guide drawer.
+      act(() => trigger.click());
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Max 86400s.");
+
+      let docReceivedEscape = false;
+      const docListener = () => {
+        docReceivedEscape = true;
+      };
+      document.addEventListener("keydown", docListener);
+      try {
+        act(() => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+        });
+      } finally {
+        document.removeEventListener("keydown", docListener);
+      }
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+      expect(docReceivedEscape).toBe(false);
     } finally {
-      document.removeEventListener("keydown", docListener);
+      vi.useRealTimers();
     }
-    expect(document.querySelector('[role="tooltip"]')).toBeNull();
-    expect(docReceivedEscape).toBe(false);
   });
 
   it("clamps FieldHelpTip within viewport bounds so it never clips off the right edge", () => {

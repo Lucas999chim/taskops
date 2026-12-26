@@ -175,7 +175,7 @@ export function HtmlMessageEditor({
                   position: "absolute",
                   top: 8,
                   left: 10,
-                  color: "#9CA3AF",
+                  color: "var(--fg-muted)",
                   pointerEvents: "none",
                 }}
               >
@@ -194,9 +194,10 @@ export function HtmlMessageEditor({
               style={{
                 minHeight: 120,
                 padding: "8px 10px",
-                border: "1px solid #D1D5DB",
+                border: "1px solid var(--border)",
                 borderRadius: 6,
-                background: "#FFFFFF",
+                background: "var(--surface)",
+                color: "var(--foreground)",
                 outline: "none",
               }}
             />
@@ -233,7 +234,7 @@ export function HtmlMessageEditor({
           onPressEnter={applyLink}
         />
         {linkError ? (
-          <span style={{ display: "block", marginTop: 8, color: "#B91C1C", fontSize: 12 }}>{linkError}</span>
+          <span style={{ display: "block", marginTop: 8, color: "var(--tone-failed-text)", fontSize: 12 }}>{linkError}</span>
         ) : null}
       </Modal>
     </div>

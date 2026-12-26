@@ -546,7 +546,7 @@ export function Select<T extends string | number = string>({
     if (measured > 0) {
       setPopWidth((previous) => (previous === measured ? previous : measured));
     }
-  }, [open, rect, visible.length, loading, multi, selected.length]);
+  }, [open, rect, visible.length, draft, loading, multi, selected.length]);
 
   useEffect(() => {
     if (!open) return;

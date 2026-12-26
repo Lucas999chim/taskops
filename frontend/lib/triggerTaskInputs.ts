@@ -59,7 +59,7 @@ export function parseTriggerInputs(raw: unknown): ParsedTriggerInputs {
   if (typeof raw === "string") {
     const trimmed = raw.trim();
     if (trimmed === "") return { kind: "empty", values: {} };
-    if (trimmed.startsWith("{{") && !trimmed.startsWith("{")) {
+    if (trimmed.startsWith("{{")) {
       return { kind: "raw", reason: "template_wrapper" };
     }
     try {
