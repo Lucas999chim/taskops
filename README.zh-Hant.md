@@ -407,7 +407,7 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 `bash` 的 config 為 `{"command": "echo hello"}`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 適用於 bash。超過 `OPERATOR_TIMEOUT_MAX_SECONDS` 的 timeout 會以上限執行。bash 與 python 執行時僅具有 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ`、`USER` 與 node 的 `env`，並受 `OPERATOR_RLIMIT_AS_BYTES`、`OPERATOR_RLIMIT_NOFILE`、`OPERATOR_RLIMIT_FSIZE_BYTES` 限制，另加由 node timeout 得出的 CPU 限制。超過其中一項限制的程序會以 `resource limit exceeded` 失敗。算子亦會取得 `RLIMIT_NPROC`（`OPERATOR_MAX_PROCS`，預設 256，`0` 停用），以限制單一任務內的 fork bomb；預設值只在算子切換至專用的 `OPERATOR_RUN_AS_USER` 帳號時套用，而明確設定的非預設值一律生效。沒有 `keep_working_directory` 時，程序會在 `OPERATOR_WORKDIR_ROOT` 之下的臨時資料夾執行，attempt 結束時刪除。具有該設定時，資料夾為 `{root}/{task id}/{node id}` 並保留。已儲存的 `cwd` 會被忽略。這不是檔案系統 jail：root 以外的絕對路徑仍然可以使用。`sql_execute` 亦接受 `timeout_seconds`。Data source 透過 `POST /data-sources` 建立。密碼在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它。只有後端會解密，而且僅在開啟連線時。算子不會讀取 ciphertext 或明文密碼。
 
-`sql_execute` 可以開啟 MySQL、PostgreSQL 或 Oracle。對可選 Compose 伺服器的真實 MySQL 或 PostgreSQL `SELECT 1` 說明於 [Live MySQL and PostgreSQL](#live-mysql-and-postgresql)。CI 會從 `docker-compose.live-sql.yml` 啟動這些伺服器，並以 `LIVE_SQL=1` 執行 pytest。Oracle 不在該 smoke 的範圍。Data source 的 `driver` 選擇客戶端：MySQL（PyMySQL）、PostgreSQL（psycopg）、Oracle（python-oracledb，thin mode）。空的 driver 會由 JDBC subprotocol 推斷。URL subprotocol 必須與所選 driver 相符。PostgreSQL 接受 `jdbc:postgres:`。範例：`jdbc:mysql://host:3306/database`、`jdbc:postgresql://host:5432/database`、`jdbc:oracle:thin:@//host:1521/service` 與 `jdbc:oracle:thin:@host:1521:ORCL`。不支援的 driver 或 subprotocol 會令該 attempt 與連線測試以清晰的英文錯誤失敗。儲存 driver 時，不相符會回傳 HTTP 422。`POST /data-sources` 會拒絕不是 `jdbc:<subprotocol>:<subname>` 的 URL。`POST /data-sources/{id}/test` 與 `POST /hosts/{id}/test` 會為 developer 與 admin 檢查連線。正文為 `{"ok": true}` 或 `{"ok": false, "error": "..."}`，不包含密碼或私鑰。`DELETE /data-sources/{id}` 與 `DELETE /hosts/{id}` 會在沒有非歸檔任務版本再指名該連線時移除它。版本透過任何算子（包括巢狀欄位）上任何 `data_source` config 欄位指名 data source，並透過任何 `host` config 欄位指名 host。未發佈的 debug snapshot 不算歸檔，因此仍然阻止刪除。已歸檔版本不會。若仍有版本指名該連線，回應為 HTTP 409，`detail.tasks` 會列出每個引用任務的 `id` 與 `name`。該 row 保留。
+`sql_execute` 可以開啟 MySQL、PostgreSQL 或 Oracle。對可選 Compose 伺服器的真實 MySQL 或 PostgreSQL `SELECT 1` 說明於 [Live MySQL and PostgreSQL](#live-mysql-and-postgresql)。CI 會從 `docker-compose.live-sql.yml` 啟動這些伺服器，並以 `LIVE_SQL=1` 執行 pytest。Oracle 不在該 smoke 的範圍。Data source 的 `driver` 選擇客戶端：MySQL（PyMySQL）、PostgreSQL（psycopg）、Oracle（python-oracledb，預設 Thin mode；Oracle 11g 可透過 `ORACLE_CLIENT_LIB_DIR` 啟用 Thick mode）。空的 driver 會由 JDBC subprotocol 推斷。URL subprotocol 必須與所選 driver 相符。PostgreSQL 接受 `jdbc:postgres:`。範例：`jdbc:mysql://host:3306/database`、`jdbc:postgresql://host:5432/database`、`jdbc:oracle:thin:@//host:1521/service` 與 `jdbc:oracle:thin:@host:1521:ORCL`。不支援的 driver 或 subprotocol 會令該 attempt 與連線測試以清晰的英文錯誤失敗。儲存 driver 時，不相符會回傳 HTTP 422。`POST /data-sources` 會拒絕不是 `jdbc:<subprotocol>:<subname>` 的 URL。`POST /data-sources/{id}/test` 與 `POST /hosts/{id}/test` 會為 developer 與 admin 檢查連線。正文為 `{"ok": true}` 或 `{"ok": false, "error": "..."}`，不包含密碼或私鑰。`DELETE /data-sources/{id}` 與 `DELETE /hosts/{id}` 會在沒有非歸檔任務版本再指名該連線時移除它。版本透過任何算子（包括巢狀欄位）上任何 `data_source` config 欄位指名 data source，並透過任何 `host` config 欄位指名 host。未發佈的 debug snapshot 不算歸檔，因此仍然阻止刪除。已歸檔版本不會。若仍有版本指名該連線，回應為 HTTP 409，`detail.tasks` 會列出每個引用任務的 `id` 與 `name`。該 row 保留。
 
 `python` 的 config 預設為 inline：`{"mode": "inline", "code": "print(1)"}`。若要改為執行已掛載的腳本，請設定 `{"mode": "file", "script": "etl/daily_sync.py", "args": ["--date", "{{ var.run_date }}"]}`。腳本路徑必須相對於 `PYTHON_SCRIPTS_DIR`（預設為 `/scripts`）；絕對路徑、`..`、非 `.py` 檔案、不存在的檔案，以及解析後位於根目錄之外的符號連結，都會在直譯器啟動前被拒絕。Docker stack 會將 `PYTHON_SCRIPTS_HOST_DIR`（預設為 `./python-scripts`）以唯讀方式掛載至該處。Inline 原始碼會在獨立隔離的直譯器（`python -I`）中由 stdin 執行；腳本則以獨立程序執行，且其所在目錄會加入匯入路徑。兩者都會接收直接上游的 XCom JSON 作為 `TASKOPS_XCOM_JSON`，以及直接下游 id 作為 `TASKOPS_DOWNSTREAM_IDS`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 與 bash 相同。Cancel 會終止 process group。
 
@@ -423,7 +423,7 @@ Wired key 會在 worker 或連線測試開啟連線時讀取。其他 key 僅會
 | --- | --- | --- | --- | --- |
 | `connect_timeout` | PyMySQL `connect_timeout`。預設 30。 | psycopg `connect_timeout`。預設 30。低於 2 秒的值會被 driver 提升至 2。 | python-oracledb `tcp_connect_timeout`。預設 30。 | `ssh -o ConnectTimeout`。未設定時使用 `timeout`。兩者皆未設定時，測試會等待 5 秒，任務執行則不設定 ConnectTimeout。 |
 | `timeout` | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 |
-| `ssl` | Boolean。`true` 要求 TLS 但不驗證憑證。`false` 停用 TLS。未設定時維持 preferred mode。憑證路徑僅會儲存。 | Boolean。`true` 設定 `sslmode=require`。`false` 設定 `sslmode=disable`。未設定時使用 driver 預設值。 | Boolean。`true` 會傳入預設 TLS context。`false` 與未設定使用純 TCP。Wallet 路徑僅會儲存。 | Boolean。預設與 `true` 維持 `StrictHostKeyChecking=accept-new`。`false` 設定 `StrictHostKeyChecking=no`。SSH 沒有 TLS。 |
+| `ssl` | Boolean。`true` 要求 TLS 但不驗證憑證。`false` 停用 TLS。未設定時維持 preferred mode。憑證路徑僅會儲存。 | Boolean。`true` 設定 `sslmode=require`。`false` 設定 `sslmode=disable`。未設定時使用 driver 預設值。 | Boolean。Thin mode 中 `true` 會傳入預設 TLS context；Thick mode 會設定 `protocol="tcps"`（不會傳入 `ssl_context`）。`false` 與未設定使用純 TCP。`extra` 中的 Wallet 路徑僅會儲存（Thick mode 請改設 `ORACLE_CLIENT_CONFIG_DIR`）。 | Boolean。預設與 `true` 維持 `StrictHostKeyChecking=accept-new`。`false` 設定 `StrictHostKeyChecking=no`。SSH 沒有 TLS。 |
 | `proxy_jump` | 僅儲存。 | 僅儲存。 | 僅儲存。 | OpenSSH jump host（`host`、`user@host` 或 `host:port`），以 `ssh -J` 傳入。未設定代表直連。 |
 | `proxy` | 僅儲存。 | 僅儲存。 | 僅儲存。python-oracledb 具有 `https_proxy`，而此自由格式字串不會傳入。 | 僅當其為 host 字串且 `proxy_jump` 未設定時，才會作為 jump host 使用。其他形式僅會儲存，不會套用。 |
 
@@ -447,13 +447,27 @@ Worker 會為每個執行過的 attempt 寫入 `logs/{dag_id}/{run_id}/{attempt_
 
 Trigger 仍然會記錄一個 run-level attempt。當圖具有 node 且 run 尚未有任何 node attempts 時，worker 會為每個 node 追加一個 attempt（Clear 本身亦會如此做）。
 
+### Oracle 11g（Thick Mode）
+
+`python-oracledb` 預設以 **Thin mode** 執行（支援 Oracle Database 12.1+）。舊版 **Oracle 11g** 在 Thin mode 會回傳 `DPY-3010`，需透過 Oracle Instant Client 啟用 **Thick mode**。TaskOps 不會將專有 Oracle 二進位檔案提交至 Git 或打包進 Docker image；`backend/Dockerfile` 僅安裝 Debian 執行期相依套件 `libaio1`。
+
+1. 下載符合容器架構（`x86_64` 或 `arm64`）的 Linux 版 **Oracle Instant Client Basic Light**。
+2. 於 `docker-compose.yml` 中，將解壓後的目錄唯讀掛載至 `api` 與 `worker` 兩者的 `/opt/oracle/instantclient`：
+   ```yaml
+   volumes:
+     - ./instantclient:/opt/oracle/instantclient:ro
+   ```
+3. 於 `.env` 設定 `ORACLE_CLIENT_LIB_DIR=/opt/oracle/instantclient`（如有 `sqlnet.ora`、`tnsnames.ora` 或 wallet，可額外設定 `ORACLE_CLIENT_CONFIG_DIR`），然後重啟 `api` 與 `worker`。
+
+管理員可於 **Admin → System Health** 及 Dashboard **System health** 卡片確認目前生效的模式（`Thin` 或 `Thick`）。
+
 ## Login
 
 `GET /health` 維持公開。其他 API 路由要求 `Authorization: Bearer <token>`。UI 不會在 JavaScript 中持有 token：Next.js BFF 於 `/api/*` 轉發請求，登入時伺服器設定 HttpOnly `session` cookie（`SameSite=Lax`、`Path=/`，HTTPS 時加 `Secure`）。Cookie 以 `Max-Age` 與 `Expires` 跟隨後端 12 小時的絕對 session TTL，瀏覽器與後端會在同一時間失效。匿名瀏覽會導向 `/login`；沒有 cookie 時 BFF 回傳 401。BFF 的狀態變更請求在瀏覽器有送出 `Origin` 時要求同源；沒有 `Origin` 標頭的非瀏覽器請求（CLI 等）會放行，並依賴 `SameSite=Lax` 限制 cookie 的傳送範圍。瀏覽器在狀態變更請求一定會送 `Origin`，因此兩項檢查足以覆蓋瀏覽器的 CSRF。BFF 的後端目標取自 `API_BASE_URL`（預設 `http://127.0.0.1:8765`；compose 使用 `http://api:8765`），logout 或後端回傳 401 時會清除 cookie。經認證的 BFF 回應與 login／logout 皆送出 `Cache-Control: private, no-store` 與 `Vary: Cookie`。
 
 本地 admin：設定 `LOCAL_ADMIN_PASSWORD`（與 `SECRET_KEY`），然後啟動 API。第一次啟動會 hash 一筆 row。使用 `LOCAL_ADMIN_USERNAME` 在 `/login` 登入。密碼錯誤會停留在該頁。`POST /auth/logout` 之後 `GET /dags` 會回傳 401。沒有路由可以建立第二個本地 admin。
 
-LDAP：設定 `LDAP_URL`。API 僅在此時 import `ldap3`。Bind 使用 `LDAP_USER_DN_TEMPLATE`（`{username}` 與 `{base}`）。來自 `LDAP_GROUP_ATTRIBUTE` 的群組值必須等於 `RoleMapping.ldap_group`。admin 會在 admin 頁面或以 `POST /role-mappings` 加入這些 row。沒有映射的群組會被拒絕。使用者名稱亦必須在登入白名單上。admin 會在 admin 頁面或以 `POST /login-whitelist`、正文 `{"username": "alice"}` 加入它。比對必須完全一致且區分大小寫，伺服器不會 trim。空白白名單會封鎖所有 LDAP 使用者。本地 admin（`LOCAL_ADMIN_USERNAME`）永遠不會接受白名單檢查。移除使用者名稱會封鎖該使用者的下一次登入。已開啟的 session 會在登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）到期，或在 `SESSION_IDLE_TIMEOUT_MINUTES`（預設 60 分鐘）沒有請求後失效，以先到者為準；logout 會即時撤銷。被拒絕的 token 會回傳 401，原因為 `session expired`、`session idle timeout` 或 `session revoked`，訊息永不包含 token。`last_used_at` 每分鐘最多更新一次。在新增這些欄位之前儲存的 session 會被拒絕，因此升級後需要重新登入。失效的 session 會在 `SESSION_PURGE_GRACE_DAYS`（預設 7；0 代表下一次掃描即刪）之後被刪除；API 於啟動時掃描一次，之後每個 process 最多每 24 小時一次。升級會建立空白白名單，因此請先以本地 admin 登入，加入 LDAP 使用者之後，他們才能再次登入。測試使用一個目錄替身（`set_directory`）而不是真實伺服器。
+LDAP：設定 `LDAP_URL`。API 僅在此時 import `ldap3`。Bind 使用 `LDAP_USER_DN_TEMPLATE`（`{username}` 與 `{base}`）。群組映射（`RoleMapping`／`POST /role-mappings`）已移除；任務權限透過 Teams 與 ACL 管理，全域管理員身分則由 `user_identities.is_global_admin`（於 **Admin → Users**）控制。只要使用者名稱位於登入白名單（**Admin → Users** 或以 `POST /login-whitelist` 送出 `{"username": "alice"}`）、已在 Team／ACL 預先授權，或已存在為啟用中的 LDAP `user_identities` 記錄，即可登入。白名單比對完全一致且區分大小寫，伺服器不會 trim。本地 admin（`LOCAL_ADMIN_USERNAME`）永遠不會接受白名單檢查。從白名單移除使用者名稱不會封鎖已啟用的 LDAP 身分；如需阻止登入，請於 **Admin → Users** 停用該帳號。已開啟的 session 會在登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）到期，或在 `SESSION_IDLE_TIMEOUT_MINUTES`（預設 60 分鐘）沒有請求後失效，以先到者為準；logout 會即時撤銷。被拒絕的 token 會回傳 401，原因為 `session expired`、`session idle timeout` 或 `session revoked`，訊息永不包含 token。`last_used_at` 每分鐘最多更新一次。在新增這些欄位之前儲存的 session 會被拒絕，因此升級後需要重新登入。失效的 session 會在 `SESSION_PURGE_GRACE_DAYS`（預設 7；0 代表下一次掃描即刪）之後被刪除；API 於啟動時掃描一次，之後每個 process 最多每 24 小時一次。測試使用一個目錄替身（`set_directory`）而不是真實伺服器。
 
 trigger 上的 `triggered_by` 為已登入的使用者名稱。用戶端提供的 actor 會被忽略。
 

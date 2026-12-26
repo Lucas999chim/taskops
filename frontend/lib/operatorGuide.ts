@@ -734,6 +734,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     advancedNotes: [
       "Supports Timeout, Retries, and Share output (XCom).",
       "Fetch mode scalar publishes key scalar; first_row publishes key first_row (JSON object text).",
+      "Oracle 11g / <12.1 requires Thick mode: mount Instant Client and set ORACLE_CLIENT_LIB_DIR on both api and worker.",
     ],
     xcom: {
       supported: true,

@@ -42,6 +42,7 @@ from app.services.graph import is_empty_graph
 from app.services.heartbeat import latest_worker_heartbeat
 from app.services.rbac import Actor
 from app.services.schedule import summarize_schedule
+from app.services.sql_driver import get_oracle_driver_mode
 
 MACAU_ZONE = "Asia/Macau"
 RANGE_24H = "24h"
@@ -463,6 +464,7 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
         # explain both thresholds instead of implying 60 s applies to every run.
         "node_stall_after_seconds": int(node_stall_after),
         "stale_runs": stale,
+        "oracle_driver_mode": get_oracle_driver_mode(),
     }
 
 

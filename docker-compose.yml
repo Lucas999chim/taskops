@@ -101,11 +101,16 @@ services:
       NODE_DEFAULT_RETRY_DELAY_SECONDS: ${NODE_DEFAULT_RETRY_DELAY_SECONDS:-0}
       NODE_RETRY_MAX_DELAY_SECONDS: ${NODE_RETRY_MAX_DELAY_SECONDS:-3600}
       NODE_RUN_STALL_SECONDS: ${NODE_RUN_STALL_SECONDS:-300}
+      # Optional Oracle Instant Client paths for Oracle 11g Thick mode.
+      ORACLE_CLIENT_LIB_DIR: ${ORACLE_CLIENT_LIB_DIR:-}
+      ORACLE_CLIENT_CONFIG_DIR: ${ORACLE_CLIENT_CONFIG_DIR:-}
     volumes:
       - app-data:/app/data
       - attempt-logs:/app/logs
       - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
       - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
+      # Optional Oracle Instant Client (read-only) for Oracle 11g Thick mode:
+      # - ./instantclient:/opt/oracle/instantclient:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -184,11 +189,16 @@ services:
       ATTEMPT_XCOM_RETENTION_DAYS: ${ATTEMPT_XCOM_RETENTION_DAYS:-30}
       ATTEMPT_LOG_RETENTION_DAYS: ${ATTEMPT_LOG_RETENTION_DAYS:-30}
       RUN_HISTORY_RETENTION_DAYS: ${RUN_HISTORY_RETENTION_DAYS:-0}
+      # Optional Oracle Instant Client paths for Oracle 11g Thick mode.
+      ORACLE_CLIENT_LIB_DIR: ${ORACLE_CLIENT_LIB_DIR:-}
+      ORACLE_CLIENT_CONFIG_DIR: ${ORACLE_CLIENT_CONFIG_DIR:-}
     volumes:
       - app-data:/app/data
       - attempt-logs:/app/logs
       - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
       - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
+      # Optional Oracle Instant Client (read-only) for Oracle 11g Thick mode:
+      # - ./instantclient:/opt/oracle/instantclient:ro
     depends_on:
       api:
         condition: service_healthy

@@ -63,6 +63,7 @@ from app.services.retention import sweep_retention
 from app.services.run_files import sweep_idle_run_directories
 from app.services.schedule import tick_schedules
 from app.services.sla_alerts import sweep_sla_alerts
+from app.services.sql_driver import init_oracle_thick_mode_if_configured
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -270,6 +271,7 @@ def run_loop() -> None:
     # the development key before touching the database or claiming work.
     validate_secret_key(settings)
     log_insecure_cors_warning(settings)
+    init_oracle_thick_mode_if_configured(settings)
     stop = _stop_event
     stop.clear()
     previous_handlers = _install_shutdown_handlers(stop)
@@ -366,6 +368,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             return
         if "--once" in args:
+            init_oracle_thick_mode_if_configured(get_settings())
             init_db()
             claimed = poll_once()
             if claimed is None:

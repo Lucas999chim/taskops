@@ -35,7 +35,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # `bash -lc`, and a login shell resets PATH from /etc/profile, so re-add the
 # venv through /etc/profile.d to keep `python` on the app environment.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash openssh-client \
+    && apt-get install -y --no-install-recommends bash openssh-client libaio1 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf \
         /usr/local/lib/python3.13/site-packages/pip \
