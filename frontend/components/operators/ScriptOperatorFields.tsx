@@ -418,6 +418,7 @@ export function sourceEditor(
   field: SourceField | null,
   props: {
     nodeId: string;
+    title?: string;
     catalog: PlaceholderCatalog;
     readOnly: boolean;
     command: string;
@@ -432,6 +433,7 @@ export function sourceEditor(
         <SourceEditor
           key={`${props.nodeId}:command`}
           field="command"
+          title={props.title}
           initialSource={props.command}
           catalog={props.catalog}
           readOnly={props.readOnly}
@@ -444,6 +446,7 @@ export function sourceEditor(
         <SourceEditor
           key={`${props.nodeId}:code`}
           field="code"
+          title={props.title}
           initialSource={props.code}
           catalog={props.catalog}
           readOnly={props.readOnly}
@@ -456,6 +459,7 @@ export function sourceEditor(
         <SourceEditor
           key={`${props.nodeId}:sql`}
           field="sql"
+          title={props.title}
           initialSource={props.sql}
           catalog={props.catalog}
           readOnly={props.readOnly}

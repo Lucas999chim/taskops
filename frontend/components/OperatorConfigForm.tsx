@@ -20,7 +20,12 @@ import {
 } from "@/lib/dagDefinition";
 import type { Edge } from "@xyflow/react";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
-import type { PlaceholderCatalog } from "@/lib/placeholderCatalog";
+import type {
+  PlaceholderCatalog,
+  ScopedVariableItem,
+} from "@/lib/placeholderCatalog";
+import { mergeScopedVariables } from "@/lib/placeholderCatalog";
+import { VariablesReferenceBlock } from "@/components/operators/VariablesReferenceBlock";
 import type {
   OperatorCatalogEntry,
   OperatorCatalogStatus,
@@ -108,6 +113,8 @@ export function OperatorConfigForm({
   onTryRun,
   onOpenGuide,
   variables = [],
+  scopedVariables,
+  variablesStatus = "ready",
   onInputsChange,
   onVariablesChange,
   trying = false,
@@ -136,6 +143,9 @@ export function OperatorConfigForm({
   /** Open the operator guide at the current inspector tab, optionally at a section. Works in read-only mode. */
   onOpenGuide?: (tab: InspectorTab, section?: "xcom") => void;
   variables?: TaskVariable[];
+  /** Pre-merged Task + Team + Global variables (never containing secret values). */
+  scopedVariables?: readonly ScopedVariableItem[];
+  variablesStatus?: "loading" | "ready" | "error";
   onInputsChange?: (inputs: InputField[]) => void;
   onVariablesChange?: (variables: TaskVariable[]) => void;
   trying?: boolean;
@@ -214,10 +224,12 @@ export function OperatorConfigForm({
   const showPass = supportsPassOutput(operator);
   const xcomHint = showPass ? xcomUsageHint(operator) : null;
   const editor = builtin ? editorField(operator, config) : null;
+  const nodeTitle = node.data.displayName?.trim() || operatorLabel(operator);
   const editorNode = editor ? (
     <EditorField field={editor}>
       {sourceEditor(editor, {
         nodeId: node.id,
+        title: nodeTitle,
         catalog,
         readOnly,
         command: config.command ?? "",
@@ -282,6 +294,8 @@ export function OperatorConfigForm({
     (_, index) => variableError(variables, index) !== null,
   );
   const isSelfGrouped = builtin && SELF_GROUPED_OPERATORS.has(operator);
+  const resolvedVariables =
+    scopedVariables ?? mergeScopedVariables(variables);
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
     onChange({ ...config, ...partial }, passOutput);
@@ -495,6 +509,13 @@ export function OperatorConfigForm({
               {editorNode}
             </Block>
           )}
+          {operator !== "start" && operator !== "empty" ? (
+            <VariablesReferenceBlock
+              operator={operator}
+              variables={resolvedVariables}
+              status={variablesStatus}
+            />
+          ) : null}
         </div>
       ) : (
         <div key="advanced" className="inspector-tab-panel" role="tabpanel" aria-label="Advanced">
