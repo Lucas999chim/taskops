@@ -247,9 +247,9 @@ describe("mergeCollapsedState", () => {
     failure_cause: null,
   });
 
-  it("opens a newly seen successful node collapsed and a failure expanded", () => {
-    const next = mergeCollapsedState({}, [node("a", "success"), node("b", "failed")]);
-    expect(next).toEqual({ a: true, b: false });
+  it("opens every newly seen node expanded regardless of status", () => {
+    const next = mergeCollapsedState({}, [node("a", "success"), node("b", "failed"), node("c", "running")]);
+    expect(next).toEqual({ a: false, b: false, c: false });
   });
 
   it("keeps a failure the reader collapsed by hand", () => {
@@ -257,12 +257,12 @@ describe("mergeCollapsedState", () => {
     expect(mergeCollapsedState(current, [node("b", "failed")])).toBe(current);
   });
 
-  it("keeps manual expansion of a successful node", () => {
-    const current = { a: false };
+  it("keeps manual collapse of a successful node across polls", () => {
+    const current = { a: true };
     expect(mergeCollapsedState(current, [node("a", "success")])).toBe(current);
   });
 
-  it("initializes a segment that appears in a later poll", () => {
+  it("initializes a segment that appears in a later poll as expanded", () => {
     expect(mergeCollapsedState({ a: true }, [node("a", "success"), node("b", "failed")])).toEqual({
       a: true,
       b: false,

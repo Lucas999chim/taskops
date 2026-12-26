@@ -17,6 +17,7 @@ import {
   connectionLabel,
   connectionPath,
   connectionTitle,
+  draftTestPath,
   explain,
   matchHost,
   matchHttp,
@@ -102,6 +103,7 @@ export function useConnectionsController() {
   const [smtpEditingId, setSmtpEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
+  const [draftProbe, setDraftProbe] = useState<ProbeState | null>(null);
   const [sourceExtraRevealNonce, setSourceExtraRevealNonce] = useState(0);
   const [hostExtraRevealNonce, setHostExtraRevealNonce] = useState(0);
   const [sourceQuery, setSourceQuery] = useState("");
@@ -271,6 +273,7 @@ export function useConnectionsController() {
   function openSource() {
     setSourceEditingId(null);
     setSourceDraft(emptySource());
+    setDraftProbe(null);
     setSheetKind("source");
   }
 
@@ -286,12 +289,14 @@ export function useConnectionsController() {
       maxConcurrency: row.max_concurrency,
       teamId: row.team_id,
     });
+    setDraftProbe(null);
     setSheetKind("source");
   }
 
   function openHost() {
     setHostEditingId(null);
     setHostDraft(emptyHost());
+    setDraftProbe(null);
     setSheetKind("host");
   }
 
@@ -308,6 +313,7 @@ export function useConnectionsController() {
       maxConcurrency: row.max_concurrency,
       teamId: row.team_id,
     });
+    setDraftProbe(null);
     setSheetKind("host");
   }
 
@@ -315,6 +321,7 @@ export function useConnectionsController() {
     if (savingSource) return;
     setSourceDraft(emptySource());
     setSourceEditingId(null);
+    setDraftProbe(null);
     setSheetKind(null);
   }
 
@@ -322,12 +329,14 @@ export function useConnectionsController() {
     if (savingHost) return;
     setHostDraft(emptyHost());
     setHostEditingId(null);
+    setDraftProbe(null);
     setSheetKind(null);
   }
 
   function openHttp() {
     setHttpEditingId(null);
     setHttpDraft(emptyHttp());
+    setDraftProbe(null);
     setSheetKind("http");
   }
 
@@ -341,6 +350,7 @@ export function useConnectionsController() {
       maxConcurrency: row.max_concurrency,
       teamId: row.team_id,
     });
+    setDraftProbe(null);
     setSheetKind("http");
   }
 
@@ -348,12 +358,14 @@ export function useConnectionsController() {
     if (savingHttp) return;
     setHttpDraft(emptyHttp());
     setHttpEditingId(null);
+    setDraftProbe(null);
     setSheetKind(null);
   }
 
   function openSmtp() {
     setSmtpEditingId(null);
     setSmtpDraft(emptySmtp());
+    setDraftProbe(null);
     setSheetKind("smtp");
   }
 
@@ -370,6 +382,7 @@ export function useConnectionsController() {
       maxConcurrency: row.max_concurrency,
       teamId: row.team_id,
     });
+    setDraftProbe(null);
     setSheetKind("smtp");
   }
 
@@ -377,6 +390,7 @@ export function useConnectionsController() {
     if (savingSmtp) return;
     setSmtpDraft(emptySmtp());
     setSmtpEditingId(null);
+    setDraftProbe(null);
     setSheetKind(null);
   }
 
@@ -790,9 +804,10 @@ export function useConnectionsController() {
             ? savingSmtp
             : false;
   const activeProbe =
-    sheetKind !== null && activeEditingId !== null
+    draftProbe ??
+    (sheetKind !== null && activeEditingId !== null
       ? probes[`${sheetKind}:${activeEditingId}`] ?? IDLE_PROBE
-      : IDLE_PROBE;
+      : IDLE_PROBE);
 
   function closeSheet() {
     switch (sheetKind) {
@@ -832,11 +847,141 @@ export function useConnectionsController() {
     }
   }
 
+  function buildDraftTestPayload(kind: ConnectionKind): { ok: true; payload: Record<string, unknown> } | { ok: false; error: string } {
+    switch (kind) {
+      case "source": {
+        const parsed = parseExtraText(sourceDraft.extraText);
+        if (!parsed.ok) {
+          setSourceExtraRevealNonce((nonce) => nonce + 1);
+          return { ok: false, error: parsed.error };
+        }
+        const jdbcUrl = sourceDraft.jdbc_url.trim();
+        if (!jdbcUrl) return { ok: false, error: "Enter a JDBC URL" };
+        if (!/^jdbc:[A-Za-z][A-Za-z0-9+.-]*:.+$/.test(jdbcUrl)) {
+          return { ok: false, error: "JDBC URL must look like jdbc:<subprotocol>:<address>" };
+        }
+        const pairProblem = driverUrlProblem(sourceDraft.driver, jdbcUrl);
+        if (pairProblem) return { ok: false, error: pairProblem };
+        const driver = sourceDraft.driver.trim();
+        const username = sourceDraft.username.trim();
+        const payload: Record<string, unknown> = {
+          jdbc_url: jdbcUrl,
+          driver: driver || null,
+          username: username || null,
+          extra: parsed.value,
+        };
+        if (sourceEditingId !== null) payload.connection_id = sourceEditingId;
+        if (sourceDraft.password !== "") payload.password = sourceDraft.password;
+        return { ok: true, payload };
+      }
+      case "host": {
+        const parsed = parseExtraText(hostDraft.extraText);
+        if (!parsed.ok) {
+          setHostExtraRevealNonce((nonce) => nonce + 1);
+          return { ok: false, error: parsed.error };
+        }
+        const hostname = hostDraft.hostname.trim();
+        if (!hostname) return { ok: false, error: "Enter a host" };
+        if (
+          hostDraft.port === null ||
+          !Number.isInteger(hostDraft.port) ||
+          hostDraft.port < 1 ||
+          hostDraft.port > 65535
+        ) {
+          return { ok: false, error: "Port must be an integer from 1 to 65535" };
+        }
+        const username = hostDraft.username.trim();
+        const payload: Record<string, unknown> = {
+          hostname,
+          port: hostDraft.port,
+          username: username || null,
+          extra: parsed.value,
+        };
+        if (hostEditingId !== null) payload.connection_id = hostEditingId;
+        if (hostDraft.password !== "") payload.password = hostDraft.password;
+        if (hostDraft.private_key !== "") payload.private_key = hostDraft.private_key;
+        return { ok: true, payload };
+      }
+      case "http": {
+        const baseUrl = httpDraft.base_url.trim();
+        if (!baseUrl) return { ok: false, error: "Enter a base URL" };
+        const username = httpDraft.username.trim();
+        const payload: Record<string, unknown> = {
+          base_url: baseUrl,
+          username: username || null,
+        };
+        if (httpEditingId !== null) payload.connection_id = httpEditingId;
+        if (httpDraft.password !== "") payload.password = httpDraft.password;
+        return { ok: true, payload };
+      }
+      case "smtp": {
+        const host = smtpDraft.host.trim();
+        if (!host || /\s/.test(host)) return { ok: false, error: "Enter a host" };
+        if (
+          smtpDraft.port === null ||
+          !Number.isInteger(smtpDraft.port) ||
+          smtpDraft.port < 1 ||
+          smtpDraft.port > 65535
+        ) {
+          return { ok: false, error: "Port must be between 1 and 65535" };
+        }
+        const fromAddress = smtpDraft.fromAddress.trim();
+        if (!fromAddress || !/^[^@\s]+@[^@\s]+$/.test(fromAddress)) {
+          return { ok: false, error: "Enter a from address" };
+        }
+        const username = smtpDraft.username.trim();
+        const payload: Record<string, unknown> = {
+          host,
+          port: smtpDraft.port,
+          security: smtpDraft.security,
+          username: username || null,
+          from_address: fromAddress,
+        };
+        if (smtpEditingId !== null) payload.connection_id = smtpEditingId;
+        if (smtpDraft.password !== "") payload.password = smtpDraft.password;
+        return { ok: true, payload };
+      }
+      default: {
+        const unexpected: never = kind;
+        return unexpected;
+      }
+    }
+  }
+
   async function testActive() {
-    if (sheetKind === null || activeEditingId === null) return;
-    const result = await runProbe(sheetKind, activeEditingId);
-    if (result.ok) message.success(`Connection succeeded in ${result.latency} ms`);
-    else message.error(result.error ?? "Connection failed");
+    if (sheetKind === null || activeSaving || draftProbe?.status === "testing") return;
+    const built = buildDraftTestPayload(sheetKind);
+    if (!built.ok) {
+      setDraftProbe({ status: "error", latency: null, error: built.error });
+      message.error(built.error);
+      return;
+    }
+    setDraftProbe({ status: "testing", latency: null, error: null });
+    const started = performance.now();
+    try {
+      const response = await apiFetch(draftTestPath(sheetKind), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(built.payload),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      const latency = Math.max(1, Math.round(performance.now() - started));
+      if (response.ok && body && typeof body === "object" && "ok" in body && body.ok === true) {
+        setDraftProbe({ status: "ok", latency, error: null });
+        message.success(`Connection succeeded in ${latency} ms`);
+        return;
+      }
+      const error =
+        response.ok && body && typeof body === "object" && "error" in body && typeof body.error === "string"
+          ? probeError(body.error)
+          : explain(body, response.status);
+      setDraftProbe({ status: "error", latency, error });
+      message.error(error ?? "Connection failed");
+    } catch (cause: unknown) {
+      const error = cause instanceof Error ? cause.message : "Request failed";
+      setDraftProbe({ status: "error", latency: null, error });
+      message.error(error);
+    }
   }
 
   return {

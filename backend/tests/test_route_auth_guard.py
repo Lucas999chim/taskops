@@ -115,6 +115,27 @@ def test_connection_list_routes_require_a_session(client) -> None:
         assert response.status_code == 401, (path, response.status_code, response.text)
 
 
+def test_connection_draft_test_routes_require_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    registered = _registered_operations()
+    payloads = {
+        "/data-sources/test": {"jdbc_url": "jdbc:postgresql://127.0.0.1:5432/app"},
+        "/hosts/test": {"hostname": "127.0.0.1", "port": 22},
+        "/http-connections/test": {"base_url": "https://example.test"},
+        "/smtp-connections/test": {
+            "host": "smtp.example.test",
+            "port": 587,
+            "security": "starttls",
+            "from_address": "ops@example.test",
+        },
+    }
+    for path, body in payloads.items():
+        assert ("POST", path) in registered
+        response = client.post(path, json=body)
+        assert response.status_code == 401, (path, response.status_code, response.text)
+        assert response.json()["detail"] == "not authenticated"
+
+
 def test_variable_routes_require_a_session(client) -> None:
     client.headers.pop("Authorization", None)
     assert client.get("/variables").status_code == 401

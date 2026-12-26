@@ -26,9 +26,13 @@ from app.services.credentials import (
     SmtpAuthIncomplete,
     SmtpConnectionNotFound,
     open_http,
+    open_http_values,
     open_smtp,
+    open_smtp_values,
     open_sql_connection,
+    open_sql_connection_values,
     open_ssh_launch,
+    open_ssh_launch_values,
 )
 from app.services.mail_address import MailboxInvalid
 from app.services.smtp_session import SmtpDeliveryError, SmtpHostInvalid
@@ -73,6 +77,46 @@ def probe_data_source(session: Session, source_id: int) -> dict:
     return {"ok": True}
 
 
+def probe_data_source_draft(
+    *,
+    driver: str | None,
+    jdbc_url: str | None,
+    username: str | None,
+    password: str | None,
+    extra: object,
+) -> dict:
+    if not jdbc_url:
+        return {"ok": False, "error": "JDBC URL is required"}
+    try:
+        connection = open_sql_connection_values(
+            driver=driver,
+            jdbc_url=jdbc_url,
+            username=username,
+            password=password,
+            extra=extra,
+        )
+    except SqlDriverError as exc:
+        return {"ok": False, "error": _redact(str(exc), password)}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc, password)}
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute("SELECT 1")
+            fetchone = getattr(cursor, "fetchone", None)
+            if callable(fetchone):
+                fetchone()
+            else:
+                cursor.fetchmany(1)
+        finally:
+            cursor.close()
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc, password)}
+    finally:
+        connection.close()
+    return {"ok": True}
+
+
 def probe_host(session: Session, host_id: int) -> dict:
     row = session.get(Host, host_id)
     if row is None:
@@ -84,6 +128,37 @@ def probe_host(session: Session, host_id: int) -> dict:
         return {"ok": False, "error": "host has no password or private key"}
     except Exception as exc:
         return {"ok": False, "error": public_error(exc)}
+    return _run_ssh_probe(launch, connect_timeout)
+
+
+def probe_host_draft(
+    *,
+    hostname: str,
+    port: int,
+    username: str | None,
+    private_key: str | None,
+    password: str | None,
+    extra: object,
+) -> dict:
+    connect_timeout = ssh_connect_timeout(extra, probe=True)
+    try:
+        launch = open_ssh_launch_values(
+            hostname=hostname,
+            port=port,
+            username=username,
+            private_key=private_key,
+            password=password,
+            extra=extra,
+            probe=True,
+        )
+    except HostCredentialMissing:
+        return {"ok": False, "error": "host has no password or private key"}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc, password)}
+    return _run_ssh_probe(launch, connect_timeout, password)
+
+
+def _run_ssh_probe(launch, connect_timeout: int, secret: str | None = None) -> dict:
     stdout = tempfile.TemporaryFile()
     command_timeout = probe_command_timeout(connect_timeout)
     try:
@@ -102,7 +177,7 @@ def probe_host(session: Session, host_id: int) -> dict:
         stdout.close()
         launch.close()
     if code != 0:
-        return {"ok": False, "error": public_text(output) or "ssh connection failed"}
+        return {"ok": False, "error": public_text(output, secret) or "ssh connection failed"}
     return {"ok": True}
 
 
@@ -120,12 +195,39 @@ def probe_http(session: Session, connection_id: int) -> dict:
         return {"ok": False, "error": exc.reason}
     except Exception as exc:
         return {"ok": False, "error": public_error(exc)}
+    return _run_http_probe(call)
+
+
+def probe_http_draft(
+    *,
+    base_url: str,
+    username: str | None,
+    password: str | None,
+) -> dict:
+    try:
+        call = open_http_values(
+            base_url=base_url,
+            username=username,
+            password=password,
+        )
+    except HttpAuthIncomplete:
+        return {"ok": False, "error": "username requires a password"}
+    except CredentialError:
+        return {"ok": False, "error": "credential decrypt failed"}
+    except HttpBaseInvalid as exc:
+        return {"ok": False, "error": exc.reason}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc, password)}
+    return _run_http_probe(call, password)
+
+
+def _run_http_probe(call, secret: str | None = None) -> dict:
     try:
         call.probe()
     except HttpCallError as exc:
-        return {"ok": False, "error": exc.reason}
+        return {"ok": False, "error": _redact(exc.reason, secret)}
     except Exception as exc:
-        return {"ok": False, "error": public_error(exc)}
+        return {"ok": False, "error": public_error(exc, secret)}
     finally:
         call.close()
     return {"ok": True}
@@ -151,24 +253,68 @@ def probe_smtp(session: Session, connection_id: int) -> dict:
         return {"ok": False, "error": exc.reason}
     except Exception as exc:
         return {"ok": False, "error": public_error(exc)}
+    return _quit_smtp_probe(client)
+
+
+def probe_smtp_draft(
+    *,
+    host: str,
+    port: int,
+    security: str,
+    username: str | None,
+    password: str | None,
+    from_address: str,
+) -> dict:
+    try:
+        client = open_smtp_values(
+            host=host,
+            port=port,
+            security=security,
+            username=username,
+            password=password,
+            from_address=from_address,
+        )
+    except SmtpAuthIncomplete:
+        return {"ok": False, "error": "username requires a password"}
+    except SmtpHostInvalid as exc:
+        return {"ok": False, "error": exc.reason}
+    except MailboxInvalid as exc:
+        return {"ok": False, "error": exc.reason}
+    except CredentialError:
+        return {"ok": False, "error": "credential decrypt failed"}
+    except SmtpDeliveryError as exc:
+        return {"ok": False, "error": _redact(exc.reason, password)}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc, password)}
+    return _quit_smtp_probe(client, password)
+
+
+def _quit_smtp_probe(client, secret: str | None = None) -> dict:
     try:
         client.quit()
     except SmtpDeliveryError as exc:
-        return {"ok": False, "error": exc.reason}
+        return {"ok": False, "error": _redact(exc.reason, secret)}
     except Exception as exc:
-        return {"ok": False, "error": public_error(exc)}
+        return {"ok": False, "error": public_error(exc, secret)}
     return {"ok": True}
 
 
-def public_error(exc: BaseException) -> str:
+def _redact(value: str, secret: str | None = None) -> str:
+    if secret:
+        value = value.replace(secret, "***")
+    return value
+
+
+def public_error(exc: BaseException, secret: str | None = None) -> str:
     text = str(exc).strip()
     if not text:
         return exc.__class__.__name__
-    return public_text(text)
+    return public_text(text, secret)
 
 
-def public_text(value: str) -> str:
-    line = value.strip().splitlines()[0].strip() if value.strip() else ""
+def public_text(value: str, secret: str | None = None) -> str:
+    text = _redact(value, secret)
+    line = text.strip().splitlines()[0].strip() if text.strip() else ""
     if not line or "PRIVATE KEY" in line or "BEGIN " in line or len(line) > 240:
         return "connection failed"
     return line

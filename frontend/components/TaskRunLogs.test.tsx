@@ -100,7 +100,18 @@ describe("TaskRunLogs search", () => {
     document.body.innerHTML = "";
   });
 
-  async function render(logs: RunLogs | null = sampleLogs(), runId: number | null = 7) {
+  async function render(
+    logs: RunLogs | null = sampleLogs(),
+    runId: number | null = 7,
+    artifacts?: Array<{
+      path: string;
+      name: string;
+      size_bytes: number;
+      content_type: string;
+      modified_at: string;
+    }>,
+    artifactsTruncated?: boolean,
+  ) {
     act(() => {
       root.render(
         <TaskRunLogs
@@ -109,6 +120,8 @@ describe("TaskRunLogs search", () => {
           loading={false}
           error={null}
           onRetry={() => undefined}
+          artifacts={artifacts}
+          artifactsTruncated={artifactsTruncated}
         />,
       );
     });
@@ -133,8 +146,8 @@ describe("TaskRunLogs search", () => {
 
   it("highlights keyword matches, shows the count, and navigates with buttons and keys", async () => {
     await render();
-    // Non-failed nodes start collapsed; typing a keyword opens the matching one.
-    expect(container.textContent).not.toContain("Needle one");
+    // All nodes start expanded by default.
+    expect(container.textContent).toContain("Needle one");
     expect(countText()).toBe("0 / 0");
 
     const input = searchInput();
@@ -220,8 +233,8 @@ describe("TaskRunLogs search", () => {
     act(() => errorsOnly.click());
     await flush();
     expect(errorsOnly.getAttribute("aria-pressed")).toBe("false");
-    // The failed node stays open with all seven rows; the collapsed node stays closed.
-    expect(container.querySelectorAll("[data-log-line]")).toHaveLength(7);
+    // Both expanded nodes show all their log lines (4 + 7 = 11).
+    expect(container.querySelectorAll("[data-log-line]")).toHaveLength(11);
     expect(container.textContent).toContain("booting");
   });
 
@@ -308,6 +321,41 @@ describe("TaskRunLogs search", () => {
     expect(container.textContent).not.toContain("Needle one");
     expect(container.textContent).toContain("booting");
     expect(countText()).toBe("0 / 0");
+  });
+
+  it("keeps a manually collapsed node closed across polls and renders Run Artifacts only when present", async () => {
+    await render();
+    expect(container.querySelector('[data-testid="console-artifacts-bar"]')).toBeNull();
+
+    const sayHeader = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("say-hi"),
+    )!;
+    expect(sayHeader.getAttribute("aria-expanded")).toBe("true");
+    act(() => sayHeader.click());
+    await flush();
+    expect(sayHeader.getAttribute("aria-expanded")).toBe("false");
+
+    const updated = sampleLogs();
+    updated.updated_at = "2026-12-20T10:00:07Z";
+    await render(updated, 7, [
+      {
+        path: "exports/report.csv",
+        name: "report.csv",
+        size_bytes: 2048,
+        content_type: "text/csv",
+        modified_at: "2026-12-20T10:00:06Z",
+      },
+    ]);
+    expect(sayHeader.getAttribute("aria-expanded")).toBe("false");
+
+    const bar = container.querySelector('[data-testid="console-artifacts-bar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.textContent).toContain("Run Artifacts");
+    expect(bar?.textContent).toContain("exports/report.csv");
+    expect(bar?.textContent).toContain("2.0 KB");
+    const link = bar?.querySelector<HTMLAnchorElement>('[data-testid="console-artifact-link"]');
+    expect(link?.getAttribute("href")).toBe("/api/runs/7/artifacts/exports/report.csv");
+    expect(link?.getAttribute("download")).toBe("report.csv");
   });
 
   it("disables search controls when no run is selected", async () => {

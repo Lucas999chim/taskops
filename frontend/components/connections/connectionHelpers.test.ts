@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  draftTestPath,
   explain,
   parseHosts,
   parseHttpConnections,
@@ -121,6 +122,13 @@ describe("connection team scope", () => {
         409,
       ),
     ).toBe("team is still scoped to connections: Team A DB");
+  });
+
+  it("maps draft test paths for all four connection kinds", () => {
+    expect(draftTestPath("source")).toBe("/data-sources/test");
+    expect(draftTestPath("host")).toBe("/hosts/test");
+    expect(draftTestPath("http")).toBe("/http-connections/test");
+    expect(draftTestPath("smtp")).toBe("/smtp-connections/test");
   });
 
   it("explains an active failure alert delete guard instead of calling it a task reference", () => {

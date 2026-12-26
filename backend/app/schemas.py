@@ -341,6 +341,27 @@ class DataSourceUpdate(BaseModel):
         return normalize_driver_name(value)
 
 
+class DataSourceTest(BaseModel):
+    """Draft connectivity check. Never stored; blanks reuse the scoped row's secret."""
+
+    connection_id: StrictPositiveInt | None = None
+    jdbc_url: str = Field(min_length=1, max_length=1024)
+    driver: str | None = Field(default=None, max_length=255)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=1024)
+    extra: DataSourceExtra = None
+
+    @field_validator("jdbc_url")
+    @classmethod
+    def check_jdbc_url(cls, value: str) -> str:
+        return require_jdbc_url(value)
+
+    @field_validator("driver")
+    @classmethod
+    def check_driver(cls, value: str | None) -> str | None:
+        return normalize_driver_name(value)
+
+
 class HostCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     hostname: str = Field(min_length=1, max_length=255)
@@ -366,6 +387,18 @@ class HostUpdate(BaseModel):
     extra: HostExtra = None
     max_concurrency: int | None = Field(default=None, ge=1)
     team_id: StrictPositiveInt | None = None
+
+
+class HostTest(BaseModel):
+    """Draft SSH connectivity check. Never stored; blanks reuse the scoped row's secret."""
+
+    connection_id: StrictPositiveInt | None = None
+    hostname: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    private_key: str | None = Field(default=None, max_length=65536)
+    extra: HostExtra = None
 
 
 class HttpConnectionCreate(BaseModel):
@@ -405,6 +438,20 @@ def _http_base(value: str) -> str:
         raise ValueError(exc.reason) from None
 
 
+class HttpConnectionTest(BaseModel):
+    """Draft HTTP connectivity check. Never stored; blanks reuse the scoped row's secret."""
+
+    connection_id: StrictPositiveInt | None = None
+    base_url: str = Field(min_length=1, max_length=1024)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+
+    @field_validator("base_url")
+    @classmethod
+    def check_base_url(cls, value: str) -> str:
+        return _http_base(value)
+
+
 class SmtpConnectionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     host: str = Field(min_length=1, max_length=255)
@@ -415,6 +462,28 @@ class SmtpConnectionCreate(BaseModel):
     from_address: str = Field(min_length=1, max_length=320)
     max_concurrency: int | None = Field(default=None, ge=1)
     team_id: StrictPositiveInt | None = None
+
+    @field_validator("host")
+    @classmethod
+    def check_host(cls, value: str) -> str:
+        return _smtp_host(value)
+
+    @field_validator("from_address")
+    @classmethod
+    def check_from_address(cls, value: str) -> str:
+        return _smtp_mailbox(value)
+
+
+class SmtpConnectionTest(BaseModel):
+    """Draft SMTP connectivity check. Never stored; blanks reuse the scoped row's secret."""
+
+    connection_id: StrictPositiveInt | None = None
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: Literal["starttls", "ssl", "none"] = "starttls"
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    from_address: str = Field(min_length=1, max_length=320)
 
     @field_validator("host")
     @classmethod

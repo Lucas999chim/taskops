@@ -286,9 +286,9 @@ export function summarizeSegments(nodes: RunLogNode[]): SegmentSummary {
 }
 
 /**
- * Keep the collapse state the reader chose. Only a node seen for the first
- * time starts open when it failed; a later poll never reopens a segment the
- * reader collapsed by hand.
+ * Keep the collapse state the reader chose. Every node seen for the first
+ * time starts expanded; a later poll never reopens a segment the reader
+ * collapsed by hand.
  */
 export function mergeCollapsedState(
   current: Record<string, boolean>,
@@ -298,7 +298,7 @@ export function mergeCollapsedState(
   const next = { ...current };
   for (const node of nodes) {
     if (next[node.node_id] === undefined) {
-      next[node.node_id] = node.status !== "failed";
+      next[node.node_id] = false;
       changed = true;
     }
   }

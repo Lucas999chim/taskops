@@ -25,12 +25,16 @@ from app.models.http_connection import HttpConnection
 from app.models.smtp_connection import SmtpConnection
 from app.schemas import (
     DataSourceCreate,
+    DataSourceTest,
     DataSourceUpdate,
     HostCreate,
+    HostTest,
     HostUpdate,
     HttpConnectionCreate,
+    HttpConnectionTest,
     HttpConnectionUpdate,
     SmtpConnectionCreate,
+    SmtpConnectionTest,
     SmtpConnectionUpdate,
 )
 from app.services.access import (
@@ -42,9 +46,13 @@ from app.services.audit_log import append_audit
 from app.services.connection_probe import (
     ProbeTargetMissing,
     probe_data_source,
+    probe_data_source_draft,
     probe_host,
+    probe_host_draft,
     probe_http,
+    probe_http_draft,
     probe_smtp,
+    probe_smtp_draft,
 )
 from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.failure_alerts import (
@@ -52,7 +60,7 @@ from app.services.failure_alerts import (
     clear_unbound_alert_references,
 )
 from app.services.rbac import Actor
-from app.services.secrets import encrypt_secret
+from app.services.secrets import CredentialError, decrypt_secret, encrypt_secret
 from app.services.serialization import (
     connection_ref_payload,
     data_source_payload,
@@ -145,6 +153,28 @@ def _empty_as_none(value: str | None) -> str | None:
     if value is None or value == "":
         return None
     return value
+
+
+def _load_scoped_connection(
+    session: Session,
+    model,
+    connection_id: int,
+    actor: Actor,
+    missing_detail: str,
+):
+    row = session.get(model, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=missing_detail)
+    team_ids = visible_connection_team_ids(session, actor)
+    if team_ids is not None and row.team_id is not None and row.team_id not in team_ids:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return row
+
+
+def _decrypt_optional(ciphertext: str | None) -> str | None:
+    if not ciphertext:
+        return None
+    return decrypt_secret(ciphertext)
 
 
 def _alert_delete_detail(
@@ -374,6 +404,31 @@ def update_host(
     return payload
 
 
+@router.post("/data-sources/test")
+def test_data_source_draft(
+    body: DataSourceTest,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "write_connections")
+    password = body.password if body.password else None
+    if password is None and body.connection_id is not None:
+        row = _load_scoped_connection(
+            session, DataSource, body.connection_id, actor, "data source not found"
+        )
+        try:
+            password = _decrypt_optional(row.password_ciphertext)
+        except CredentialError:
+            return {"ok": False, "error": "credential decrypt failed"}
+    return probe_data_source_draft(
+        driver=_empty_as_none(body.driver),
+        jdbc_url=body.jdbc_url,
+        username=_empty_as_none(body.username),
+        password=password,
+        extra=body.extra,
+    )
+
+
 @router.post("/data-sources/{source_id}/test")
 def test_data_source(
     source_id: int,
@@ -385,6 +440,39 @@ def test_data_source(
         return probe_data_source(session, source_id)
     except ProbeTargetMissing as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from None
+
+
+@router.post("/hosts/test")
+def test_host_draft(
+    body: HostTest,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "write_connections")
+    private_key = body.private_key if body.private_key and body.private_key.strip() else None
+    password = body.password if body.password else None
+    if private_key is None and password is None and body.connection_id is not None:
+        row = _load_scoped_connection(
+            session, Host, body.connection_id, actor, "host not found"
+        )
+        try:
+            private_key = _decrypt_optional(row.private_key_ciphertext)
+            if private_key is not None and private_key.strip() == "":
+                private_key = None
+            if private_key is None:
+                password = _decrypt_optional(row.password_ciphertext)
+                if password == "":
+                    password = None
+        except CredentialError:
+            return {"ok": False, "error": "credential decrypt failed"}
+    return probe_host_draft(
+        hostname=body.hostname,
+        port=body.port,
+        username=_empty_as_none(body.username),
+        private_key=private_key,
+        password=password,
+        extra=body.extra,
+    )
 
 
 @router.post("/hosts/{host_id}/test")
@@ -487,6 +575,29 @@ def update_http_connection(
     payload = http_connection_payload(row)
     session.commit()
     return payload
+
+
+@router.post("/http-connections/test")
+def test_http_connection_draft(
+    body: HttpConnectionTest,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "write_connections")
+    password = body.password if body.password else None
+    if password is None and body.connection_id is not None:
+        row = _load_scoped_connection(
+            session, HttpConnection, body.connection_id, actor, "http connection not found"
+        )
+        try:
+            password = _decrypt_optional(row.password_ciphertext)
+        except CredentialError:
+            return {"ok": False, "error": "credential decrypt failed"}
+    return probe_http_draft(
+        base_url=body.base_url,
+        username=_empty_as_none(body.username),
+        password=password,
+    )
 
 
 @router.post("/http-connections/{connection_id}/test")
@@ -618,6 +729,32 @@ def update_smtp_connection(
     payload = smtp_connection_payload(row)
     session.commit()
     return payload
+
+
+@router.post("/smtp-connections/test")
+def test_smtp_connection_draft(
+    body: SmtpConnectionTest,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "write_connections")
+    password = body.password if body.password else None
+    if password is None and body.connection_id is not None:
+        row = _load_scoped_connection(
+            session, SmtpConnection, body.connection_id, actor, "smtp connection not found"
+        )
+        try:
+            password = _decrypt_optional(row.password_ciphertext)
+        except CredentialError:
+            return {"ok": False, "error": "credential decrypt failed"}
+    return probe_smtp_draft(
+        host=body.host,
+        port=body.port,
+        security=body.security,
+        username=_empty_as_none(body.username),
+        password=password,
+        from_address=body.from_address,
+    )
 
 
 @router.post("/smtp-connections/{connection_id}/test")

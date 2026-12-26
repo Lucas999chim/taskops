@@ -58,6 +58,27 @@ class DataSourceNotFound(Exception):
         super().__init__("data source not found")
 
 
+def open_sql_connection_values(
+    *,
+    driver: str | None,
+    jdbc_url: str,
+    username: str | None,
+    password: str | None,
+    extra: object,
+):
+    """Open a DB-API connection from resolved values without reading or writing DB."""
+    try:
+        target = plan_sql_target(driver, jdbc_url)
+        return open_network_connection(
+            target,
+            username=username,
+            password=password,
+            extra=extra,
+        )
+    finally:
+        password = None
+
+
 def open_sql_connection(session: Session, ref: str | int):
     """Decrypt the DataSource password and return an open DB-API connection.
 
@@ -71,9 +92,9 @@ def open_sql_connection(session: Session, ref: str | int):
         raise DataSourceNotFound(str(ref))
     password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
     try:
-        target = plan_sql_target(row.driver, row.jdbc_url)
-        return open_network_connection(
-            target,
+        return open_sql_connection_values(
+            driver=row.driver,
+            jdbc_url=row.jdbc_url,
             username=row.username,
             password=password,
             extra=row.extra,
@@ -153,40 +174,34 @@ class SshLaunch:
         self._cleanup()
 
 
-def open_ssh_launch(
-    session: Session,
-    ref: str | int,
+def open_ssh_launch_values(
     *,
+    hostname: str,
+    port: int,
+    username: str | None,
+    private_key: str | None,
+    password: str | None,
+    extra: object,
     connect_timeout: int | None = None,
     probe: bool = False,
 ) -> SshLaunch:
-    """Decrypt the host secret and return a launch that can start ssh.
+    """Return an ``SshLaunch`` from resolved values without reading or writing DB."""
+    if private_key is not None and private_key.strip() == "":
+        private_key = None
+    if private_key is None and password == "":
+        password = None
+    if private_key is None and password is None:
+        raise HostCredentialMissing
 
-    The secret is not returned. A private key is preferred when both a key
-    and a password are stored. The key or password is written into a 0700
-    temp directory and removed by ``SshLaunch.close``.
-
-    Timeout, host-key checking, and proxy jump come from the host extra
-    object. ``connect_timeout`` overrides that timeout when it is not None.
-    ``probe`` selects the 5 second default used when extra does not set one.
-    A task run leaves ConnectTimeout unset in that case.
-    """
-    row = _load_host(session, ref)
-    if row is None or not row.hostname:
-        raise HostNotFound(str(ref))
-    private_key, password = _plaintext_credentials(row)
-
-    options = resolve_ssh_options(row.extra, probe=probe)
+    options = resolve_ssh_options(extra, probe=probe)
     if connect_timeout is not None:
         options = SshOptions(
             connect_timeout=connect_timeout,
             proxy_jump=options.proxy_jump,
             verify_host_key=options.verify_host_key,
         )
-    note = ssh_extra_note(row.extra, options)
-    hostname = row.hostname
-    port = int(row.port)
-    username = row.username
+    note = ssh_extra_note(extra, options)
+    port = int(port)
     timeout = options.connect_timeout
     proxy_jump = options.proxy_jump
     verify_host_key = options.verify_host_key
@@ -315,6 +330,44 @@ def open_ssh_launch(
     )
 
 
+def open_ssh_launch(
+    session: Session,
+    ref: str | int,
+    *,
+    connect_timeout: int | None = None,
+    probe: bool = False,
+) -> SshLaunch:
+    """Decrypt the host secret and return a launch that can start ssh.
+
+    The secret is not returned. A private key is preferred when both a key
+    and a password are stored. The key or password is written into a 0700
+    temp directory and removed by ``SshLaunch.close``.
+
+    Timeout, host-key checking, and proxy jump come from the host extra
+    object. ``connect_timeout`` overrides that timeout when it is not None.
+    ``probe`` selects the 5 second default used when extra does not set one.
+    A task run leaves ConnectTimeout unset in that case.
+    """
+    row = _load_host(session, ref)
+    if row is None or not row.hostname:
+        raise HostNotFound(str(ref))
+    private_key, password = _plaintext_credentials(row)
+    try:
+        return open_ssh_launch_values(
+            hostname=row.hostname,
+            port=int(row.port),
+            username=row.username,
+            private_key=private_key,
+            password=password,
+            extra=row.extra,
+            connect_timeout=connect_timeout,
+            probe=probe,
+        )
+    finally:
+        private_key = None
+        password = None
+
+
 def resolve_host(session: Session, ref: str | int) -> None:
     """Prove a host exists and a credential decrypts. Does not start ssh.
 
@@ -409,19 +462,35 @@ class HttpAuthIncomplete(Exception):
     pass
 
 
+def open_http_values(
+    *,
+    base_url: str,
+    username: str | None,
+    password: str | None,
+) -> HttpCall:
+    """Build an ``HttpCall`` from resolved values without reading or writing DB."""
+    require_base_url(base_url)
+    clean_username = _blank_as_none(username)
+    clean_password = None if password == "" else password
+    try:
+        if clean_username is not None and clean_password is None:
+            raise HttpAuthIncomplete
+        return build_call(
+            base_url=base_url, username=clean_username, password=clean_password
+        )
+    finally:
+        clean_password = None
+
+
 def open_http(session: Session, ref: str | int) -> HttpCall:
     row = _load_http(session, ref)
     if row is None or not row.base_url:
         raise HttpConnectionNotFound(str(ref))
-    require_base_url(row.base_url)
-    username = _blank_as_none(row.username)
     password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
-    if password == "":
-        password = None
     try:
-        if username is not None and password is None:
-            raise HttpAuthIncomplete
-        return build_call(base_url=row.base_url, username=username, password=password)
+        return open_http_values(
+            base_url=row.base_url, username=row.username, password=password
+        )
     finally:
         password = None
 
@@ -452,6 +521,37 @@ class SmtpConnectionNotFound(Exception):
 
 class SmtpAuthIncomplete(Exception):
     pass
+
+
+def open_smtp_values(
+    *,
+    host: str,
+    port: int,
+    security: str,
+    username: str | None,
+    password: str | None,
+    from_address: str,
+    timeout: float = SMTP_TIMEOUT_SECONDS,
+) -> SmtpSession:
+    """Open an ``SmtpSession`` from resolved values without reading or writing DB."""
+    require_smtp_host(host)
+    sender = require_mailbox(from_address)
+    clean_username = _blank_as_none(username)
+    clean_password = None if password == "" else password
+    if clean_username is not None and clean_password is None:
+        raise SmtpAuthIncomplete
+    try:
+        return open_session(
+            host=host,
+            port=port,
+            security=security,
+            username=clean_username,
+            password=clean_password,
+            sender=sender,
+            timeout=timeout,
+        )
+    finally:
+        clean_password = None
 
 
 def open_smtp(

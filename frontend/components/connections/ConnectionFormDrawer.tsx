@@ -56,14 +56,24 @@ export function ConnectionFormDrawer({
             <Button
               onClick={() => void testActive()}
               loading={activeProbe.status === "testing"}
-              disabled={activeEditingId === null || activeSaving}
+              disabled={activeSaving}
             >
               Test connection
             </Button>
-            {activeEditingId === null ? (
-              <span className="text-xs text-fg-muted">Save the connection once to run a probe.</span>
-            ) : activeProbe.status !== "idle" ? (
-              <ProbeBadge probe={activeProbe} />
+            {activeProbe.status !== "idle" ? (
+              <>
+                <ProbeBadge probe={activeProbe} />
+                {activeProbe.status === "error" && activeProbe.error ? (
+                  <span
+                    role="status"
+                    data-testid="drawer-probe-error"
+                    className="max-w-[260px] truncate text-xs text-destructive"
+                    title={activeProbe.error}
+                  >
+                    {activeProbe.error}
+                  </span>
+                ) : null}
+              </>
             ) : (
               <span className="text-xs text-fg-muted">Not tested</span>
             )}
@@ -111,7 +121,12 @@ export function ConnectionFormDrawer({
               value={sourceDraft.jdbc_url}
               onChange={(event) => setSourceDraft((current) => ({ ...current, jdbc_url: event.target.value }))}
             />
-            <FieldHint>{jdbcHelp(sourceDraft.driver)}</FieldHint>
+            <span
+              data-testid="jdbc-url-hint"
+              style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}
+            >
+              {jdbcHelp(sourceDraft.driver)}
+            </span>
           </Field>
           <Field label="Username">
             <Input

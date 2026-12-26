@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  Paperclip,
   Terminal,
 } from "lucide-react";
 import Link from "next/link";
@@ -21,6 +22,11 @@ import {
 
 import { AttemptLog } from "@/components/AttemptLog";
 import { LogSearchBar } from "@/components/LogSearchBar";
+import {
+  artifactDownloadUrl,
+  formatArtifactSize,
+  type RunArtifact,
+} from "@/components/RunArtifactsPanel";
 import { StatusTag } from "@/components/StatusTag";
 import { App, Select } from "@/components/ui/kit";
 import { copyText } from "@/lib/clipboard";
@@ -59,12 +65,16 @@ export function TaskRunLogs({
   loading,
   error,
   onRetry,
+  artifacts = [],
+  artifactsTruncated = false,
 }: {
   runId: number | null;
   logs: RunLogs | null;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
+  artifacts?: RunArtifact[];
+  artifactsTruncated?: boolean;
 }) {
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
@@ -350,6 +360,45 @@ export function TaskRunLogs({
           </div>
         )}
       </div>
+      {runId !== null && artifacts.length > 0 ? (
+        <div
+          data-testid="console-artifacts-bar"
+          className="flex flex-wrap items-center gap-2 border-t border-border bg-surface-2/40 px-3 py-2"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-fg-secondary">
+            <Paperclip className="size-3.5" aria-hidden="true" />
+            Run Artifacts
+          </span>
+          <span className="text-[11px] tabular-nums text-fg-muted">
+            {artifacts.length}
+            {artifactsTruncated ? "+" : ""}
+          </span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {artifacts.map((artifact) => {
+              const displayName =
+                artifact.path !== artifact.name ? artifact.path : artifact.name;
+              return (
+                <a
+                  key={artifact.path}
+                  href={artifactDownloadUrl(runId, artifact.path)}
+                  download={artifact.name}
+                  data-testid="console-artifact-link"
+                  aria-label={`Download ${artifact.path}`}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  <span className="max-w-[260px] truncate" title={artifact.path}>
+                    {displayName}
+                  </span>
+                  <span className="shrink-0 text-[11px] font-normal tabular-nums text-fg-muted">
+                    {formatArtifactSize(artifact.size_bytes)}
+                  </span>
+                  <Download className="size-3 shrink-0 text-fg-secondary" aria-hidden="true" />
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

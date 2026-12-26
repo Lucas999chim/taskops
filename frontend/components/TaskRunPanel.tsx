@@ -3,6 +3,7 @@
 import { Ban, Loader2, Play, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { parseRunArtifacts, type RunArtifact } from "@/components/RunArtifactsPanel";
 import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { RunInputsForm } from "@/components/RunInputsForm";
 import { App, Alert, Button, Select } from "@/components/ui/kit";
@@ -94,6 +95,11 @@ export function TaskRunPanel({
   const [logs, setLogs] = useState<RunLogs | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
+  const [artifactsState, setArtifactsState] = useState<{
+    runId: number;
+    artifacts: RunArtifact[];
+    truncated: boolean;
+  } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [schemaReloadToken, setSchemaReloadToken] = useState(0);
   const versionsCompletedTriggerRef = useRef({ refreshToken, reloadToken });
@@ -384,6 +390,67 @@ export function TaskRunPanel({
   }
 
   const active = isRunActive(logs?.status);
+  const logsStatus = logs?.status ?? null;
+
+  useEffect(() => {
+    if (viewRunId === null) return;
+    const targetRunId = viewRunId;
+    let stopped = false;
+    let timer = 0;
+    const controller = new AbortController();
+
+    async function loadArtifacts() {
+      if (isSessionEnding()) return;
+      try {
+        const response = await apiFetch(`/runs/${targetRunId}/artifacts`, {
+          signal: controller.signal,
+        });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        if (!response.ok) return;
+        const parsed = parseRunArtifacts(body);
+        if (!parsed) return;
+        setArtifactsState({
+          runId: targetRunId,
+          artifacts: parsed.artifacts,
+          truncated: parsed.truncated,
+        });
+      } catch (cause: unknown) {
+        if (stopped || (cause instanceof DOMException && cause.name === "AbortError")) return;
+      }
+    }
+
+    const startTimer = window.setTimeout(() => {
+      void loadArtifacts().finally(() => {
+        if (stopped || !isRunActive(logsStatus)) return;
+        const poll = () => {
+          timer = window.setTimeout(() => {
+            if (stopped) return;
+            void loadArtifacts().finally(() => {
+              if (!stopped) poll();
+            });
+          }, 1500);
+        };
+        poll();
+      });
+    }, 0);
+
+    return () => {
+      stopped = true;
+      window.clearTimeout(startTimer);
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [viewRunId, logsStatus, reloadToken, refreshToken]);
+
+  const currentArtifacts =
+    viewRunId !== null && artifactsState?.runId === viewRunId
+      ? artifactsState.artifacts
+      : [];
+  const currentArtifactsTruncated =
+    viewRunId !== null && artifactsState?.runId === viewRunId
+      ? artifactsState.truncated
+      : false;
 
   return (
     <div className="flex min-h-[calc(100dvh-19rem)] flex-col gap-4">
@@ -522,6 +589,8 @@ export function TaskRunPanel({
         loading={logsLoading}
         error={logsError}
         onRetry={() => setReloadToken((value) => value + 1)}
+        artifacts={currentArtifacts}
+        artifactsTruncated={currentArtifactsTruncated}
       />
     </div>
   );
