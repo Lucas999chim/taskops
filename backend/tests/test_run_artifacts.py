@@ -12,12 +12,16 @@ from app.models.run import Run, RunStatus
 from app.services.lifecycle import utcnow
 from app.services.retention import sweep_retention
 from app.services.run_files import (
+    ARTIFACT_POLICY_FILENAME,
     MAX_RUN_ARTIFACTS,
     RunFileError,
     list_run_artifacts,
     resolve_run_artifact,
+    resolve_run_file,
     run_directory,
     run_dir_path,
+    set_run_artifact_downloadable,
+    set_run_artifacts_downloadable,
 )
 from app.worker import poll_once
 from tests.rbac_helpers import create_local_user, grant_task_acl, login
@@ -342,3 +346,33 @@ def test_retention_default_zero_keeps_run_artifacts(client, monkeypatch):
     assert swept["run_dirs_removed"] == 0
     assert (directory / "keep.csv").read_text(encoding="utf-8") == "keep"
     assert list_run_artifacts(dag_id, run_id)["artifacts"][0]["path"] == "keep.csv"
+
+
+def test_artifact_policy_manifest_hides_and_unhides_and_blocks_reserved_metadata(client):
+    dag_id, version_id = _publish(client, "artifact-policy")
+    run_id = _add_run(dag_id, version_id)
+    directory = run_directory(dag_id, run_id)
+    (directory / "raw.csv").write_text("id\n1\n", encoding="utf-8")
+    (directory / "nested").mkdir()
+    (directory / "nested" / "bundle.zip").write_bytes(b"PK\x03\x04zip")
+    (directory / ".taskops-extra.json").write_text("{}", encoding="utf-8")
+
+    set_run_artifact_downloadable(directory, "raw.csv", False)
+    # Downstream node file resolution is completely unaffected.
+    assert resolve_run_file(directory, "raw.csv", must_exist=True).read_text(encoding="utf-8") == "id\n1\n"
+
+    listed = client.get(f"/runs/{run_id}/artifacts")
+    assert listed.status_code == 200
+    assert [row["path"] for row in listed.json()["artifacts"]] == ["nested/bundle.zip"]
+
+    assert client.get(f"/runs/{run_id}/artifacts/raw.csv").status_code == 404
+    assert client.get(f"/runs/{run_id}/artifacts/{ARTIFACT_POLICY_FILENAME}").status_code == 404
+    assert client.get(f"/runs/{run_id}/artifacts/.taskops-extra.json").status_code == 404
+    assert client.get(f"/runs/{run_id}/artifacts/nested/bundle.zip").status_code == 200
+
+    # Batch hide & unhide: marking raw.csv downloadable again restores access.
+    set_run_artifacts_downloadable(directory, ["raw.csv", "nested/bundle.zip"], True)
+    listed_after = client.get(f"/runs/{run_id}/artifacts")
+    assert [row["path"] for row in listed_after.json()["artifacts"]] == ["nested/bundle.zip", "raw.csv"]
+    assert client.get(f"/runs/{run_id}/artifacts/raw.csv").status_code == 200
+    assert not (directory / ARTIFACT_POLICY_FILENAME).exists()

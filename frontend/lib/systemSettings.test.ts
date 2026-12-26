@@ -41,12 +41,14 @@ describe("readSchedulerMaintenance", () => {
         reason: "DB upgrade",
         paused_by: "admin",
         paused_at: "2026-10-15T08:00:00",
+        block_manual_triggers: true,
       }),
     ).toEqual({
       paused: true,
       reason: "DB upgrade",
       paused_by: "admin",
       paused_at: "2026-10-15T08:00:00",
+      block_manual_triggers: true,
     });
     expect(readSchedulerMaintenance({ paused: true, reason: "x".repeat(400) })?.reason).toHaveLength(
       SCHEDULER_REASON_MAX_CHARS,
@@ -59,6 +61,7 @@ describe("readSchedulerMaintenance", () => {
       reason: "",
       paused_by: null,
       paused_at: null,
+      block_manual_triggers: false,
     });
     expect(readSchedulerMaintenance(null)).toBeNull();
     expect(readSchedulerMaintenance({})).toBeNull();

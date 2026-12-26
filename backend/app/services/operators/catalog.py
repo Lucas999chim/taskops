@@ -85,6 +85,7 @@ _SHORT_CIRCUIT = (
 )
 _EXPORT = (
     ExpandSite(("sql",), "sql"),
+    ExpandSite(("filename",), "plain"),
     ExpandSite(("filename_prefix",), "plain"),
     ExpandSite(("sheets", "*", "sql"), "sql"),
     ExpandSite(("sheets", "*", "name"), "plain"),

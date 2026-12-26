@@ -35,6 +35,7 @@ export function SchedulerMaintenanceCard() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [blockManual, setBlockManual] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [skipMissed, setSkipMissed] = useState(true);
 
@@ -77,7 +78,11 @@ export function SchedulerMaintenanceCard() {
       const response = await apiFetch("/admin/settings/scheduler", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ paused: true, reason: reason.trim() }),
+        body: JSON.stringify({
+          paused: true,
+          reason: reason.trim(),
+          block_manual_triggers: blockManual,
+        }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -88,6 +93,7 @@ export function SchedulerMaintenanceCard() {
       if (next) setState(next);
       setError(null);
       setReason("");
+      setBlockManual(false);
       setConfirmOpen(false);
       setSkipMissed(true);
       message.success(schedulerMaintenanceMessage(true));
@@ -114,8 +120,9 @@ export function SchedulerMaintenanceCard() {
         return;
       }
       const next = readSchedulerMaintenance(body);
-      if (next) setState(next);
+      setState(next ?? DEFAULT_SCHEDULER_MAINTENANCE);
       setError(null);
+      setBlockManual(false);
       setSkipMissed(true);
       message.success(schedulerMaintenanceMessage(false));
       if (refresh) await refresh();
@@ -139,7 +146,7 @@ export function SchedulerMaintenanceCard() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Typography.Title level={5} className="m-0 text-base">
-              Scheduler Maintenance Mode
+              Pause scheduled runs
             </Typography.Title>
             <span
               data-testid="scheduler-maintenance-status"
@@ -153,14 +160,19 @@ export function SchedulerMaintenanceCard() {
             </span>
           </div>
           <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-sm">
-            Pause all scheduled task fires during upgrades, database maintenance, or DR cutovers.
-            Running runs finish normally and manual triggers still work.
+            Pause scheduled task fires during upgrades, database maintenance, or DR cutovers.
+            Running runs finish normally. Manual triggers stay available unless you block them
+            below.
           </Typography.Paragraph>
           {paused ? (
             <div
               data-testid="scheduler-maintenance-details"
               className="mt-2 flex flex-col gap-0.5 text-xs text-fg-secondary"
             >
+              <span>
+                <span className="font-medium text-foreground">Manual triggers:</span>{" "}
+                {state.block_manual_triggers ? "Blocked" : "Allowed"}
+              </span>
               {state.reason ? (
                 <span>
                   <span className="font-medium text-foreground">Reason:</span> {state.reason}
@@ -204,29 +216,39 @@ export function SchedulerMaintenanceCard() {
       </div>
 
       {!paused ? (
-        <div className="mt-3 flex flex-wrap items-end gap-2">
-          <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-xs text-fg-secondary">
-            Reason (optional)
-            <Input
-              aria-label="Maintenance reason"
-              maxLength={SCHEDULER_REASON_MAX_CHARS}
-              placeholder="For example: Database upgrade"
-              value={reason}
-              disabled={saving}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-          <span className="pb-2 text-xs tabular-nums text-fg-muted">
-            {reason.length}/{SCHEDULER_REASON_MAX_CHARS}
-          </span>
-          <Button
-            danger
-            loading={saving}
-            disabled={!ready || saving}
-            onClick={() => setConfirmOpen(true)}
+        <div className="mt-3 flex flex-col gap-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-xs text-fg-secondary">
+              Reason (optional)
+              <Input
+                aria-label="Maintenance reason"
+                maxLength={SCHEDULER_REASON_MAX_CHARS}
+                placeholder="For example: Database upgrade"
+                value={reason}
+                disabled={saving}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+            <span className="pb-2 text-xs tabular-nums text-fg-muted">
+              {reason.length}/{SCHEDULER_REASON_MAX_CHARS}
+            </span>
+            <Button
+              danger
+              loading={saving}
+              disabled={!ready || saving}
+              onClick={() => setConfirmOpen(true)}
+            >
+              Pause scheduled runs
+            </Button>
+          </div>
+          <Checkbox
+            aria-label="Also block manual triggers"
+            checked={blockManual}
+            disabled={saving || !ready}
+            onChange={(event) => setBlockManual(event.target.checked)}
           >
-            Pause all schedules
-          </Button>
+            Also block manual triggers
+          </Checkbox>
         </div>
       ) : (
         <Typography.Paragraph type="secondary" className="mt-3 mb-0 text-xs">
@@ -250,9 +272,9 @@ export function SchedulerMaintenanceCard() {
       ) : null}
 
       <Modal
-        title="Pause all schedules?"
+        title="Pause scheduled runs?"
         open={confirmOpen}
-        okText="Pause schedules"
+        okText="Pause scheduled runs"
         cancelText="Cancel"
         confirmLoading={saving}
         okButtonProps={{ danger: true }}
@@ -265,7 +287,10 @@ export function SchedulerMaintenanceCard() {
         <div className="flex flex-col gap-2 text-sm">
           <span>
             New scheduled fires stop immediately on every replica. Runs already in progress finish
-            normally, and manual triggers still work.
+            normally.{" "}
+            {blockManual
+              ? "Manual triggers will also be blocked until you resume (debug, dry-run, and try-run stay available)."
+              : "Manual triggers will continue to work."}
           </span>
           <span>
             Scheduled windows that pass during maintenance wait until you resume, where you choose

@@ -62,26 +62,27 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
     // Pausing goes through a confirmation dialog and does not call the API
     // before the admin confirms.
     await page.getByLabel("Maintenance reason").fill(REASON);
-    await page.getByRole("button", { name: "Pause all schedules" }).click();
+    await page.getByRole("button", { name: "Pause scheduled runs" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("Pause all schedules?");
+    await expect(dialog).toContainText("Pause scheduled runs?");
     await expect(dialog).toContainText(REASON);
     const beforeConfirm = await ok(
       await api.get("/api/admin/settings/scheduler", { headers: adminHeaders }),
     );
     expect((await beforeConfirm.json()).paused).toBe(false);
-    await dialog.getByRole("button", { name: "Pause schedules" }).click();
+    await dialog.getByRole("button", { name: "Pause scheduled runs" }).click();
 
     await expect(card.getByTestId("scheduler-maintenance-status")).toHaveText("Paused");
     const details = card.getByTestId("scheduler-maintenance-details");
+    await expect(details).toContainText("Manual triggers: Allowed");
     await expect(details).toContainText(REASON);
     await expect(details).toContainText("Paused by:");
 
     // The shell banner appears immediately for the admin without a reload.
     const banner = page.getByTestId("scheduler-paused-banner");
     await expect(banner).toBeVisible();
-    await expect(banner).toContainText("Schedules paused for maintenance");
+    await expect(banner).toContainText("Scheduled runs paused for maintenance");
     await expect(banner).toContainText(REASON);
 
     const geometry = await page.evaluate(() => {
@@ -179,6 +180,7 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
       reason: REASON,
       paused_by: expect.any(String),
       paused_at: expect.any(String),
+      block_manual_triggers: false,
     });
     const adminMe = await (
       await ok(await api.get("/api/auth/me", { headers: adminHeaders }))
@@ -187,7 +189,47 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
       paused: true,
       reason: REASON,
       paused_at: state.paused_at,
+      block_manual_triggers: false,
     });
+
+    // Manual trigger still succeeds when block_manual_triggers is false.
+    const allowedTrigger = await api.post(`/api/dags/${scheduledTask.id}/trigger`, {
+      headers: adminHeaders,
+      data: {},
+    });
+    expect(allowedTrigger.status()).toBe(201);
+
+    // Enabling block_manual_triggers blocks manual triggers with 503 and updates the banner.
+    await ok(
+      await api.put("/api/admin/settings/scheduler", {
+        headers: adminHeaders,
+        data: { paused: true, reason: REASON, block_manual_triggers: true },
+      }),
+    );
+    const blockedTrigger = await api.post(`/api/dags/${scheduledTask.id}/trigger`, {
+      headers: adminHeaders,
+      data: {},
+    });
+    expect(blockedTrigger.status()).toBe(503);
+    await page.reload();
+    await expect(page.getByTestId("scheduler-paused-banner")).toContainText(
+      "Scheduled runs paused · Manual triggers blocked",
+    );
+    await page.goto(`/tasks/${scheduledTask.id}`);
+    await expect(page.getByRole("button", { name: "Run task" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Run task" })).toHaveAttribute(
+      "title",
+      "Maintenance mode is active: manual triggers are temporarily disabled.",
+    );
+
+    // Return to allowed manual triggers for the rest of the assertions.
+    await ok(
+      await api.put("/api/admin/settings/scheduler", {
+        headers: adminHeaders,
+        data: { paused: true, reason: REASON, block_manual_triggers: false },
+      }),
+    );
+    await page.goto("/admin?tab=health");
 
     // A non-admin signed-in user sees the same banner, but cannot resume.
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -207,7 +249,7 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
       await signIn(viewerPage, viewer, "secret123");
       const viewerBanner = viewerPage.getByTestId("scheduler-paused-banner");
       await expect(viewerBanner).toBeVisible();
-      await expect(viewerBanner).toContainText("Schedules paused for maintenance");
+      await expect(viewerBanner).toContainText("Scheduled runs paused for maintenance");
       await expect(viewerBanner).toContainText(REASON);
 
       await ok(
@@ -237,7 +279,13 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
     const resumed = await (
       await ok(await api.get("/api/admin/settings/scheduler", { headers: adminHeaders }))
     ).json();
-    expect(resumed).toEqual({ paused: false, reason: "", paused_by: null, paused_at: null });
+    expect(resumed).toEqual({
+      paused: false,
+      reason: "",
+      paused_by: null,
+      paused_at: null,
+      block_manual_triggers: false,
+    });
 
     const audits = await (
       await ok(await api.get("/api/audits?limit=50", { headers: adminHeaders }))

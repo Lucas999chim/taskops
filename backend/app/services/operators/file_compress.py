@@ -50,6 +50,8 @@ from app.services.run_files import (
     existing_run_directory,
     publish_file,
     run_directory,
+    set_run_artifact_downloadable,
+    set_run_artifacts_downloadable,
 )
 from app.services.xcom import XcomError, xcom_line
 
@@ -87,6 +89,7 @@ class FileCompressRequest:
     output_path: str
     output_is_dir_hint: bool
     overwrite: bool
+    allow_download: bool = True
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,7 @@ def parse_request(config: Mapping[str, object]) -> FileCompressRequest:
             )
     output_path, output_is_dir_hint = _output_path(config.get("output_path"), action)
     overwrite = _overwrite(config.get("overwrite"))
+    allow_download = _allow_download(config.get("allow_download"))
     return FileCompressRequest(
         action=action,  # type: ignore[arg-type]
         format=archive_format,  # type: ignore[arg-type]
@@ -128,6 +132,7 @@ def parse_request(config: Mapping[str, object]) -> FileCompressRequest:
         output_path=output_path,
         output_is_dir_hint=output_is_dir_hint,
         overwrite=overwrite,
+        allow_download=allow_download,
     )
 
 
@@ -270,6 +275,14 @@ def _overwrite(value: object) -> bool:
         return True
     if not isinstance(value, bool):
         raise FileCompressRejected("overwrite must be true or false")
+    return value
+
+
+def _allow_download(value: object) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise FileCompressRejected("allow_download must be true or false")
     return value
 
 
@@ -531,7 +544,11 @@ def _compress(root: Path, request: FileCompressRequest, ctx: AttemptCtx) -> Comp
             partial = _write_gzip(sources[0][1], final, ctx)
         else:
             partial = _write_zip(sources, final, ctx)
+        if not request.allow_download:
+            set_run_artifact_downloadable(root, output_rel, False)
         size_bytes = publish_file(partial, final)
+        if request.allow_download:
+            set_run_artifact_downloadable(root, output_rel, True)
         partial = None
     except FileCompressRejected:
         _discard(partial)
@@ -762,7 +779,15 @@ def _extract_zip(
                 tempfile.mkdtemp(prefix=".filecompress-", suffix=_PARTIAL_SUFFIX, dir=root)
             )
             total_written = _extract_zip_members(archive, files, stage, max_bytes, ctx)
+        planned_extracted = sorted(
+            f"{request.output_path}/{'/'.join(member.parts)}"
+            for member in files
+        )
+        if not request.allow_download:
+            set_run_artifacts_downloadable(root, planned_extracted, False)
         _commit_zip(root, dest_parts, files, dir_paths, stage, request.overwrite)
+        if request.allow_download:
+            set_run_artifacts_downloadable(root, planned_extracted, True)
         shutil.rmtree(stage, ignore_errors=True)
         stage = None
     except (FileCompressRejected, _Cancelled):
@@ -1070,7 +1095,11 @@ def _extract_gzip(
                             writer.write(chunk)
                 except (gzip.BadGzipFile, EOFError, zlib.error):
                     raise FileCompressRejected("file is not a valid GZIP archive") from None
+            if not request.allow_download:
+                set_run_artifact_downloadable(root, final_rel, False)
             size_bytes = publish_file(partial, final)
+            if request.allow_download:
+                set_run_artifact_downloadable(root, final_rel, True)
             partial = None
         except FileCompressRejected:
             _discard(partial)

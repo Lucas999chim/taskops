@@ -30,6 +30,7 @@ export type SchedulerPausedStatus = {
   paused: boolean;
   reason?: string;
   paused_at?: string | null;
+  block_manual_triggers?: boolean;
 };
 
 export type SessionUser = {

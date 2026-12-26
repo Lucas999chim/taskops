@@ -258,11 +258,11 @@ test("File Import palette, inspector, guide, and SQL Export round-trip (CSV + XL
   const csvValues = await xcomValues(page, runId, csvImport);
   expect(csvValues.rows_imported).toBe(2);
   expect(csvValues.target_table).toBe(`public.${csvTarget}`);
-  expect(String(csvValues.source_path)).toMatch(/^export-\d+\.csv$/);
+  expect(String(csvValues.source_path)).toBe("export.csv");
   const xlsxValues = await xcomValues(page, runId, xlsxImport);
   expect(xlsxValues.rows_imported).toBe(2);
   expect(xlsxValues.target_table).toBe(`public.${xlsxTarget}`);
-  expect(String(xlsxValues.source_path)).toMatch(/^export-\d+\.xlsx$/);
+  expect(String(xlsxValues.source_path)).toBe("export.xlsx");
   const csvCount = await xcomValues(page, runId, attemptId(body, "verify_csv"));
   expect(Number(csvCount.scalar)).toBe(3);
   const xlsxCount = await xcomValues(page, runId, attemptId(body, "verify_xlsx"));

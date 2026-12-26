@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import fcntl
+import json
 import logging
 import mimetypes
 import os
 import shutil
 import stat
+import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -19,6 +23,9 @@ logger = logging.getLogger("task_orchestrator.worker")
 
 # A run page lists at most this many files; the response reports truncation.
 MAX_RUN_ARTIFACTS = 200
+RESERVED_METADATA_PREFIX = ".taskops-"
+ARTIFACT_POLICY_FILENAME = ".taskops-artifact-policy.json"
+_ARTIFACT_POLICY_LOCK_FILENAME = ".taskops-artifact-policy.lock"
 _INTERNAL_DIR_NAMES = frozenset({"__pycache__"})
 _ARTIFACT_CONTENT_TYPES = {
     ".csv": "text/csv",
@@ -121,12 +128,17 @@ def resolve_run_artifact(dag_id: int, run_id: int, relative: str) -> Path:
     """Resolve one downloadable artifact without following any symlink.
 
     Invalid relative paths raise ``path escapes the run directory``; missing
-    files raise ``file is missing``. Every component is checked with lstat
-    before use and the resolved target must stay below the run directory.
+    files, reserved ``.taskops-*`` metadata files, and paths marked hidden in
+    the artifact visibility manifest raise ``file is missing`` so callers
+    return HTTP 404. Every component is checked with lstat before use and the
+    resolved target must stay below the run directory.
     """
     parts = _artifact_segments(relative)
     base = existing_run_directory(dag_id, run_id)
     if base is None:
+        raise RunFileError("file is missing")
+    normalized = "/".join(parts)
+    if normalized in hidden_run_artifacts(base):
         raise RunFileError("file is missing")
     current = base
     for index, part in enumerate(parts):
@@ -161,6 +173,7 @@ def list_run_artifacts(
         return payload
     if base is None:
         return payload
+    hidden = hidden_run_artifacts(base)
     artifacts: list[dict] = []
     state = {"truncated": False}
 
@@ -196,10 +209,12 @@ def list_run_artifacts(
                 continue
             if name.endswith(".partial"):
                 continue
+            relative = "/".join((*prefix, name))
+            if relative in hidden:
+                continue
             if len(artifacts) >= limit:
                 state["truncated"] = True
                 return
-            relative = "/".join((*prefix, name))
             artifacts.append(
                 {
                     "path": relative,
@@ -216,6 +231,123 @@ def list_run_artifacts(
     payload["artifacts"] = artifacts
     payload["truncated"] = bool(state["truncated"])
     return payload
+
+
+def hidden_run_artifacts(run_dir: Path) -> set[str]:
+    """Read normalized relative paths hidden from Run Artifacts downloads."""
+    manifest = run_dir / ARTIFACT_POLICY_FILENAME
+    try:
+        info = os.lstat(manifest)
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return set()
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return set()
+    root = Path(os.path.realpath(run_dir))
+    resolved = Path(os.path.realpath(manifest))
+    if not _inside(root, resolved):
+        return set()
+    try:
+        raw = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(raw, dict):
+        return set()
+    entries = raw.get("hidden")
+    if not isinstance(entries, list):
+        return set()
+    hidden: set[str] = set()
+    for item in entries:
+        if not isinstance(item, str):
+            continue
+        try:
+            hidden.add("/".join(_segments(item)))
+        except RunFileError:
+            continue
+    return hidden
+
+
+def set_run_artifact_downloadable(
+    run_dir: Path, relative: str, allow_download: bool
+) -> None:
+    """Update the artifact visibility manifest for one relative run path."""
+    set_run_artifacts_downloadable(run_dir, (relative,), allow_download)
+
+
+def set_run_artifacts_downloadable(
+    run_dir: Path, relatives: Iterable[str], allow_download: bool
+) -> None:
+    """Atomically hide or unhide relative paths in the run artifact manifest.
+
+    Uses an advisory file lock and temp-file ``os.replace`` so concurrent
+    nodes in the same run cannot clobber each other's policy entries.
+    """
+    normalized: list[str] = []
+    for relative in relatives:
+        normalized.append("/".join(_segments(relative)))
+    if not normalized:
+        return
+    root = Path(os.path.realpath(run_dir))
+    lock_path = root / _ARTIFACT_POLICY_LOCK_FILENAME
+    manifest_path = root / ARTIFACT_POLICY_FILENAME
+    if (
+        allow_download
+        and not os.path.lexists(manifest_path)
+        and not os.path.lexists(lock_path)
+    ):
+        return
+    lock_fd = os.open(
+        lock_path,
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o644,
+    )
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        manifest_exists = False
+        try:
+            info = os.lstat(manifest_path)
+            manifest_exists = not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(
+                info.st_mode
+            )
+            if stat.S_ISLNK(info.st_mode):
+                raise RunFileError("path escapes the run directory")
+        except FileNotFoundError:
+            manifest_exists = False
+        current = hidden_run_artifacts(root)
+        updated = set(current)
+        if allow_download:
+            updated.difference_update(normalized)
+        else:
+            updated.update(normalized)
+        if updated == current and (manifest_exists or not updated):
+            return
+        if not updated:
+            try:
+                manifest_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        temp_path = root / f"{RESERVED_METADATA_PREFIX}artifact-policy.{uuid.uuid4().hex}.tmp"
+        payload = json.dumps({"hidden": sorted(updated)}, separators=(",", ":"))
+        try:
+            with temp_path.open("w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temp_path, 0o644)
+            os.replace(temp_path, manifest_path)
+        except OSError:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
 
 
 def artifact_content_type(name: str) -> str:
@@ -325,6 +457,8 @@ def _segments(relative: str) -> tuple[str, ...]:
 
 def _artifact_segments(relative: str) -> tuple[str, ...]:
     parts = _segments(relative)
+    if any(part.startswith(RESERVED_METADATA_PREFIX) for part in parts):
+        raise RunFileError("file is missing")
     if any(
         part.startswith(".") or part in _INTERNAL_DIR_NAMES or part.endswith(".partial")
         for part in parts

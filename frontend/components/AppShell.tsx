@@ -334,6 +334,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const localPasswordAccount = canChangePassword(me);
   const pausedStatus = me?.scheduler_paused;
   const maintenance = pausedStatus && pausedStatus.paused === true ? pausedStatus : null;
+  const maintenanceBlocksManual = maintenance?.block_manual_triggers === true;
   const maintenanceReason =
     typeof maintenance?.reason === "string" ? maintenance.reason.trim() : "";
 
@@ -509,7 +510,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         >
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate">
-            <span className="font-semibold">Schedules paused for maintenance</span>
+            <span className="font-semibold">
+              {maintenanceBlocksManual
+                ? "Scheduled runs paused · Manual triggers blocked"
+                : "Scheduled runs paused for maintenance"}
+            </span>
             {maintenanceReason ? (
               <span className="opacity-90"> · {maintenanceReason}</span>
             ) : null}

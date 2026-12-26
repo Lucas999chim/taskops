@@ -677,16 +677,42 @@ def update_scheduler_maintenance(
         reason = bounded_scheduler_reason(body.reason)
         if current["paused"]:
             # Repeating pause keeps the original actor and start time. A new
-            # non-empty reason replaces the one shown in the banner.
-            if reason and reason != current["reason"]:
-                current = {**current, "reason": reason}
+            # non-empty reason replaces the one shown in the banner; changing
+            # block_manual_triggers requires passing it explicitly.
+            next_reason = reason if reason else current["reason"]
+            next_block = (
+                bool(body.block_manual_triggers)
+                if "block_manual_triggers" in body.model_fields_set
+                else current["block_manual_triggers"]
+            )
+            block_changed = next_block != current["block_manual_triggers"]
+            if next_reason != current["reason"] or block_changed:
+                current = {
+                    **current,
+                    "reason": next_reason,
+                    "block_manual_triggers": next_block,
+                }
                 set_setting(session, SCHEDULER_MAINTENANCE, current)
+                if block_changed:
+                    append_audit(
+                        session,
+                        actor=actor.username,
+                        action=SCHEDULER_PAUSED,
+                        resource_type="system_setting",
+                        resource_id=SCHEDULER_MAINTENANCE,
+                        detail={
+                            "reason": next_reason,
+                            "block_manual_triggers": next_block,
+                        },
+                    )
         else:
+            block_manual = bool(body.block_manual_triggers)
             current = {
                 "paused": True,
                 "reason": reason,
                 "paused_by": actor.username,
                 "paused_at": iso_utc_timestamp(moment),
+                "block_manual_triggers": block_manual,
             }
             set_setting(session, SCHEDULER_MAINTENANCE, current)
             append_audit(
@@ -695,7 +721,10 @@ def update_scheduler_maintenance(
                 action=SCHEDULER_PAUSED,
                 resource_type="system_setting",
                 resource_id=SCHEDULER_MAINTENANCE,
-                detail={"reason": reason},
+                detail={
+                    "reason": reason,
+                    "block_manual_triggers": block_manual,
+                },
             )
     elif current["paused"]:
         # Only a real transition advances cursors and writes the audit row.

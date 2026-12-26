@@ -52,6 +52,7 @@ _EXPAND = {
     "empty": (),
     "sql_export": (
         (("sql",), "sql"),
+        (("filename",), "plain"),
         (("filename_prefix",), "plain"),
         (("sheets", "*", "sql"), "sql"),
         (("sheets", "*", "name"), "plain"),

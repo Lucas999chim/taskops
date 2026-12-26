@@ -62,7 +62,13 @@ def show_builtin_examples(session: Session) -> bool:
 
 
 def default_scheduler_maintenance() -> dict:
-    return {"paused": False, "reason": "", "paused_by": None, "paused_at": None}
+    return {
+        "paused": False,
+        "reason": "",
+        "paused_by": None,
+        "paused_at": None,
+        "block_manual_triggers": False,
+    }
 
 
 def iso_utc_timestamp(value: datetime) -> str:
@@ -111,6 +117,7 @@ def scheduler_maintenance(session: Session) -> dict:
         "reason": bounded_scheduler_reason(value.get("reason")),
         "paused_by": paused_by if isinstance(paused_by, str) else None,
         "paused_at": _aware_utc_timestamp(value.get("paused_at")),
+        "block_manual_triggers": value.get("block_manual_triggers") is True,
     }
 
 
@@ -121,6 +128,7 @@ def scheduler_maintenance_banner(session: Session) -> dict:
         "paused": state["paused"],
         "reason": state["reason"],
         "paused_at": state["paused_at"],
+        "block_manual_triggers": state["block_manual_triggers"],
     }
 
 

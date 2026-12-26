@@ -898,6 +898,7 @@ describe("file_compress config", () => {
       source_paths: "",
       output_path: "",
       overwrite: true,
+      allow_download: true,
     });
     expect(operatorLabel("file_compress")).toBe("File Compress");
     const parsed = parseDefinition(
@@ -907,6 +908,7 @@ describe("file_compress config", () => {
         source_paths: "archives/{{ xcom.pack.output_path }}",
         output_path: "restored",
         overwrite: false,
+        allow_download: false,
       }),
     );
     expect(definitionError(parsed)).toBeNull();
@@ -916,6 +918,7 @@ describe("file_compress config", () => {
       source_paths: "archives/{{ xcom.pack.output_path }}",
       output_path: "restored",
       overwrite: false,
+      allow_download: false,
     });
   });
 

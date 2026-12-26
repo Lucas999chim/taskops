@@ -26,6 +26,7 @@ export function FileCompressFields({
   const action: FileCompressAction = config.action === "extract" ? "extract" : "compress";
   const format: FileCompressFormat = config.format === "gzip" ? "gzip" : "zip";
   const overwrite = config.overwrite !== false;
+  const allowDownload = config.allow_download !== false;
   return (
     <>
       <Block
@@ -125,8 +126,12 @@ export function FileCompressFields({
       <Block
         key="archive-options"
         title="Options"
-        summary={overwrite ? "Overwrite" : "Fail if exists"}
-        fieldNames={["overwrite"]}
+        summary={
+          [overwrite ? "Overwrite" : "Fail if exists", allowDownload ? null : "Hidden"]
+            .filter(Boolean)
+            .join(" · ")
+        }
+        fieldNames={["overwrite", "allow_download"]}
       >
         <Fields readOnly={readOnly}>
           <InlineToggleField
@@ -135,6 +140,13 @@ export function FileCompressFields({
             checked={overwrite}
             onChange={(checked) => patch({ overwrite: checked })}
             hint="When off, the node fails if the output archive or any extracted file already exists."
+          />
+          <InlineToggleField
+            label="Allow download"
+            fieldName="allow_download"
+            checked={allowDownload}
+            onChange={(checked) => patch({ allow_download: checked })}
+            hint="When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."
           />
         </Fields>
       </Block>

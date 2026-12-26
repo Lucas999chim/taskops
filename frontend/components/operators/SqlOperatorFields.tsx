@@ -21,6 +21,7 @@ import {
   FieldError,
   FieldGrid,
   Fields,
+  InlineToggleField,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
 
@@ -369,14 +370,16 @@ export function ExportFields({
   sheetEditorsNode?: ReactNode;
 }) {
   const format: ExportFormat = config.format === "xlsx" ? "xlsx" : "csv";
-  const prefix = config.filename_prefix?.trim();
-  const summary = [format.toUpperCase(), prefix || null].filter(Boolean).join(" · ");
+  const filenameValue = config.filename ?? config.filename_prefix ?? "";
+  const filenameLabel = filenameValue.trim();
+  const allowDownload = config.allow_download !== false;
+  const summary = [format.toUpperCase(), filenameLabel || null].filter(Boolean).join(" · ");
   return (
     <Block
       key="sql-export-format"
       title="Connection & Format"
       summary={summary}
-      fieldNames={["data_source", "format", "encoding", "filename_prefix", "sheets", "sql"]}
+      fieldNames={["data_source", "format", "encoding", "filename", "filename_prefix", "allow_download", "sheets", "sql"]}
     >
       <Fields readOnly={readOnly}>
         <FieldGrid>
@@ -431,26 +434,28 @@ export function ExportFields({
               />
             </Field>
             <Field
-              label="File name prefix"
-              fieldName="filename_prefix"
-              hint="Saved in the run working directory for downstream nodes. A timestamp is added to each file."
+              label="Filename"
+              fieldName="filename"
+              hint="Optional exact filename in the run folder (max 120 chars; no slashes or '..'). Supports templates; extension is added if omitted. Defaults to export.csv."
             >
               <Input
-                value={config.filename_prefix ?? ""}
-                onChange={(event) => patch({ filename_prefix: event.target.value })}
+                value={filenameValue}
+                placeholder="orders_{{ ds_nodash }}"
+                onChange={(event) => patch({ filename: event.target.value, filename_prefix: undefined })}
               />
             </Field>
           </FieldGrid>
         ) : (
           <FieldGrid>
             <Field
-              label="File name prefix"
-              fieldName="filename_prefix"
-              hint="Saved in the run working directory for downstream nodes. A timestamp is added to each file."
+              label="Filename"
+              fieldName="filename"
+              hint="Optional exact filename in the run folder (max 120 chars; no slashes or '..'). Supports templates; extension is added if omitted. Defaults to export.xlsx."
             >
               <Input
-                value={config.filename_prefix ?? ""}
-                onChange={(event) => patch({ filename_prefix: event.target.value })}
+                value={filenameValue}
+                placeholder="orders_{{ ds_nodash }}"
+                onChange={(event) => patch({ filename: event.target.value, filename_prefix: undefined })}
               />
             </Field>
             <Field
@@ -469,6 +474,13 @@ export function ExportFields({
             </Field>
           </FieldGrid>
         )}
+        <InlineToggleField
+          label="Allow download"
+          fieldName="allow_download"
+          checked={allowDownload}
+          onChange={(checked) => patch({ allow_download: checked })}
+          hint="When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."
+        />
       </Fields>
       {editorNode}
       {sheetEditorsNode}

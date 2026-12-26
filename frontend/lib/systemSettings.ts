@@ -19,6 +19,7 @@ export type SchedulerMaintenanceState = {
   reason: string;
   paused_by: string | null;
   paused_at: string | null;
+  block_manual_triggers: boolean;
 };
 
 export const DEFAULT_SCHEDULER_MAINTENANCE: SchedulerMaintenanceState = {
@@ -26,6 +27,7 @@ export const DEFAULT_SCHEDULER_MAINTENANCE: SchedulerMaintenanceState = {
   reason: "",
   paused_by: null,
   paused_at: null,
+  block_manual_triggers: false,
 };
 
 export function readSchedulerMaintenance(body: unknown): SchedulerMaintenanceState | null {
@@ -37,6 +39,7 @@ export function readSchedulerMaintenance(body: unknown): SchedulerMaintenanceSta
     reason: typeof record.reason === "string" ? record.reason.slice(0, SCHEDULER_REASON_MAX_CHARS) : "",
     paused_by: typeof record.paused_by === "string" ? record.paused_by : null,
     paused_at: typeof record.paused_at === "string" ? record.paused_at : null,
+    block_manual_triggers: record.block_manual_triggers === true,
   };
 }
 
