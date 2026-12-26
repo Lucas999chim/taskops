@@ -87,9 +87,33 @@ export function FieldHelpTip({
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const tooltipId = useId();
   const open = hoverOpen || pinned;
   const hasText = Boolean(content?.trim() || extra?.trim());
+  const accessibleLabel = label.trim() ? `Help for ${label.trim()}` : "Field help";
+
+  const cancelClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const openOnHover = useCallback(() => {
+    cancelClose();
+    setHoverOpen(true);
+  }, [cancelClose]);
+
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setHoverOpen(false);
+    }, 120);
+  }, [cancelClose]);
+
+  useEffect(() => cancelClose, [cancelClose]);
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
@@ -120,6 +144,7 @@ export function FieldHelpTip({
     function onPointerDown(event: MouseEvent) {
       const target = event.target as Node | null;
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      cancelClose();
       setHoverOpen(false);
       setPinned(false);
     }
@@ -130,6 +155,7 @@ export function FieldHelpTip({
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
+      cancelClose();
       setHoverOpen(false);
       setPinned(false);
     }
@@ -143,7 +169,7 @@ export function FieldHelpTip({
       document.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onEscape, true);
     };
-  }, [open, updatePosition]);
+  }, [open, cancelClose, updatePosition]);
 
   if (!hasText) return null;
 
@@ -155,22 +181,24 @@ export function FieldHelpTip({
         ref={triggerRef}
         type="button"
         className="inspector-help-trigger"
-        aria-label="Field help"
+        aria-label={accessibleLabel}
         title={`Help: ${label}`}
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}
         data-testid="field-help-trigger"
-        onMouseEnter={() => setHoverOpen(true)}
-        onMouseLeave={() => setHoverOpen(false)}
-        onFocus={() => setHoverOpen(true)}
+        onMouseEnter={openOnHover}
+        onMouseLeave={scheduleClose}
+        onFocus={openOnHover}
         onBlur={(event) => {
           const next = event.relatedTarget as Node | null;
           if (popoverRef.current?.contains(next)) return;
+          cancelClose();
           setHoverOpen(false);
           setPinned(false);
         }}
         onClick={(event) => {
           event.stopPropagation();
+          cancelClose();
           setPinned((current) => !current);
         }}
       >
@@ -189,8 +217,8 @@ export function FieldHelpTip({
                 left: shownPos.left,
                 visibility: position ? "visible" : "hidden",
               }}
-              onMouseEnter={() => setHoverOpen(true)}
-              onMouseLeave={() => setHoverOpen(false)}
+              onMouseEnter={openOnHover}
+              onMouseLeave={scheduleClose}
             >
               {content ? <span>{content}</span> : null}
               {extra ? <span className="inspector-help-popover__extra">{extra}</span> : null}
@@ -207,14 +235,16 @@ export function FieldGrid({
   variant = "equal",
 }: {
   children: ReactNode;
-  variant?: "equal" | "method" | "timeout";
+  variant?: "equal" | "method" | "timeout" | "select";
 }) {
   const ratioClass =
     variant === "method"
       ? " is-ratio-method"
       : variant === "timeout"
         ? " is-ratio-timeout"
-        : "";
+        : variant === "select"
+          ? " is-ratio-select"
+          : "";
   return <div className={`inspector-field-grid${ratioClass}`}>{children}</div>;
 }
 
@@ -409,6 +439,7 @@ export function Block({
   const validation = useInspectorValidation();
   const baseId = useId();
   const panelId = `${baseId}-panel`;
+  const errorDescId = `${baseId}-error`;
   const contextHasError = Boolean(
     fieldNames?.some((name) => Boolean(validation?.errorFor(name))),
   );
@@ -448,6 +479,7 @@ export function Block({
         className="inspector-block__header"
         aria-expanded={open}
         aria-controls={panelId}
+        aria-describedby={showError && !open ? errorDescId : undefined}
         onClick={() => setOpen((current) => !current)}
       >
         <span className="inspector-block__header-main">
@@ -460,7 +492,7 @@ export function Block({
             <span
               className="inspector-block__error-dot"
               data-testid="inspector-block-error-dot"
-              aria-label="Section has validation errors"
+              aria-hidden="true"
             />
           ) : null}
         </span>
@@ -474,6 +506,11 @@ export function Block({
           </span>
         ) : null}
       </button>
+      {showError && !open ? (
+        <span id={errorDescId} className="sr-only">
+          Section has validation errors
+        </span>
+      ) : null}
       {open ? (
         <div id={panelId} className="inspector-block__body">
           {children}

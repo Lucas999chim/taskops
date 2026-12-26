@@ -961,11 +961,11 @@ test("copy and paste keeps a non-default trigger rule on the pasted node", async
   await page.goto(`/tasks/${dagId}/design`);
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
-  await expect(page.getByLabel("Trigger rule")).toContainText("All upstream finished");
+  await expect(page.getByLabel("Trigger rule", { exact: true })).toContainText("All upstream finished");
   await page.keyboard.press("Control+c");
   await page.keyboard.press("Control+v");
   await expect(page.locator(".react-flow__node")).toHaveCount(3);
-  await expect(page.getByLabel("Trigger rule")).toContainText("All upstream finished");
+  await expect(page.getByLabel("Trigger rule", { exact: true })).toContainText("All upstream finished");
 
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible();

@@ -7,7 +7,9 @@ import {
   envFromRows,
   EnvVarsEditor,
   validateEnvRows,
+  type EnvRow,
 } from "@/components/operators/EnvVarsEditor";
+import { envDefinitionError } from "@/lib/dagDefinition";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -158,5 +160,77 @@ describe("EnvVarsEditor component", () => {
 
     expect(onChange).toHaveBeenLastCalledWith({ FOO: "bar", QUOTED: "a=b" });
     expect(container.querySelectorAll('[data-testid^="env-kv-row-"]')).toHaveLength(2);
+  });
+
+  it("preserves orphan draft rows when controlled rows survive unmount/remount", () => {
+    let draftRows: EnvRow[] = [];
+    const onChange = vi.fn();
+    const onRowsChange = vi.fn((next: EnvRow[]) => {
+      draftRows = next;
+      act(() => {
+        root.render(
+          <EnvVarsEditor
+            value={undefined}
+            rows={draftRows}
+            onRowsChange={onRowsChange}
+            onChange={onChange}
+          />,
+        );
+      });
+    });
+
+    act(() => {
+      root.render(
+        <EnvVarsEditor
+          value={undefined}
+          rows={draftRows}
+          onRowsChange={onRowsChange}
+          onChange={onChange}
+        />,
+      );
+    });
+
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="env-kv-add"]')!.click());
+    const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="Environment value 1"]')!;
+    act(() => setInputValue(valueInput, "orphan_value"));
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Key is required.");
+
+    // Simulate switching away and back (remount with preserved parent draftRows).
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <EnvVarsEditor
+          value={undefined}
+          rows={draftRows}
+          onRowsChange={onRowsChange}
+          onChange={onChange}
+        />,
+      );
+    });
+    expect(
+      container.querySelector<HTMLInputElement>('input[aria-label="Environment value 1"]')?.value,
+    ).toBe("orphan_value");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Key is required.");
+  });
+
+  it("rejects invalid env keys via envDefinitionError", () => {
+    const err = envDefinitionError({
+      nodes: [
+        {
+          id: "n1",
+          operator: "bash",
+          display_name: "Run",
+          config: { command: "echo hi", env: { "1BAD": "x" } },
+          pass_output_to_downstream: false,
+          inputs: [],
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+      variables: [],
+    });
+    expect(err).toContain("1BAD");
   });
 });

@@ -29,20 +29,20 @@ describe("RunInputsEditor", () => {
     container.remove();
   });
 
-  it("adds, edits, validates, and deletes Run Inputs without heading when showHeading is false", () => {
+  it("adds, edits, validates, and deletes Run Inputs", () => {
     let fields: InputField[] = [];
     const onChange = vi.fn((next: InputField[]) => {
       fields = next;
       act(() => {
         root.render(
-          <InputFieldsTable fields={fields} onChange={onChange} showHeading={false} />,
+          <InputFieldsTable fields={fields} onChange={onChange} />,
         );
       });
     });
 
     act(() => {
       root.render(
-        <InputFieldsTable fields={fields} onChange={onChange} showHeading={false} />,
+        <InputFieldsTable fields={fields} onChange={onChange} />,
       );
     });
 
@@ -94,7 +94,7 @@ describe("RunInputsEditor", () => {
 
     act(() => {
       root.render(
-        <InputFieldsTable fields={fields} onChange={onChange} showHeading={false} />,
+        <InputFieldsTable fields={fields} onChange={onChange} />,
       );
     });
 
@@ -109,6 +109,45 @@ describe("RunInputsEditor", () => {
     expect(fields[0].default).toBeUndefined();
   });
 
+  it("preserves commas while typing select options and normalizes on blur", () => {
+    let fields: InputField[] = [
+      {
+        name: "mode",
+        type: "select",
+        options: [],
+        required: false,
+        sensitive: false,
+      },
+    ];
+    const onChange = vi.fn((next: InputField[]) => {
+      fields = next;
+      act(() => {
+        root.render(<InputFieldsTable fields={fields} onChange={onChange} />);
+      });
+    });
+
+    act(() => {
+      root.render(<InputFieldsTable fields={fields} onChange={onChange} />);
+    });
+
+    const optionsInput = container.querySelector<HTMLInputElement>('input[aria-label="Options"]')!;
+    for (const step of ["alpha", "alpha,", "alpha, ", "alpha, beta", "alpha, beta, gamma"]) {
+      act(() => setInputValue(optionsInput, step));
+      expect(optionsInput.value).toBe(step);
+    }
+    expect(fields[0].options).toEqual(["alpha", "beta", "gamma"]);
+
+    // Trailing comma stays visible while typing and cleans up on blur.
+    act(() => setInputValue(optionsInput, "alpha, beta, "));
+    expect(optionsInput.value).toBe("alpha, beta, ");
+    act(() => {
+      optionsInput.dispatchEvent(new FocusEvent("blur"));
+      optionsInput.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(optionsInput.value).toBe("alpha, beta");
+    expect(fields[0].options).toEqual(["alpha", "beta"]);
+  });
+
   it("locks all controls in readOnly mode for inputs and variables", () => {
     act(() => {
       root.render(
@@ -117,13 +156,11 @@ describe("RunInputsEditor", () => {
             fields={[{ name: "env", type: "string", required: false, sensitive: false }]}
             onChange={vi.fn()}
             readOnly
-            showHeading={false}
           />
           <VariablesTable
             variables={[{ name: "API_HOST", value: "example.com" }]}
             onChange={vi.fn()}
             readOnly
-            showHeading={false}
           />
         </div>,
       );
@@ -146,14 +183,14 @@ describe("RunInputsEditor", () => {
       variables = next;
       act(() => {
         root.render(
-          <VariablesTable variables={variables} onChange={onChange} showHeading={false} />,
+          <VariablesTable variables={variables} onChange={onChange} />,
         );
       });
     });
 
     act(() => {
       root.render(
-        <VariablesTable variables={variables} onChange={onChange} showHeading={false} />,
+        <VariablesTable variables={variables} onChange={onChange} />,
       );
     });
 

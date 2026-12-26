@@ -831,6 +831,25 @@ export function timeoutDefinitionError(definition: DagDefinition): string | null
   return null;
 }
 
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Environment-variable key validation matching backend process_group.py so
+ * Save draft refuses invalid env keys before hitting the API.
+ */
+export function envDefinitionError(definition: DagDefinition): string | null {
+  for (const node of definition.nodes) {
+    const env = node.config.env;
+    if (!env || typeof env !== "object" || Array.isArray(env)) continue;
+    for (const key of Object.keys(env)) {
+      if (!ENV_KEY_PATTERN.test(key)) {
+        return `${node.id}: env key '${key}' must match [A-Za-z_][A-Za-z0-9_]*`;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Retry-delay settings are for executable nodes only. Save draft uses this
  * check so an invalid value is refused before it reaches the API.

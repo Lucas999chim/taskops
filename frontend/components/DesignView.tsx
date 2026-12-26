@@ -1,8 +1,8 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { addEdge, applyNodeChanges, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
 import { Alert, App, Button, Checkbox, Drawer, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
 import { ChevronDown, KeyRound, PanelRight, PlayCircle, Settings, X } from "lucide-react";
@@ -50,6 +50,7 @@ import { parseVariables, type VariableRow } from "@/lib/variables";
 import { canReadVariables, isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import {
   definitionValidationIssues,
+  envDefinitionError,
   isOperator,
   operatorLabel,
   parseDefinition,
@@ -275,10 +276,10 @@ export function DesignView({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const nodesRef = useRef<OperatorFlowNode[]>(nodes);
-  useEffect(() => {
+  useLayoutEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     nodesRef.current = nodes;
   }, [nodes]);
   const [loading, setLoading] = useState(true);
@@ -1220,6 +1221,11 @@ export function DesignView({
         message.error(retryProblem);
         return false;
       }
+      const envProblem = envDefinitionError(definition);
+      if (envProblem) {
+        message.error(envProblem);
+        return false;
+      }
       const response = await lease.fetch(`/dags/${dagId}/draft`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -1757,10 +1763,12 @@ export function DesignView({
                       if (change.type !== "remove") return true;
                       return !protectedIds.has(change.id);
                     });
+                    const prevNodes = nodesRef.current;
+                    nodesRef.current = applyNodeChanges(allowedChanges, prevNodes);
                     onNodesChange(allowedChanges);
                     const nextSelected = nextSelectedIdFromChanges(
                       selectedIdRef.current,
-                      nodesRef.current,
+                      prevNodes,
                       allowedChanges,
                     );
                     if (nextSelected !== undefined && nextSelected !== selectedIdRef.current) {

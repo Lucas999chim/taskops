@@ -140,8 +140,8 @@ export function PythonToolFields({
                     scriptsLoading
                       ? "Loading scripts…"
                       : scripts.length > 0
-                        ? "Search discovered .py scripts…"
-                        : "No discovered scripts"
+                        ? "Search scripts…"
+                        : "No scripts found"
                   }
                   disabled={readOnly || (scripts.length === 0 && !selectedScriptOption)}
                   loading={scriptsLoading}
@@ -167,6 +167,7 @@ export function PythonToolFields({
               <Input
                 value={currentScript}
                 disabled={readOnly}
+                data-focus-target="true"
                 aria-label="Script file path"
                 placeholder="etl/daily_sync.py or jobs/{{ input.script }}.py"
                 onChange={(event) => patch({ script: event.target.value })}

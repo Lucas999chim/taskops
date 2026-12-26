@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
-import { Button, Input, InputNumber, Select, Switch, Typography } from "@/components/ui/kit";
+import { Button, Input, InputNumber, Select, Typography, Switch } from "@/components/ui/kit";
 import {
   INPUT_TYPES,
   inputFieldError,
@@ -14,21 +14,98 @@ import {
   type TaskVariable,
 } from "@/lib/runInputs";
 
+let nextRowKeyCounter = 1;
+function createRowKey(prefix: string): string {
+  nextRowKeyCounter += 1;
+  return `${prefix}-${nextRowKeyCounter}`;
+}
+
+function parseOptionsText(text: string): string[] {
+  return text
+    .split(",")
+    .map((option) => option.trim())
+    .filter(Boolean);
+}
+
+function optionsEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function SelectOptionsInput({
+  options,
+  disabled,
+  onOptionsChange,
+}: {
+  options: readonly string[];
+  disabled: boolean;
+  onOptionsChange: (next: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(() => options.join(", "));
+  const lastEmittedRef = useRef<string>(JSON.stringify(options));
+
+  useEffect(() => {
+    const incoming = JSON.stringify(options);
+    if (incoming === lastEmittedRef.current) return;
+    lastEmittedRef.current = incoming;
+    setDraft(options.join(", "));
+  }, [options]);
+
+  function commit(raw: string, normalize: boolean) {
+    const parsed = parseOptionsText(raw);
+    const nextKey = JSON.stringify(parsed);
+    const changed = !optionsEqual(parsed, options);
+    lastEmittedRef.current = nextKey;
+    setDraft(normalize ? parsed.join(", ") : raw);
+    if (changed) onOptionsChange(parsed);
+  }
+
+  return (
+    <Input
+      aria-label="Options"
+      placeholder="fast, safe"
+      disabled={disabled}
+      value={draft}
+      onChange={(event) => commit(event.target.value, false)}
+      onBlur={() => commit(draft, true)}
+      onPressEnter={() => commit(draft, true)}
+    />
+  );
+}
+
 export function InputFieldsTable({
   fields,
   onChange,
   readOnly = false,
-  showHeading = true,
 }: {
   fields: InputField[];
   onChange: (fields: InputField[]) => void;
   readOnly?: boolean;
-  showHeading?: boolean;
 }) {
   const baseId = useId();
+  const [rowKeys, setRowKeys] = useState<string[]>(() => fields.map(() => createRowKey("input")));
+
+  if (rowKeys.length !== fields.length) {
+    const next = rowKeys.slice(0, fields.length);
+    while (next.length < fields.length) next.push(createRowKey("input"));
+    setRowKeys(next);
+  }
 
   function update(index: number, patch: Partial<InputField>) {
     onChange(fields.map((field, fieldIndex) => (fieldIndex === index ? { ...field, ...patch } : field)));
+  }
+
+  function addRow() {
+    setRowKeys((prev) => [...prev, createRowKey("input")]);
+    onChange([...fields, { name: "", type: "string", required: false, sensitive: false }]);
+  }
+
+  function removeRow(index: number) {
+    setRowKeys((prev) => prev.filter((_, keyIndex) => keyIndex !== index));
+    onChange(fields.filter((_, fieldIndex) => fieldIndex !== index));
   }
 
   return (
@@ -36,9 +113,6 @@ export function InputFieldsTable({
       className="flex w-full min-w-0 flex-col gap-2"
       data-testid="start-inputs-editor"
     >
-      {showHeading ? (
-        <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600 }}>Inputs</div>
-      ) : null}
       {fields.length === 0 ? (
         <Typography.Text type="secondary" className="text-xs">
           No inputs
@@ -49,8 +123,9 @@ export function InputFieldsTable({
           const deleteLabel = field.name.trim()
             ? `Delete input ${field.name.trim()}`
             : `Delete input ${index + 1}`;
-          const requiredId = `${baseId}-req-${index}`;
-          const sensitiveId = `${baseId}-sen-${index}`;
+          const rowKey = rowKeys[index] ?? `input-fallback-${index}`;
+          const requiredId = `${baseId}-req-${rowKey}`;
+          const sensitiveId = `${baseId}-sen-${rowKey}`;
           const showDefault = !field.sensitive && field.type !== "file";
           const pairTypeAndDefault =
             showDefault &&
@@ -79,7 +154,7 @@ export function InputFieldsTable({
 
           return (
             <div
-              key={index}
+              key={rowKey}
               data-testid={`start-input-card-${index}`}
               className="flex w-full min-w-0 flex-col gap-2 rounded-lg border border-border bg-surface-2/40 p-2"
             >
@@ -105,7 +180,7 @@ export function InputFieldsTable({
                   aria-label={deleteLabel}
                   title={deleteLabel}
                   icon={<Trash2 aria-hidden="true" />}
-                  onClick={() => onChange(fields.filter((_, fieldIndex) => fieldIndex !== index))}
+                  onClick={() => removeRow(index)}
                 />
               </div>
 
@@ -120,18 +195,17 @@ export function InputFieldsTable({
                   {field.type === "select" ? (
                     <label className="flex min-w-0 flex-col gap-1">
                       <span className="inspector-label">Options (comma separated)</span>
-                      <Input
-                        aria-label="Options"
-                        placeholder="fast, safe"
+                      <SelectOptionsInput
+                        options={field.options ?? []}
                         disabled={readOnly}
-                        value={(field.options ?? []).join(", ")}
-                        onChange={(event) =>
+                        onOptionsChange={(nextOptions) =>
                           update(index, {
-                            options: event.target.value
-                              .split(",")
-                              .map((option) => option.trim())
-                              .filter(Boolean),
-                            default: undefined,
+                            options: nextOptions,
+                            default:
+                              typeof field.default === "string" &&
+                              nextOptions.includes(field.default)
+                                ? field.default
+                                : undefined,
                           })
                         }
                       />
@@ -192,9 +266,7 @@ export function InputFieldsTable({
         data-testid="start-input-add"
         icon={<Plus aria-hidden="true" />}
         className="self-start"
-        onClick={() =>
-          onChange([...fields, { name: "", type: "string", required: false, sensitive: false }])
-        }
+        onClick={addRow}
       >
         Add input
       </Button>
@@ -206,13 +278,19 @@ export function VariablesTable({
   variables,
   onChange,
   readOnly = false,
-  showHeading = true,
 }: {
   variables: TaskVariable[];
   onChange: (variables: TaskVariable[]) => void;
   readOnly?: boolean;
-  showHeading?: boolean;
 }) {
+  const [rowKeys, setRowKeys] = useState<string[]>(() => variables.map(() => createRowKey("var")));
+
+  if (rowKeys.length !== variables.length) {
+    const next = rowKeys.slice(0, variables.length);
+    while (next.length < variables.length) next.push(createRowKey("var"));
+    setRowKeys(next);
+  }
+
   function update(index: number, patch: Partial<TaskVariable>) {
     onChange(
       variables.map((variable, variableIndex) =>
@@ -221,14 +299,21 @@ export function VariablesTable({
     );
   }
 
+  function addRow() {
+    setRowKeys((prev) => [...prev, createRowKey("var")]);
+    onChange([...variables, { name: "", value: "" }]);
+  }
+
+  function removeRow(index: number) {
+    setRowKeys((prev) => prev.filter((_, keyIndex) => keyIndex !== index));
+    onChange(variables.filter((_, variableIndex) => variableIndex !== index));
+  }
+
   return (
     <section
       className="env-kv-editor"
       data-testid="start-variables-editor"
     >
-      {showHeading ? (
-        <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600 }}>Variables</div>
-      ) : null}
       {variables.length === 0 ? (
         <Typography.Text type="secondary" className="text-xs">
           No variables
@@ -240,9 +325,10 @@ export function VariablesTable({
             const deleteLabel = variable.name.trim()
               ? `Delete variable ${variable.name.trim()}`
               : `Delete variable ${index + 1}`;
+            const rowKey = rowKeys[index] ?? `var-fallback-${index}`;
             return (
               <div
-                key={index}
+                key={rowKey}
                 className="env-kv-editor__item"
                 data-testid={`start-variable-row-${index}`}
               >
@@ -275,9 +361,7 @@ export function VariablesTable({
                     aria-label={deleteLabel}
                     title={deleteLabel}
                     icon={<Trash2 aria-hidden="true" />}
-                    onClick={() =>
-                      onChange(variables.filter((_, variableIndex) => variableIndex !== index))
-                    }
+                    onClick={() => removeRow(index)}
                   />
                 </div>
                 {error ? (
@@ -296,7 +380,7 @@ export function VariablesTable({
         disabled={readOnly}
         data-testid="start-variable-add"
         icon={<Plus aria-hidden="true" />}
-        onClick={() => onChange([...variables, { name: "", value: "" }])}
+        onClick={addRow}
       >
         Add variable
       </Button>

@@ -101,7 +101,7 @@ export function SqlExecuteFields({
         fieldNames={["data_source", "fetch_mode", "sql"]}
       >
         <Fields readOnly={readOnly}>
-          <FieldGrid>
+          <FieldGrid variant="select">
             <ResourceSelect
               label="Data source"
               saved={config.data_source ?? ""}

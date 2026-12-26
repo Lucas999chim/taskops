@@ -540,8 +540,8 @@ describe("TriggerTaskFields", () => {
     expect(html).not.toContain("bg-warning");
     expect(html).not.toContain("text-warning");
     expect(html).toContain("--tone-failed-text");
-    expect(html).toContain("--tone-cancelled-border");
-    expect(html).toContain("--tone-cancelled-bg");
-    expect(html).toContain("--tone-cancelled-text");
+    expect(html).toContain("--tone-warning-border");
+    expect(html).toContain("--tone-warning-bg");
+    expect(html).toContain("--tone-warning-text");
   });
 });

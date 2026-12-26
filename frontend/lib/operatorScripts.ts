@@ -144,7 +144,13 @@ export function useOperatorScripts(enabled: boolean) {
   }, [enabled]);
 
   const refresh = useCallback(() => {
-    setState((prev) => ({ ...prev, refreshing: true, failed: false }));
+    const currentCached = getQueryCache<OperatorScriptsPayload>(OPERATOR_SCRIPTS_CACHE_KEY);
+    setState((prev) => ({
+      ...prev,
+      data: currentCached ?? prev.data,
+      refreshing: true,
+      failed: false,
+    }));
     void requestOperatorScripts({ force: true }).then((result) => {
       setState({
         data: {

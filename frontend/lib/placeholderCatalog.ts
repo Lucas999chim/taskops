@@ -49,6 +49,7 @@ export const OPERATOR_XCOM_KEYS: Readonly<Record<string, readonly XcomKeySuggest
       Object.freeze({ key: "row_count", description: "Number of exported rows" }),
       Object.freeze({ key: "format", description: "Export format (csv or xlsx)" }),
       Object.freeze({ key: "byte_size", description: "Output file size in bytes" }),
+      Object.freeze({ key: "sheets", description: "Exported worksheet summary JSON (xlsx only)" }),
     ]),
     sql_execute: Object.freeze([
       Object.freeze({ key: "scalar", description: "First column value (fetch_mode=scalar)" }),

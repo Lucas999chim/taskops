@@ -212,13 +212,16 @@ function useOutsideClose(
       close();
     }
     function onEscape(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape") close();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
     }
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onEscape);
+    document.addEventListener("keydown", onEscape, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onEscape);
+      document.removeEventListener("keydown", onEscape, true);
     };
   }, [close, open, popRef, rootRef]);
 }

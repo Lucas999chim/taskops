@@ -588,10 +588,10 @@ export function TriggerTaskFields({
 
                   {extraKeys.length > 0 ? (
                     <div
-                      className="flex flex-col gap-1 rounded-md border border-[var(--tone-cancelled-border)] bg-[var(--tone-cancelled-bg)] p-2 sm:col-span-2"
+                      className="flex flex-col gap-1 rounded-md border border-[var(--tone-warning-border)] bg-[var(--tone-warning-bg)] p-2 sm:col-span-2"
                       data-testid="trigger-extra-inputs"
                     >
-                      <span className="text-[11px] font-medium text-[var(--tone-cancelled-text)]">
+                      <span className="text-[11px] font-medium text-[var(--tone-warning-text)]">
                         Extra parameters not defined in target task
                       </span>
                       {extraKeys.map((key) => {

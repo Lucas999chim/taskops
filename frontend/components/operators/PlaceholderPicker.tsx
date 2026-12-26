@@ -203,8 +203,8 @@ export function computePlaceholderPopoverPosition(
   const margin = 12;
   const gap = 6;
   const maxWidth = Math.max(220, viewportWidth - margin * 2);
-  const width = Math.min(popoverSize.width || 332, maxWidth);
-  const desiredHeight = Math.min(popoverSize.height || 420, Math.max(180, viewportHeight - margin * 2));
+  const width = Math.min(popoverSize.width || 400, maxWidth);
+  const desiredHeight = Math.min(popoverSize.height || 520, Math.max(180, viewportHeight - margin * 2));
 
   let left = anchor.right - width;
   left = Math.max(margin, Math.min(left, viewportWidth - width - margin));
@@ -219,7 +219,7 @@ export function computePlaceholderPopoverPosition(
     availableHeight = spaceAbove;
   }
 
-  const maxHeight = Math.max(160, Math.min(440, availableHeight || viewportHeight - margin * 2));
+  const maxHeight = Math.max(160, Math.min(560, availableHeight || viewportHeight - margin * 2));
   const usedHeight = Math.min(popoverSize.height || maxHeight, maxHeight);
 
   let top = placement === "bottom" ? anchor.bottom + gap : anchor.top - gap - usedHeight;
@@ -391,7 +391,7 @@ export function PlaceholderPicker({
     const popRect = popoverRef.current?.getBoundingClientRect();
     const next = computePlaceholderPopoverPosition(
       anchor,
-      { width: popRect?.width ?? 332, height: popRect?.height ?? 400 },
+      { width: popRect?.width ?? 400, height: popRect?.height ?? 520 },
       window.innerWidth,
       window.innerHeight,
     );

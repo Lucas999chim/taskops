@@ -456,7 +456,7 @@ test("sql_execute unifies Transaction mode across all 3 options and auto-syncs X
     await expect(page.locator('#design-inspector [data-field="allow_multi_statement"] [role="switch"]')).toHaveCount(0);
     await expect(page.locator('#design-inspector [data-field="autocommit"] [role="switch"]')).toHaveCount(0);
 
-    const txSelect = page.getByLabel("Transaction mode");
+    const txSelect = page.getByLabel("Transaction mode", { exact: true });
     await expect(txSelect).toContainText("Single statement (commit on success)");
 
     const saveDraftAndWait = async () => {

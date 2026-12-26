@@ -46,6 +46,10 @@
   --tone-cancelled-border: #fde68a;
   --tone-cancelled-text: #b45309;
   --tone-cancelled-dot: #f59e0b;
+  --tone-warning-bg: #fffbeb;
+  --tone-warning-border: #fde68a;
+  --tone-warning-text: #92400e;
+  --tone-warning-dot: #f59e0b;
   --tone-queued-bg: #f4f4f5;
   --tone-queued-border: #e4e4e7;
   --tone-queued-text: #52525b;
@@ -136,6 +140,10 @@
   --tone-cancelled-border: rgba(245, 158, 11, 0.4);
   --tone-cancelled-text: #fcd34d;
   --tone-cancelled-dot: #fbbf24;
+  --tone-warning-bg: rgba(245, 158, 11, 0.14);
+  --tone-warning-border: rgba(245, 158, 11, 0.45);
+  --tone-warning-text: #fcd34d;
+  --tone-warning-dot: #fbbf24;
   --tone-queued-bg: rgba(255, 255, 255, 0.06);
   --tone-queued-border: rgba(255, 255, 255, 0.12);
   --tone-queued-text: #d4d4d8;
@@ -2115,10 +2123,15 @@
   grid-template-columns: minmax(0, 1.42fr) minmax(0, 0.78fr);
 }
 
+.inspector-field-grid.is-ratio-select {
+  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+}
+
 @media (max-width: 340px) {
   .inspector-field-grid,
   .inspector-field-grid.is-ratio-method,
-  .inspector-field-grid.is-ratio-timeout {
+  .inspector-field-grid.is-ratio-timeout,
+  .inspector-field-grid.is-ratio-select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -2245,7 +2258,7 @@
   z-index: 1060;
   display: flex;
   flex-direction: column;
-  width: 332px;
+  width: 400px;
   max-width: calc(100vw - 24px);
   overflow: hidden;
   border: 1px solid var(--cm-tooltip-border);
@@ -2419,9 +2432,10 @@
 
 .placeholder-picker-popover__item-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 3px 6px;
   width: 100%;
   min-width: 0;
 }
@@ -3694,8 +3708,8 @@
   inset: 0;
   z-index: 2000;
   background: rgba(15, 23, 42, 0.36);
-  backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   animation: source-editor-fade-in 150ms var(--ease-precision);
 }
 

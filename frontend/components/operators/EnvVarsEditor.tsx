@@ -83,21 +83,48 @@ export function EnvVarsEditor({
   onChange,
   onValidationChange,
   readOnly = false,
+  rows: controlledRows,
+  onRowsChange,
 }: {
   value: Record<string, string> | undefined;
   onChange: (next: Record<string, string> | undefined) => void;
   onValidationChange?: (hasError: boolean) => void;
   readOnly?: boolean;
+  /** Optional controlled draft rows so orphan/duplicate rows survive tab switches. */
+  rows?: EnvRow[];
+  onRowsChange?: (nextRows: EnvRow[]) => void;
 }) {
-  const [rows, setRows] = useState<EnvRow[]>(() => rowsFromEnv(value));
+  const [innerRows, setInnerRows] = useState<EnvRow[]>(() => rowsFromEnv(value));
+  const [innerSyncedKey, setInnerSyncedKey] = useState<string>(() => stableEnvKey(value));
+  const [innerEmittedKey, setInnerEmittedKey] = useState<string>(() => stableEnvKey(value));
+  const isControlled = onRowsChange !== undefined;
+  const rows = controlledRows ?? innerRows;
   const lastEmittedRef = useRef<string>(stableEnvKey(value));
+  const incomingKey = stableEnvKey(value);
+
+  if (!isControlled && incomingKey !== innerSyncedKey) {
+    setInnerSyncedKey(incomingKey);
+    if (incomingKey !== innerEmittedKey) {
+      setInnerEmittedKey(incomingKey);
+      setInnerRows(rowsFromEnv(value));
+    }
+  }
 
   useEffect(() => {
-    const incoming = stableEnvKey(value);
-    if (incoming === lastEmittedRef.current) return;
-    lastEmittedRef.current = incoming;
-    setRows(rowsFromEnv(value));
-  }, [value]);
+    if (!isControlled) return;
+    if (incomingKey === lastEmittedRef.current) return;
+    lastEmittedRef.current = incomingKey;
+    onRowsChange(rowsFromEnv(value));
+  }, [incomingKey, isControlled, onRowsChange, value]);
+
+  const setRows = (nextOrUpdater: EnvRow[] | ((current: EnvRow[]) => EnvRow[])) => {
+    const next = typeof nextOrUpdater === "function" ? nextOrUpdater(rows) : nextOrUpdater;
+    if (onRowsChange) {
+      onRowsChange(next);
+    } else {
+      setInnerRows(next);
+    }
+  };
 
   const errors = validateEnvRows(rows);
   const hasError = Object.keys(errors).length > 0;
@@ -109,7 +136,11 @@ export function EnvVarsEditor({
   function commit(nextRows: EnvRow[]) {
     setRows(nextRows);
     const nextEnv = envFromRows(nextRows);
-    lastEmittedRef.current = stableEnvKey(nextEnv);
+    const nextKey = stableEnvKey(nextEnv);
+    lastEmittedRef.current = nextKey;
+    if (!isControlled) {
+      setInnerEmittedKey(nextKey);
+    }
     onChange(nextEnv);
   }
 
@@ -122,7 +153,7 @@ export function EnvVarsEditor({
   }
 
   function addRow() {
-    setRows((current) => [...current, { id: createRowId(), key: "", value: "" }]);
+    setRows([...rows, { id: createRowId(), key: "", value: "" }]);
   }
 
   function handleKeyPaste(event: ClipboardEvent<HTMLInputElement>, rowId: string) {

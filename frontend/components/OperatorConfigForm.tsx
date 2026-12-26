@@ -67,7 +67,7 @@ import {
   editorField,
   operatorFields,
 } from "@/components/operators/OperatorFieldDispatch";
-import { EnvVarsEditor } from "@/components/operators/EnvVarsEditor";
+import { EnvVarsEditor, rowsFromEnv, validateEnvRows, type EnvRow } from "@/components/operators/EnvVarsEditor";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { ShortCircuitFields } from "@/components/operators/ShortCircuitFields";
 import { sheetEditors } from "@/components/operators/SqlOperatorFields";
@@ -159,7 +159,7 @@ export function OperatorConfigForm({
   focusField?: { nodeId: string; field: string; token: number } | null;
 }) {
   const [tab, setTab] = useState<InspectorTab>("config");
-  const [envHasError, setEnvHasError] = useState(false);
+  const [envDraftRows, setEnvDraftRows] = useState<EnvRow[]>(() => rowsFromEnv(node.data.config.env));
   const formRef = useRef<HTMLDivElement>(null);
   const handledFocusRef = useRef<number | null>(null);
   const focusToken = focusField && focusField.nodeId === node.id ? focusField.token : null;
@@ -251,7 +251,26 @@ export function OperatorConfigForm({
         })
       : null;
 
-  const hasConfigErrors = !readOnly && validationIssues.some((issue) => issue.tab === "config");
+  const startInputs = node.data.inputs ?? [];
+  const startInputsSummary =
+    startInputs.length === 0
+      ? "No inputs"
+      : `${startInputs.length} ${startInputs.length === 1 ? "input" : "inputs"}`;
+  const startInputsHasError = startInputs.some(
+    (_, index) => inputFieldError(startInputs, index) !== null,
+  );
+  const startVariablesSummary =
+    variables.length === 0
+      ? "No variables"
+      : `${variables.length} ${variables.length === 1 ? "variable" : "variables"}`;
+  const startVariablesHasError = variables.some(
+    (_, index) => variableError(variables, index) !== null,
+  );
+  const envHasError = !readOnly && Object.keys(validateEnvRows(envDraftRows)).length > 0;
+  const hasConfigErrors =
+    !readOnly &&
+    (validationIssues.some((issue) => issue.tab === "config") ||
+      (operator === "start" && (startInputsHasError || startVariablesHasError)));
   const hasAdvancedErrors =
     !readOnly &&
     (validationIssues.some((issue) => issue.tab === "advanced") || envHasError);
@@ -279,21 +298,34 @@ export function OperatorConfigForm({
     .filter(Boolean)
     .join(" · ");
   const outputSummary = node.data.passOutput ? "XCom on" : "XCom off";
-  const startInputs = node.data.inputs ?? [];
-  const startInputsSummary =
-    startInputs.length === 0
-      ? "No inputs"
-      : `${startInputs.length} ${startInputs.length === 1 ? "input" : "inputs"}`;
-  const startInputsHasError = startInputs.some(
-    (_, index) => inputFieldError(startInputs, index) !== null,
-  );
-  const startVariablesSummary =
-    variables.length === 0
-      ? "No variables"
-      : `${variables.length} ${variables.length === 1 ? "variable" : "variables"}`;
-  const startVariablesHasError = variables.some(
-    (_, index) => variableError(variables, index) !== null,
-  );
+  const pluginFieldNames = pluginEntry
+    ? Array.from(
+        new Set([
+          ...pluginEntry.params.map((param) => param.name),
+          ...(pluginEntry.kind === "sensor" ? ["poke_interval_seconds", "soft_fail"] : []),
+        ]),
+      )
+    : undefined;
+  const operatorBlockFieldNames: readonly string[] | undefined =
+    operator === "bash"
+      ? ["command"]
+      : operator === "ssh"
+        ? ["host", "command"]
+        : operator === "python" || operator === "python_branch"
+          ? ["mode", "script", "args", "code"]
+          : operator === "short_circuit"
+            ? [
+                "mode",
+                "upstream_node_id",
+                "key",
+                "comparator",
+                "value",
+                "template",
+                "data_source",
+                "check_mode",
+                "sql",
+              ]
+            : undefined;
   const isSelfGrouped = builtin && SELF_GROUPED_OPERATORS.has(operator);
   const resolvedVariables =
     scopedVariables ?? mergeScopedVariables(variables);
@@ -347,7 +379,7 @@ export function OperatorConfigForm({
           >
             <Fields readOnly={readOnly}>
               {operator !== "start" ? (
-                <FieldGrid>
+                <FieldGrid variant="select">
                   <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
                   <Field
                     label="Trigger rule"
@@ -394,7 +426,6 @@ export function OperatorConfigForm({
                     fields={startInputs}
                     onChange={(next) => onInputsChange?.(next)}
                     readOnly={readOnly}
-                    showHeading={false}
                   />
                 </Fields>
               </Block>
@@ -414,7 +445,6 @@ export function OperatorConfigForm({
                     variables={variables}
                     onChange={(next) => onVariablesChange?.(next)}
                     readOnly={readOnly}
-                    showHeading={false}
                   />
                 </Fields>
               </Block>
@@ -437,7 +467,7 @@ export function OperatorConfigForm({
               key="plugin"
               title={`Plugin · ${pluginEntry.label}`}
               summary={`${pluginEntry.params.length} ${pluginEntry.params.length === 1 ? "param" : "params"}`}
-              fieldNames={pluginEntry.params.map((param) => param.name)}
+              fieldNames={pluginFieldNames}
             >
               <Fields readOnly={readOnly}>
                 <PluginConfigForm
@@ -477,6 +507,7 @@ export function OperatorConfigForm({
                     ? config.mode ?? "xcom"
                     : undefined
               }
+              fieldNames={operatorBlockFieldNames}
             >
               <Fields readOnly={readOnly}>
                 {operator === "short_circuit" ? (
@@ -637,7 +668,8 @@ export function OperatorConfigForm({
                       <EnvVarsEditor
                         value={config.env}
                         readOnly={readOnly}
-                        onValidationChange={setEnvHasError}
+                        rows={envDraftRows}
+                        onRowsChange={setEnvDraftRows}
                         onChange={(env) => patch({ env })}
                       />
                     </Field>
@@ -748,6 +780,8 @@ const PRIMARY_FOCUSABLE_SELECTOR =
 const BUTTON_FOCUSABLE_SELECTOR = "button:not([disabled])";
 
 function firstFocusTarget(field: HTMLElement): HTMLElement | null {
+  const preferred = field.querySelector<HTMLElement>("[data-focus-target]:not([disabled])");
+  if (preferred) return preferred;
   const isPrimary = (element: HTMLElement) => element.matches(PRIMARY_FOCUSABLE_SELECTOR);
   if (isPrimary(field)) return field;
   const primary = field.querySelector<HTMLElement>(PRIMARY_FOCUSABLE_SELECTOR);
