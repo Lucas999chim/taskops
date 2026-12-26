@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 const TAB_CHANGE_EVENT = "taskops:tabchange";
 
@@ -9,11 +9,19 @@ export function tabFromSearch<T extends string>(
   search: string,
   keys: readonly T[],
   fallback: T,
+  aliases?: Readonly<Record<string, T>>,
 ): T {
   const value = new URLSearchParams(search).get("tab");
-  return value !== null && (keys as readonly string[]).includes(value)
-    ? (value as T)
-    : fallback;
+  if (value !== null) {
+    if ((keys as readonly string[]).includes(value)) {
+      return value as T;
+    }
+    if (aliases && Object.prototype.hasOwnProperty.call(aliases, value)) {
+      const target = aliases[value];
+      if ((keys as readonly string[]).includes(target)) return target;
+    }
+  }
+  return fallback;
 }
 
 function subscribeTab(callback: () => void): () => void {
@@ -33,23 +41,37 @@ function subscribeTab(callback: () => void): () => void {
 export function useTabQuery<T extends string>(
   keys: readonly T[],
   fallback: T,
+  aliases?: Readonly<Record<string, T>>,
 ): readonly [T, (next: T) => void] {
   const tab = useSyncExternalStore(
     subscribeTab,
-    () => tabFromSearch(window.location.search, keys, fallback),
+    () => tabFromSearch(window.location.search, keys, fallback, aliases),
     () => fallback,
   );
 
+  // Normalize legacy aliased ?tab= keys in place without pushing history.
+  useEffect(() => {
+    if (!aliases || typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    if (raw === null || (keys as readonly string[]).includes(raw)) return;
+    if (!Object.prototype.hasOwnProperty.call(aliases, raw)) return;
+    const target = aliases[raw];
+    if (!(keys as readonly string[]).includes(target)) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", target);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [keys, aliases]);
+
   const selectTab = useCallback(
     (next: T) => {
-      const current = tabFromSearch(window.location.search, keys, fallback);
+      const current = tabFromSearch(window.location.search, keys, fallback, aliases);
       if (current === next) return;
       const url = new URL(window.location.href);
       url.searchParams.set("tab", next);
       window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
       window.dispatchEvent(new Event(TAB_CHANGE_EVENT));
     },
-    [keys, fallback],
+    [keys, fallback, aliases],
   );
 
   return [tab, selectTab] as const;

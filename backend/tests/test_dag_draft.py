@@ -173,7 +173,6 @@ def test_publishing_syncs_the_sanitized_version_into_the_draft(client):
 
 def test_operator_cannot_save_a_draft(client):
     set_directory(FakeDirectory({"ops": ("secret", ["runners"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
     assert client.post("/login-whitelist", json={"username": "ops"}).status_code == 201
     dag_id = _dag(client, "draft-role")
     logged_in = client.post("/auth/login", json={"username": "ops", "password": "secret"})

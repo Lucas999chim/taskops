@@ -528,8 +528,6 @@ def test_draft_test_rbac_and_cross_team_scope_rejection(client, monkeypatch):
             }
         )
     )
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-    assert client.post("/role-mappings", json={"ldap_group": "ops", "role": "operator"}).status_code == 201
     assert client.post("/login-whitelist", json={"username": "view-draft"}).status_code == 201
     assert client.post("/login-whitelist", json={"username": "op-draft"}).status_code == 201
 

@@ -33,9 +33,15 @@ import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
 import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
+import {
+  DEFAULT_WORKSPACE_TAGLINE,
+  resolveWorkspaceName,
+  resolveWorkspaceTagline,
+} from "@/lib/appearance";
 import { clearQueryCache } from "@/lib/queryCache";
 import { useBrandIconVersion } from "@/lib/brandIcon";
 import { useSystemEnv } from "@/lib/envBadge";
+import { saveReturnPath } from "@/lib/returnPath";
 import {
   beginSessionEnd,
   canChangePassword,
@@ -96,18 +102,31 @@ function visible(
   return true;
 }
 
-function Brand({ iconVersion }: { iconVersion: string | null }) {
+function Brand({
+  iconVersion,
+  workspaceName,
+  workspaceTagline,
+}: {
+  iconVersion: string | null;
+  workspaceName: string;
+  workspaceTagline: string;
+}) {
   return (
     <Link
       href="/"
-      aria-label="TaskOps home"
+      aria-label={`${workspaceName} home`}
       className="flex min-w-0 shrink-0 items-center gap-2 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
     >
-      <BrandMark version={iconVersion} />
+      <BrandMark version={iconVersion} alt={workspaceName} />
       <span className="hidden min-w-0 sm:block">
-        <span className="block truncate text-sm font-semibold leading-5 text-foreground">
-          TaskOps
+        <span className="block max-w-[160px] truncate text-sm font-semibold leading-4 text-foreground">
+          {workspaceName}
         </span>
+        {workspaceTagline ? (
+          <span className="block max-w-[160px] truncate text-[10px] leading-3 text-fg-muted">
+            {workspaceTagline}
+          </span>
+        ) : null}
       </span>
     </Link>
   );
@@ -302,6 +321,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { me } = useSession();
   const env = useSystemEnv();
   const brandIconVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
+  const workspaceName = resolveWorkspaceName(env?.workspace_name);
+  const workspaceTagline =
+    env && "workspace_tagline" in env
+      ? resolveWorkspaceTagline(env.workspace_tagline)
+      : DEFAULT_WORKSPACE_TAGLINE;
   const { requestNavigate } = useLeaveGuard();
   const { resolvedTheme, setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -320,6 +344,13 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const topItems = useMemo(() => items.filter((item) => item.primary !== false), [items]);
   const activeKey = selectedKey(pathname, items);
   const fullBleed = pathname === "/tasks" || pathname.startsWith("/tasks/");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    saveReturnPath(
+      `${window.location.pathname}${window.location.search}${window.location.hash}`,
+    );
+  }, [pathname]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -362,7 +393,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         className="sticky top-0 z-40 flex shrink-0 items-center gap-2 border-b border-border bg-background/85 px-3 backdrop-blur md:px-5"
         style={{ height: TOP_BAR_HEIGHT }}
       >
-        <Brand iconVersion={brandIconVersion} />
+        <Brand
+          iconVersion={brandIconVersion}
+          workspaceName={workspaceName}
+          workspaceTagline={workspaceTagline}
+        />
         <EnvBadgeView env={env} />
 
         <nav aria-label="Primary" className="hidden min-w-0 items-center gap-0.5 lg:flex">

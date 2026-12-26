@@ -20,6 +20,13 @@ describe("tabFromSearch", () => {
     expect(tabFromSearch("?tab=unknown", KEYS, "users")).toBe("users");
     expect(tabFromSearch("?tab=", KEYS, "users")).toBe("users");
   });
+
+  it("resolves legacy tab aliases", () => {
+    const aliases = { ldap: "users", branding: "roles" } as const;
+    expect(tabFromSearch("?tab=ldap", KEYS, "users", aliases)).toBe("users");
+    expect(tabFromSearch("?tab=branding", KEYS, "users", aliases)).toBe("roles");
+    expect(tabFromSearch("?tab=unknown", KEYS, "users", aliases)).toBe("users");
+  });
 });
 
 describe("useTabQuery selectTab", () => {

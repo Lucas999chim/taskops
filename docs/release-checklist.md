@@ -69,7 +69,7 @@ npm run dev
 | # | Action | Expected |
 |---|---|---|
 | B1 | Confirm the directories | The root has `backend/` `frontend/` `docs/` `.github/workflows/ci.yml` `docker-compose.yml` `docker-compose.live-sql.yml` `README.md` |
-| B2 | `ls backend/app/models/` | Contains `dag.py` `dag_version.py` `run.py` `attempt.py` `variable.py` `access.py` `audit.py` `data_source.py` `host.py` `http_connection.py` `smtp_connection.py` `role_mapping.py` |
+| B2 | `ls backend/app/models/` | Contains `dag.py` `dag_version.py` `run.py` `attempt.py` `variable.py` `access.py` `audit.py` `data_source.py` `host.py` `http_connection.py` `smtp_connection.py` `user_identity.py` |
 | B3 | `ls "frontend/app/(console)/"` and `ls frontend/app/` | Console routes include `page.tsx` `tasks` `runs` `connections` `variables` `operator-guide` `audit` `admin`; `frontend/app/` also has `login` and `api-docs` |
 | B4 | Constant self-check (in `backend/` + venv) | See the command below |
 
@@ -138,7 +138,7 @@ Precondition: the stack from A1–A3 is running.
 | 7 | `/operator-guide` | In-app guide opens and covers all built-in operators plus `start` |
 | 8 | `/api-docs` (also signed out) | Scalar API Reference renders the public Integration subset; a Global Admin can switch to Full API |
 | 9 | `/audit` | Admin sees Delete / Purge earlier records; non-admin sees no delete or purge entry (see UC-12) |
-| 10 | `/admin` | Global Admin sees the tabs Identities, Teams, Roles, Folders, Branding, LDAP Mapping, API Clients, API Docs, Plugins, System Health; non-admin navigation hides Admin and admin API calls return 403 |
+| 10 | `/admin` | Global Admin sees the tabs Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, System Health; non-admin navigation hides Admin and admin API calls return 403 |
 | 11 | Click sidebar items in order | URL and highlight agree (`AppShell.tsx`); the header shows the Operator Guide link, the environment badge, and `Change password` for local-password accounts |
 
 ---
@@ -327,7 +327,7 @@ Business write paths stay append-only: ordinary writes cannot UPDATE/DELETE. Onl
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Global Admin opens `/admin` | Admin tabs: Identities, Teams, Roles, Folders, Branding, LDAP Mapping, API Clients, API Docs, Plugins, System Health (Scheduler Maintenance Mode + API health probe) |
+| 1 | Global Admin opens `/admin` | Admin tabs: Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, System Health (Scheduler Maintenance Mode + API health probe) |
 | 2 | Non-admin opens the console | The Admin navigation entry is hidden; direct non-admin calls to `/admin/settings/*` return 403 |
 | 3 | Global Admin edits roles/teams/folders/API docs settings | Changes save and audit; Team Admin manages only its own team membership |
 | 4 | Try to create a second local emergency admin | Not possible; the local account remains the single `LOCAL_ADMIN_USERNAME` identity |

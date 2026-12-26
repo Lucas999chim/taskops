@@ -51,12 +51,10 @@ test("admin create forms open in modals, reset on escape, and add rows", async (
   await dialog.getByRole("button", { name: "Create folder" }).click();
   await expect(page.getByText(`E2E modal folder ${suffix}`)).toBeVisible({ timeout: 20_000 });
 
-  // LDAP mappings: the form opens from a button and submits from the modal.
+  // Legacy ?tab=ldap redirects/falls back to Users; no LDAP Mapping tab exists.
   await page.goto("/admin?tab=ldap");
-  await page.getByRole("button", { name: /Add mapping/ }).click();
-  dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Add LDAP mapping" })).toBeVisible();
-  await dialog.getByLabel("LDAP group").fill(`e2e-modal-ldap-${suffix}`);
-  await dialog.getByRole("button", { name: "Add mapping" }).click();
-  await expect(page.getByText(`e2e-modal-ldap-${suffix}`)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("tab", { name: "Users" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "LDAP Mapping" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Users directory" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toBeVisible();
 });

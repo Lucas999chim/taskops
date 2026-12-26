@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 
@@ -13,9 +13,15 @@ import {
   docsServerUrl,
   type DocsScope,
 } from "@/lib/apiDocs";
+import {
+  readStoredReturnPath,
+  resolveApiDocsReturnPath,
+} from "@/lib/returnPath";
 import { isGlobalAdmin, type SessionUser } from "@/lib/session";
 
 type LoadStatus = "loading" | "ready" | "error";
+
+const subscribeNoop = () => () => undefined;
 
 export function ApiDocsView() {
   const { resolvedTheme } = useTheme();
@@ -26,6 +32,17 @@ export function ApiDocsView() {
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const backHref = useSyncExternalStore(
+    subscribeNoop,
+    () =>
+      resolveApiDocsReturnPath({
+        search: window.location.search,
+        referrer: document.referrer,
+        origin: window.location.origin,
+        stored: readStoredReturnPath(),
+      }),
+    () => "/",
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -153,7 +170,7 @@ export function ApiDocsView() {
 
           {viewer ? (
             <Link
-              href="/"
+              href={backHref}
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground shadow-sm outline-none transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/60"
             >
               <ArrowLeft className="size-3.5" aria-hidden="true" />

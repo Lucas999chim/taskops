@@ -194,7 +194,7 @@ test("admin and connections lists search and paginate", async ({ page }) => {
   }
 
   await page.goto("/admin");
-  await page.getByRole("tab", { name: "Identities" }).click();
+  await page.getByRole("tab", { name: "Users" }).click();
   await page.getByLabel("Search users").fill(`e2e-page-${suffix}-u`);
   await expectPager(page, "1-10 of 11");
   await page.getByRole("button", { name: "Page 2" }).click();

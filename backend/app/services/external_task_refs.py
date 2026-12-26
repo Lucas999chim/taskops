@@ -19,16 +19,15 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.access import LocalUser
-from app.models.auth_session import AuthSession
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run
 from app.models.service_account import ServiceAccount, ServiceAccountGrant
 from app.services.access import (
-    ldap_global_admin,
     task_permissions,
     visible_dag_ids,
 )
+from app.services.user_directory import identity as user_identity, is_user_global_admin
 from app.services.graph import node_map
 from app.services.rbac import Actor
 
@@ -353,7 +352,13 @@ def _run_actor_access(
         select(LocalUser).where(LocalUser.username == username)
     )
     if local_user is not None:
-        if local_user.is_global_admin:
+        identity_row = user_identity(session, username)
+        admin = (
+            bool(identity_row.is_global_admin)
+            if identity_row is not None
+            else bool(local_user.is_global_admin)
+        )
+        if admin:
             return True
         actor = Actor(
             username=username,
@@ -362,21 +367,10 @@ def _run_actor_access(
             local_user_id=local_user.id,
         )
     else:
-        # LDAP identities keep their immutable group list on the auth session.
-        # Use the newest row to recompute the current admin mapping; without a
-        # row the ACL lookup below still decides, and an unknown identity is
-        # denied when it grants nothing.
-        latest = session.scalars(
-            select(AuthSession)
-            .where(AuthSession.username == username)
-            .order_by(AuthSession.id.desc())
-            .limit(1)
-        ).first()
-        if (
-            latest is not None
-            and latest.auth_source == "ldap"
-            and ldap_global_admin(session, tuple(latest.ldap_groups or ()))
-        ):
+        # Check the live global admin flag on user_identities; without one the
+        # ACL lookup below still decides, and an unknown identity is denied when
+        # it grants nothing.
+        if is_user_global_admin(session, username):
             return True
         actor = Actor(username=username, role="user", auth_source="ldap")
     target = session.get(Dag, target_dag_id)

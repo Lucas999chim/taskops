@@ -6,6 +6,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { App, Button, Typography } from "@/components/ui/kit";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { resolveWorkspaceName } from "@/lib/appearance";
 import {
   announceBrandIconVersion,
   readBrandIconVersion,
@@ -28,6 +29,7 @@ export function BrandIconCard() {
   const { message } = App.useApp();
   const env = useSystemEnv();
   const currentVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
+  const workspaceName = resolveWorkspaceName(env?.workspace_name);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [inputNonce, setInputNonce] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -145,7 +147,7 @@ export function BrandIconCard() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 max-w-2xl">
           <Typography.Title level={5} className="m-0 text-base">
-            Brand Icon
+            Logo & Favicon
           </Typography.Title>
           <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-sm">
             Upload a custom raster icon to replace the default TO mark in the navigation header,
@@ -172,6 +174,7 @@ export function BrandIconCard() {
         >
           <BrandMark
             version={currentVersion}
+            alt={workspaceName}
             testId="brand-icon-preview-mark"
             className="size-12 rounded-xl"
             textClassName="text-sm"

@@ -9,6 +9,7 @@ import { AdminPluginsPanel } from "@/components/AdminPluginsPanel";
 import { ApiDocsVisibilityCard } from "@/components/ApiDocsVisibilityCard";
 import { BrandIconCard } from "@/components/BrandIconCard";
 import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
+import { WorkspaceIdentityCard } from "@/components/WorkspaceIdentityCard";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
 import { ListPager } from "@/components/ListPager";
@@ -39,7 +40,7 @@ import {
   invalidateQueryCacheForStatus,
   setQueryCache,
 } from "@/lib/queryCache";
-import { isGlobalAdmin, managesAnyTeam, type RoleName } from "@/lib/session";
+import { isGlobalAdmin, managesAnyTeam } from "@/lib/session";
 import { useTabQuery } from "@/lib/useTabQuery";
 
 const LIST_PAGE_SIZE = 10;
@@ -64,23 +65,25 @@ function usePagedRows<T>(
   };
 }
 
-type MappingRow = {
-  id: number;
-  ldap_group: string;
-  role: RoleName;
-};
-
-const roleOptions = [
-  { value: "viewer", label: "viewer" },
-  { value: "operator", label: "operator" },
-  { value: "developer", label: "developer" },
-  { value: "admin", label: "admin" },
+const ADMIN_TAB_KEYS = [
+  "users",
+  "teams",
+  "roles",
+  "folders",
+  "appearance",
+  "api",
+  "api-docs",
+  "plugins",
+  "health",
 ] as const;
 
-const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "branding", "ldap", "api", "api-docs", "plugins", "health"] as const;
+const ADMIN_TAB_ALIASES = {
+  ldap: "users",
+  branding: "appearance",
+} as const satisfies Record<string, (typeof ADMIN_TAB_KEYS)[number]>;
 
 export function AdminView() {
-  const [tab, selectTab] = useTabQuery(ADMIN_TAB_KEYS, "users");
+  const [tab, selectTab] = useTabQuery(ADMIN_TAB_KEYS, "users", ADMIN_TAB_ALIASES);
   const { me, ready } = useSession();
   if (!ready) return null;
   if (!me) return <Forbidden />;
@@ -133,18 +136,18 @@ export function AdminView() {
         items={[
           {
             key: "users",
-            label: "Identities",
+            label: "Users",
             children: (
               <div className="flex flex-col gap-4">
                 <Section
-                  title="Users"
-                  description="Local accounts and LDAP identities in one directory. Enabled applies to both sources; login timestamps are shown in Macau time."
+                  title="Users directory"
+                  description="Local accounts and LDAP identities in one directory. Manage Enabled status and Global Admin / Standard user access for both sources; login timestamps are shown in Macau time."
                 >
                   <UsersPanel />
                 </Section>
                 <Section
-                  title="Login whitelist"
-                  description="An LDAP identity may also sign in when a team or ACL pre-provisions it. This list is the legacy path."
+                  title="LDAP Allowlist"
+                  description="Allowlisted LDAP users sign in directly without group mappings and receive task access via Teams, Folders, or ACLs. Pre-provisioned team/ACL users and existing active LDAP accounts can also sign in."
                 >
                   <LoginWhitelist />
                 </Section>
@@ -191,20 +194,13 @@ export function AdminView() {
             ),
           },
           {
-            key: "branding",
-            label: "Branding",
-            children: <BrandIconCard />,
-          },
-          {
-            key: "ldap",
-            label: "LDAP Mapping",
+            key: "appearance",
+            label: "Appearance",
             children: (
-              <Section
-                title="LDAP group mappings"
-                description="A directory group grants exactly one role. Groups without a mapping are denied by default."
-              >
-                <RoleMappings />
-              </Section>
+              <div className="flex flex-col gap-4">
+                <BrandIconCard />
+                <WorkspaceIdentityCard />
+              </div>
             ),
           },
           {
@@ -252,212 +248,6 @@ export function AdminView() {
           },
         ]}
       />
-    </div>
-  );
-}
-
-function RoleMappings() {
-  const { message } = App.useApp();
-  const [rows, setRows] = useState<MappingRow[]>(
-    () => getQueryCache<MappingRow[]>("admin:role-mappings") ?? [],
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(
-    () => getQueryCache<MappingRow[]>("admin:role-mappings") === undefined,
-  );
-  const [group, setGroup] = useState("");
-  const [role, setRole] = useState<RoleName>("viewer");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    const epoch = getQueryCacheEpoch();
-    if (getQueryCache("admin:role-mappings") === undefined) setLoading(true);
-    setError(null);
-    try {
-      const response = await apiFetch("/role-mappings");
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok || !Array.isArray(body)) {
-        invalidateQueryCacheForStatus("admin:role-mappings", response.status);
-        setRows([]);
-        setError(explain(body, response.status));
-        return;
-      }
-      const next: MappingRow[] = body.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const record = item as Record<string, unknown>;
-        if (typeof record.id !== "number" || typeof record.ldap_group !== "string") return [];
-        if (
-          record.role !== "viewer" &&
-          record.role !== "operator" &&
-          record.role !== "developer" &&
-          record.role !== "admin"
-        ) {
-          return [];
-        }
-        return [{ id: record.id, ldap_group: record.ldap_group, role: record.role }];
-      });
-      setQueryCache("admin:role-mappings", next, { epoch });
-      setRows(next);
-    } catch (cause: unknown) {
-      setRows([]);
-      setError(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
-
-  function openCreateMapping() {
-    setGroup("");
-    setRole("viewer");
-    setCreateOpen(true);
-  }
-
-  async function createMapping() {
-    const ldapGroup = group.trim();
-    if (!ldapGroup) {
-      message.error("Enter an LDAP group");
-      return;
-    }
-    if (saving) return;
-    setSaving(true);
-    try {
-      const response = await apiFetch("/role-mappings", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ldap_group: ldapGroup, role }),
-      });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(response.status === 409 ? "This LDAP group already has a mapping" : explain(body, response.status));
-        return;
-      }
-      message.success("Role mapping added");
-      setGroup("");
-      setRole("viewer");
-      setCreateOpen(false);
-      await load();
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function removeMapping(id: number) {
-    try {
-      const response = await apiFetch(`/role-mappings/${id}`, { method: "DELETE" });
-      if (!response.ok && response.status !== 204) {
-        const body: unknown = await response.json().catch(() => null);
-        message.error(explain(body, response.status));
-        return;
-      }
-      message.success("Role mapping deleted");
-      await load();
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    }
-  }
-
-  const mappingColumns: TableColumnsType<MappingRow> = [
-    { title: "LDAP group", dataIndex: "ldap_group" },
-    { title: "Role", dataIndex: "role", width: 160 },
-    {
-      title: "Actions",
-      key: "actions",
-      width: 100,
-      render: (_value: unknown, row) => (
-        <Popconfirm
-          title={`Delete mapping for ${row.ldap_group}`}
-          description={`${row.ldap_group} will no longer grant the ${row.role} role.`}
-          okText="Delete mapping"
-          cancelText="Cancel"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => removeMapping(row.id)}
-        >
-          <Button type="link" danger size="small" className="px-0" aria-label={`Delete mapping for ${row.ldap_group}`}>
-            Delete
-          </Button>
-        </Popconfirm>
-      ),
-    },
-  ];
-
-  return (
-    <div className="p-4">
-      <div className="mb-3 flex justify-end">
-        <Button type="primary" onClick={openCreateMapping}>
-          + Add mapping
-        </Button>
-      </div>
-      {error ? (
-        <Typography.Paragraph type="danger" className="mb-3">
-          {error}
-        </Typography.Paragraph>
-      ) : null}
-      <div className="overflow-hidden rounded-lg border border-border">
-        <Table<MappingRow>
-          size="middle"
-          rowKey="id"
-          columns={mappingColumns}
-          dataSource={rows}
-          loading={loading}
-          pagination={false}
-          locale={{ emptyText: "No LDAP group mappings yet" }}
-        />
-      </div>
-      <Modal
-        title="Add LDAP mapping"
-        open={createOpen}
-        okText="Add mapping"
-        cancelText="Cancel"
-        confirmLoading={saving}
-        onCancel={() => {
-          if (saving) return;
-          setCreateOpen(false);
-          setGroup("");
-          setRole("viewer");
-        }}
-        onOk={() => void createMapping()}
-        destroyOnHidden
-      >
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void createMapping();
-          }}
-        >
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            LDAP group
-            <Input
-              aria-label="LDAP group"
-              autoFocus
-              maxLength={512}
-              placeholder="LDAP group"
-              value={group}
-              onChange={(event) => setGroup(event.target.value)}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            Role
-            <Select<RoleName>
-              aria-label="Role"
-              value={role}
-              options={roleOptions}
-              onChange={setRole}
-              style={{ width: "100%" }}
-            />
-          </label>
-        </form>
-      </Modal>
     </div>
   );
 }
@@ -631,8 +421,8 @@ function LoginWhitelist() {
           pagination={false}
           locale={{
             emptyText: query.trim()
-              ? "No whitelist entries match this search"
-              : "No users yet. LDAP users cannot sign in until they are added.",
+              ? "No allowlist entries match this search"
+              : "No allowlisted LDAP users yet. Pre-provisioned team/ACL members can still sign in.",
           }}
         />
         <ListPager

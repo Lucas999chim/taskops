@@ -609,11 +609,6 @@ class LoginWhitelistCreate(BaseModel):
     username: Username
 
 
-class RoleMappingCreate(BaseModel):
-    ldap_group: str = Field(min_length=1, max_length=512)
-    role: Literal["viewer", "operator", "developer", "admin"]
-
-
 class AuditPurgeCreate(BaseModel):
     # Rows with created_at strictly earlier than this instant are removed.
     before: datetime
@@ -769,7 +764,19 @@ class PasswordChange(BaseModel):
 
 
 class UserIdentityUpdate(BaseModel):
-    is_active: bool
+    model_config = ConfigDict(extra="forbid")
+
+    is_active: bool | None = None
+    is_global_admin: bool | None = None
+
+
+class AppearanceSettingsWrite(BaseModel):
+    """Workspace name and tagline editable under Admin → Appearance."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_name: str | None = Field(default=None, max_length=160)
+    workspace_tagline: str | None = Field(default=None, max_length=320)
 
 
 class ExamplesSettingWrite(BaseModel):

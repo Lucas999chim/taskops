@@ -345,7 +345,6 @@ def test_viewer_cannot_write_extra(client):
     )
     source_id = created.json()["id"]
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
     assert client.post("/login-whitelist", json={"username": "view"}).status_code == 201
     logged_in = client.post("/auth/login", json={"username": "view", "password": "secret"})
     headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
