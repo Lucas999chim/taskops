@@ -13,7 +13,13 @@ import {
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { python } from "@codemirror/lang-python";
 import { sql } from "@codemirror/lang-sql";
-import { defaultHighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import {
+  HighlightStyle,
+  indentUnit,
+  StreamLanguage,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { Compartment, EditorState, Prec, RangeSetBuilder, Transaction } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
@@ -67,10 +73,41 @@ const placeholderHighlight = ViewPlugin.fromClass(
   { decorations: (value) => value.decorations },
 );
 
+const editorHighlightStyle = HighlightStyle.define([
+  { tag: tags.meta, color: "var(--cm-syntax-meta)" },
+  { tag: tags.link, color: "var(--cm-syntax-atom)", textDecoration: "underline" },
+  { tag: tags.heading, textDecoration: "underline", fontWeight: "bold" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strong, fontWeight: "bold" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.keyword, color: "var(--cm-syntax-keyword)" },
+  {
+    tag: [tags.atom, tags.bool, tags.url, tags.contentSeparator, tags.labelName],
+    color: "var(--cm-syntax-atom)",
+  },
+  { tag: [tags.literal, tags.inserted], color: "var(--cm-syntax-literal)" },
+  { tag: tags.number, color: "var(--cm-syntax-number)" },
+  { tag: [tags.string, tags.deleted], color: "var(--cm-syntax-string)" },
+  {
+    tag: [tags.regexp, tags.escape, tags.special(tags.string)],
+    color: "var(--cm-syntax-regexp)",
+  },
+  { tag: tags.definition(tags.variableName), color: "var(--cm-syntax-variable-def)" },
+  { tag: tags.local(tags.variableName), color: "var(--cm-syntax-local)" },
+  { tag: [tags.typeName, tags.namespace], color: "var(--cm-syntax-type)" },
+  { tag: tags.className, color: "var(--cm-syntax-class)" },
+  { tag: [tags.special(tags.variableName), tags.macroName], color: "var(--cm-syntax-special)" },
+  { tag: tags.definition(tags.propertyName), color: "var(--cm-syntax-property)" },
+  { tag: tags.operator, color: "var(--cm-syntax-operator)" },
+  { tag: tags.comment, color: "var(--cm-syntax-comment)" },
+  { tag: tags.invalid, color: "var(--cm-syntax-invalid)" },
+]);
+
 const editorTheme = EditorView.theme({
   "&": {
     height: "100%",
     fontSize: "13px",
+    color: "var(--foreground)",
   },
   ".cm-scroller": {
     overflow: "auto",
@@ -81,6 +118,16 @@ const editorTheme = EditorView.theme({
   ".cm-content": {
     minHeight: "100%",
     padding: "10px 0",
+    caretColor: "var(--cm-caret)",
+  },
+  ".cm-cursor, .cm-dropCursor": {
+    borderLeftColor: "var(--cm-caret)",
+  },
+  ".cm-selectionBackground": {
+    backgroundColor: "var(--cm-selection-bg)",
+  },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "var(--cm-selection-bg-focused)",
   },
   ".cm-gutters": {
     borderRight: "1px solid var(--border)",
@@ -100,6 +147,75 @@ const editorTheme = EditorView.theme({
   },
   ".cm-focused": {
     outline: "none",
+  },
+  ".cm-tooltip": {
+    border: "1px solid var(--cm-tooltip-border)",
+    borderRadius: "8px",
+    backgroundColor: "var(--cm-tooltip-bg)",
+    color: "var(--cm-tooltip-fg)",
+    boxShadow: "var(--cm-tooltip-shadow)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    overflow: "hidden",
+    backgroundColor: "var(--cm-tooltip-bg)",
+    color: "var(--cm-tooltip-fg)",
+    border: "1px solid var(--cm-tooltip-border)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    backgroundColor: "var(--cm-tooltip-bg)",
+    color: "var(--cm-tooltip-fg)",
+    fontFamily:
+      'var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)',
+    fontSize: "12px",
+    padding: "4px 0",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > completion-section": {
+    padding: "4px 10px",
+    backgroundColor: "var(--cm-tooltip-section-bg)",
+    color: "var(--cm-tooltip-section-fg)",
+    borderBottom: "1px solid var(--cm-tooltip-border)",
+    fontSize: "10.5px",
+    fontWeight: "600",
+    letterSpacing: "0.04em",
+    textTransform: "uppercase",
+    opacity: "1",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    padding: "5px 10px",
+    color: "var(--cm-tooltip-fg)",
+    backgroundColor: "var(--cm-tooltip-bg)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li:hover:not([aria-selected])": {
+    backgroundColor: "var(--cm-tooltip-hover-bg)",
+    color: "var(--cm-tooltip-hover-fg)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li:hover:not([aria-selected]) .cm-completionDetail": {
+    color: "var(--cm-tooltip-hover-detail)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--cm-tooltip-selected-bg)",
+    color: "var(--cm-tooltip-selected-fg)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li .cm-completionLabel": {
+    color: "inherit",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li .cm-completionDetail": {
+    marginLeft: "0.6em",
+    color: "var(--cm-tooltip-detail)",
+    fontStyle: "normal",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionLabel": {
+    color: "var(--cm-tooltip-selected-fg)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail": {
+    color: "var(--cm-tooltip-selected-detail)",
+  },
+  ".cm-tooltip.cm-completionInfo": {
+    border: "1px solid var(--cm-tooltip-border)",
+    borderRadius: "8px",
+    backgroundColor: "var(--cm-tooltip-bg)",
+    color: "var(--cm-tooltip-fg)",
+    boxShadow: "var(--cm-tooltip-shadow)",
   },
 });
 
@@ -644,7 +760,7 @@ function editorExtensions(
     lineNumbers(),
     history(),
     EditorView.lineWrapping,
-    syntaxHighlighting(defaultHighlightStyle),
+    syntaxHighlighting(editorHighlightStyle),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     indentUnit.of("    "),
     Prec.highest(

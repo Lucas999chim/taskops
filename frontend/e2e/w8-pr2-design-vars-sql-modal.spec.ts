@@ -24,11 +24,130 @@ async function json<T = Record<string, unknown>>(response: APIResponse): Promise
 
 async function setTheme(page: Page, theme: "light" | "dark") {
   await page.evaluate((next) => {
-    window.localStorage.setItem("taskops.theme", next);
+    window.localStorage.setItem("task-orchestrator-theme", next);
     document.documentElement.classList.toggle("dark", next === "dark");
     document.documentElement.dataset.theme = next;
+    document.documentElement.style.colorScheme = next;
   }, theme);
   await page.waitForTimeout(100);
+}
+
+async function assertElementContrast(
+  page: Page,
+  selector: string,
+  minRatio: number,
+  label: string,
+) {
+  const result = await page.evaluate(
+    ({ sel, isDarkFallback }) => {
+      function parseRgba(input: string): [number, number, number, number] {
+        const match = input.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\s*\)/i);
+        if (!match) return [0, 0, 0, 0];
+        return [
+          Number(match[1]),
+          Number(match[2]),
+          Number(match[3]),
+          match[4] === undefined ? 1 : Number(match[4]),
+        ];
+      }
+      function blend(
+        fg: [number, number, number, number],
+        bg: [number, number, number],
+      ): [number, number, number] {
+        const a = fg[3];
+        return [
+          fg[0] * a + bg[0] * (1 - a),
+          fg[1] * a + bg[1] * (1 - a),
+          fg[2] * a + bg[2] * (1 - a),
+        ];
+      }
+      function effectiveBg(el: Element): [number, number, number] {
+        const chain: [number, number, number, number][] = [];
+        let cur: Element | null = el;
+        while (cur) {
+          const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+          if (bg[3] > 0) chain.push(bg);
+          if (bg[3] >= 0.999) break;
+          cur = cur.parentElement;
+        }
+        let acc: [number, number, number] = isDarkFallback ? [9, 9, 11] : [255, 255, 255];
+        for (let i = chain.length - 1; i >= 0; i--) {
+          acc = blend(chain[i], acc);
+        }
+        return acc;
+      }
+      function lum([r, g, b]: [number, number, number]): number {
+        const ch = (c: number) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+      }
+      const el = document.querySelector(sel);
+      if (!el) return { found: false as const };
+      const style = getComputedStyle(el);
+      const bg = effectiveBg(el);
+      const fgRgba = parseRgba(style.color);
+      const fg = blend(fgRgba, bg);
+      const opacity = Number(style.opacity || "1");
+      const effFg: [number, number, number] =
+        opacity < 1 ? blend([fg[0], fg[1], fg[2], opacity], bg) : fg;
+      const l1 = Math.max(lum(effFg), lum(bg));
+      const l2 = Math.min(lum(effFg), lum(bg));
+      return {
+        found: true as const,
+        ratio: Number(((l1 + 0.05) / (l2 + 0.05)).toFixed(2)),
+        fg: style.color,
+        bg: `rgb(${Math.round(bg[0])}, ${Math.round(bg[1])}, ${Math.round(bg[2])})`,
+        opacity: style.opacity,
+        text: (el.textContent ?? "").trim().slice(0, 60),
+      };
+    },
+    {
+      sel: selector,
+      isDarkFallback: await page.evaluate(() => document.documentElement.classList.contains("dark")),
+    },
+  );
+  expect(result.found, `${label}: element not found (${selector})`).toBe(true);
+  if (result.found) {
+    expect(
+      result.ratio,
+      `${label}: contrast ${result.ratio}:1 < ${minRatio}:1 (fg=${result.fg}, bg=${result.bg}, opacity=${result.opacity}, text="${result.text}")`,
+    ).toBeGreaterThanOrEqual(minRatio);
+  }
+}
+
+async function assertAutocompleteContrast(page: Page, scopePrefix: string, theme: "light" | "dark") {
+  await assertElementContrast(
+    page,
+    `${scopePrefix} .cm-tooltip-autocomplete > ul > completion-section`,
+    4.5,
+    `${theme} autocomplete section header`,
+  );
+  await assertElementContrast(
+    page,
+    `${scopePrefix} .cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionLabel`,
+    4.5,
+    `${theme} autocomplete selected label`,
+  );
+  await assertElementContrast(
+    page,
+    `${scopePrefix} .cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail`,
+    4.5,
+    `${theme} autocomplete selected detail`,
+  );
+  await assertElementContrast(
+    page,
+    `${scopePrefix} .cm-tooltip-autocomplete > ul > li:not([aria-selected]) .cm-completionLabel`,
+    4.5,
+    `${theme} autocomplete unselected label`,
+  );
+  await assertElementContrast(
+    page,
+    `${scopePrefix} .cm-tooltip-autocomplete > ul > li:not([aria-selected]) .cm-completionDetail`,
+    4.5,
+    `${theme} autocomplete unselected detail`,
+  );
 }
 
 async function maybeShot(page: Page, filename: string) {
@@ -250,6 +369,14 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
       await expect(completionList).toContainText(teamAKey);
       await expect(completionList).toContainText(globalKey);
       await expect(completionList).not.toContainText(teamBKey);
+
+      // Verify autocomplete contrast in both Light and Dark themes.
+      await setTheme(editorPage, "light");
+      await assertAutocompleteContrast(editorPage, '#design-inspector [data-field="sql"]', "light");
+      await setTheme(editorPage, "dark");
+      await assertAutocompleteContrast(editorPage, '#design-inspector [data-field="sql"]', "dark");
+      await maybeShot(editorPage, "w8-pr2-design-vars-sql-autocomplete-dark.png");
+      await setTheme(editorPage, "light");
       await editorPage.keyboard.press("Escape");
 
       // Python node: primary copy is taskops.variable("<KEY>") + secondary {{ var.<KEY> }}.
@@ -405,6 +532,7 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
 
   try {
     const initialSql = [
+      "-- Daily aggregation query",
       "SELECT",
       "  order_id,",
       "  COUNT(*) AS total_rows",
@@ -436,7 +564,10 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
             },
           ],
           edges: [{ source: "start", target: "sql1" }],
-          variables: [],
+          variables: [
+            { name: "modal_env", value: "prod" },
+            { name: "modal_region", value: "ap-east-1" },
+          ],
         },
       },
     });
@@ -450,7 +581,7 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Daily orders · SQL");
     await expect(dialog).toContainText("SQL");
-    await expect(dialog).toContainText("6 lines");
+    await expect(dialog).toContainText("7 lines");
     await expect(dialog).toContainText("Esc to close");
 
     // Capture Light & Dark screenshots of the redesigned modal.
@@ -458,6 +589,70 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
     await maybeShot(page, "w8-pr2-sql-modal-light.png");
     await setTheme(page, "dark");
     await maybeShot(page, "w8-pr2-sql-modal-dark.png");
+
+    // Verify Dark mode SQL keyword & comment syntax highlighting contrast (>= 4.5:1).
+    const syntaxContrast = await page.evaluate(() => {
+      function parseRgba(input: string): [number, number, number, number] {
+        const match = input.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\s*\)/i);
+        if (!match) return [0, 0, 0, 0];
+        return [
+          Number(match[1]),
+          Number(match[2]),
+          Number(match[3]),
+          match[4] === undefined ? 1 : Number(match[4]),
+        ];
+      }
+      function lum([r, g, b]: [number, number, number]): number {
+        const ch = (c: number) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+      }
+      const body = document.querySelector("[data-source-editor-layer] .source-editor-dialog__body");
+      const bgRgba = body ? parseRgba(getComputedStyle(body).backgroundColor) : [17, 17, 21, 1];
+      const bg: [number, number, number] = [bgRgba[0], bgRgba[1], bgRgba[2]];
+      const spans = Array.from(
+        document.querySelectorAll("[data-source-editor-layer] .cm-line span"),
+      );
+      const pick = (text: string) => {
+        const el = spans.find((s) => s.textContent?.trim() === text);
+        if (!el) return null;
+        const color = getComputedStyle(el).color;
+        const fg = parseRgba(color);
+        const l1 = Math.max(lum([fg[0], fg[1], fg[2]]), lum(bg));
+        const l2 = Math.min(lum([fg[0], fg[1], fg[2]]), lum(bg));
+        return { ratio: Number(((l1 + 0.05) / (l2 + 0.05)).toFixed(2)), color };
+      };
+      return {
+        select: pick("SELECT"),
+        comment: pick("-- Daily aggregation query"),
+        bg: `rgb(${bg.join(", ")})`,
+      };
+    });
+    expect(syntaxContrast.select, `SELECT span missing on bg=${syntaxContrast.bg}`).not.toBeNull();
+    expect(
+      syntaxContrast.select!.ratio,
+      `Dark SELECT contrast ${syntaxContrast.select!.ratio}:1 (${syntaxContrast.select!.color} on ${syntaxContrast.bg})`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(syntaxContrast.comment, `SQL comment span missing on bg=${syntaxContrast.bg}`).not.toBeNull();
+    expect(
+      syntaxContrast.comment!.ratio,
+      `Dark comment contrast ${syntaxContrast.comment!.ratio}:1 (${syntaxContrast.comment!.color} on ${syntaxContrast.bg})`,
+    ).toBeGreaterThanOrEqual(4.5);
+
+    // Verify modal stacking layer stays above toast container.
+    const zLayers = await page.evaluate(() => {
+      const layer = document.querySelector("[data-source-editor-layer]");
+      const scrimZ = layer ? Number(getComputedStyle(layer).zIndex) : 0;
+      const toastContainer = Array.from(document.querySelectorAll("div")).find((el) =>
+        el.className.includes("top-2") && el.className.includes("z-[100]"),
+      );
+      const toastZ = toastContainer ? Number(getComputedStyle(toastContainer).zIndex) : 0;
+      return { scrimZ, toastZ };
+    });
+    expect(zLayers.scrimZ).toBeGreaterThan(zLayers.toastZ);
+
     await setTheme(page, "light");
 
     // Maximize and restore.
@@ -486,12 +681,30 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
     const resizedBox = (await dialog.boundingBox())!;
     expect(resizedBox.width).toBeGreaterThan(restoredBox.width + 40);
 
-    // Live edit sync inside modal + Esc close from inside CodeMirror.
+    // Open {{ var. autocomplete inside expanded modal, verify Dark/Light contrast & capture screenshot.
     const cm = dialog.locator(".cm-content");
     await cm.click();
     await page.keyboard.press("Control+End");
+    await page.keyboard.type("\n-- {{ var.");
+    const modalCompletions = dialog.locator(".cm-tooltip-autocomplete");
+    await expect(modalCompletions).toBeVisible();
+    await expect(modalCompletions).toContainText("modal_env");
+    await expect(modalCompletions).toContainText("modal_region");
+    await setTheme(page, "dark");
+    await assertAutocompleteContrast(page, "[data-source-editor-layer]", "dark");
+    await maybeShot(page, "w8-pr2-sql-modal-dark-autocomplete.png");
+    await setTheme(page, "light");
+    await assertAutocompleteContrast(page, "[data-source-editor-layer]", "light");
+
+    // First Esc closes autocomplete while modal remains open.
+    await page.keyboard.press("Escape");
+    await expect(modalCompletions).toBeHidden();
+    await expect(dialog).toBeVisible();
+
+    // Live edit sync inside modal + second Esc closes modal.
+    await page.keyboard.press("Control+End");
     await page.keyboard.type("\n-- w8-live-sync");
-    await expect(dialog).toContainText("7 lines");
+    await expect(dialog).toContainText("9 lines");
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-source-editor-layer]")).toBeHidden();
 
