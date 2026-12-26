@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  BUILTIN_MACROS,
+  OPERATOR_XCOM_KEYS,
   buildPlaceholderCatalog,
   mergeScopedVariables,
   variableScopeBadgeLabel,
+  xcomKeysForOperator,
 } from "./placeholderCatalog";
 
 describe("mergeScopedVariables", () => {
@@ -119,5 +122,115 @@ describe("buildPlaceholderCatalog", () => {
       { kind: "variable", name: "TEAM_TOKEN", scope: "team", teamName: "Data", isSecret: true },
       { kind: "variable", name: "SHARED_ENV", scope: "global", teamName: null, isSecret: false },
     ]);
+  });
+
+  it("emits built-in Date & Run macros, typed inputs, and operator-specific XCom keys", () => {
+    const catalog = buildPlaceholderCatalog({
+      nodeId: "email_1",
+      nodes: [
+        {
+          id: "start",
+          data: {
+            operator: "start",
+            inputs: [
+              { name: "region", type: "string" },
+              { name: "limit", type: "number" },
+            ],
+          },
+        },
+        { id: "exp_1", data: { operator: "sql_export", displayName: "Export Orders" } },
+        { id: "zip_1", data: { operator: "file_compress" } },
+        { id: "sql_1", data: { operator: "sql_execute" } },
+        { id: "http_1", data: { operator: "http" } },
+        { id: "sftp_1", data: { operator: "sftp" } },
+        { id: "py_1", data: { operator: "python" } },
+        { id: "email_1", data: { operator: "send_email" } },
+      ],
+      edges: [
+        { source: "exp_1", target: "email_1" },
+        { source: "zip_1", target: "email_1" },
+        { source: "sql_1", target: "email_1" },
+        { source: "http_1", target: "email_1" },
+        { source: "sftp_1", target: "email_1" },
+        { source: "py_1", target: "email_1" },
+      ],
+      variables: [],
+    });
+
+    const macros = catalog.entries.filter((entry) => entry.kind === "macro");
+    expect(macros.map((m) => m.name)).toEqual(BUILTIN_MACROS.map((m) => m.name));
+    expect(macros.map((m) => m.name)).toEqual(
+      expect.arrayContaining([
+        "ds",
+        "ds_nodash",
+        "yesterday_ds",
+        "tomorrow_ds",
+        "ts_nodash",
+        "run.id",
+        "run.dag_name",
+      ]),
+    );
+
+    const inputs = catalog.entries.filter((entry) => entry.kind === "input");
+    expect(inputs).toEqual([
+      { kind: "input", name: "region", inputType: "string" },
+      { kind: "input", name: "limit", inputType: "number" },
+    ]);
+
+    const xcom = catalog.entries.filter((entry) => entry.kind === "xcom");
+    expect(xcom.find((e) => e.nodeId === "exp_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
+      "output_path",
+      "row_count",
+      "format",
+      "byte_size",
+    ]);
+    expect(xcom.find((e) => e.nodeId === "zip_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
+      "output_path",
+      "file_count",
+      "size_bytes",
+      "files",
+    ]);
+    expect(xcom.find((e) => e.nodeId === "sql_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
+      "scalar",
+      "first_row",
+    ]);
+    expect(xcom.find((e) => e.nodeId === "http_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
+      "output_path",
+      "status_code",
+      "headers",
+    ]);
+    expect(xcom.find((e) => e.nodeId === "sftp_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
+      "local_path",
+      "remote_path",
+      "byte_size",
+      "direction",
+    ]);
+    expect(xcom.find((e) => e.nodeId === "py_1")?.suggestedKeys?.map((k) => k.key)).toEqual([
+      "value",
+    ]);
+    expect(xcomKeysForOperator("custom_plugin")).toEqual([
+      { key: "value", description: "Custom key printed via XCOM JSON" },
+    ]);
+    expect(OPERATOR_XCOM_KEYS.sql_export?.map((k) => k.key)).toContain("output_path");
+  });
+
+  it("never attaches secret variable values to catalog entries", () => {
+    const catalog = buildPlaceholderCatalog({
+      nodeId: "n1",
+      nodes: [{ id: "n1", data: { operator: "bash" } }],
+      edges: [],
+      variables: [],
+      centralizedVariables: [
+        {
+          key: "API_SECRET",
+          team_id: null,
+          team_name: null,
+          is_secret: true,
+          description: "Top secret",
+          ...({ value: "SUPER_SECRET_SHOULD_NOT_LEAK" } as object),
+        },
+      ],
+    });
+    expect(JSON.stringify(catalog.entries)).not.toContain("SUPER_SECRET_SHOULD_NOT_LEAK");
   });
 });

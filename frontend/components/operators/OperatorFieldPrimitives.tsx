@@ -27,6 +27,14 @@ import {
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { operatorAccent } from "@/lib/operatorVisuals";
 import { useInspectorValidation } from "@/components/operators/NodeValidationContext";
+import {
+  PlaceholderPicker,
+  insertIntoEditableTarget,
+  isEditableTarget,
+  snapshotEditableTarget,
+  useTemplateFieldContext,
+  type SavedEditableTarget,
+} from "@/components/operators/PlaceholderPicker";
 
 export type InspectorTab = "config" | "advanced";
 
@@ -655,10 +663,36 @@ export function Field({
   children: ReactNode;
 }) {
   const validation = useInspectorValidation();
+  const templateCtx = useTemplateFieldContext();
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const lastTargetRef = useRef<SavedEditableTarget | null>(null);
   const generatedControlId = useId();
   const contextError = fieldName ? validation?.errorFor(fieldName) : undefined;
   const shownError = error !== undefined ? error : contextError;
   const extraHint = templateable ? "Supports {{ var }} templates." : undefined;
+  const showPlaceholderPicker =
+    templateable &&
+    templateCtx !== null &&
+    !templateCtx.readOnly &&
+    !validation?.readOnly;
+
+  const rememberTarget = useCallback((eventTarget: EventTarget | null) => {
+    if (!showPlaceholderPicker) return;
+    if (isEditableTarget(eventTarget) && fieldRef.current?.contains(eventTarget)) {
+      lastTargetRef.current = snapshotEditableTarget(eventTarget);
+    }
+  }, [showPlaceholderPicker]);
+
+  const snapshotActiveTarget = useCallback(() => {
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    if (active && isEditableTarget(active) && fieldRef.current?.contains(active)) {
+      lastTargetRef.current = snapshotEditableTarget(active);
+    }
+  }, []);
+
+  const handleInsertPlaceholder = useCallback((expression: string) => {
+    insertIntoEditableTarget(lastTargetRef.current, fieldRef.current, expression);
+  }, []);
 
   let resolvedHtmlFor = htmlFor;
   let renderedChild = children;
@@ -674,8 +708,13 @@ export function Field({
 
   return (
     <div
+      ref={fieldRef}
       className="inspector-field"
       data-field={fieldName}
+      onFocusCapture={(event) => rememberTarget(event.target)}
+      onMouseUpCapture={(event) => rememberTarget(event.target)}
+      onKeyUpCapture={(event) => rememberTarget(event.target)}
+      onSelectCapture={(event) => rememberTarget(event.target)}
       onBlurCapture={() => {
         if (fieldName) validation?.markTouched(fieldName);
       }}
@@ -704,6 +743,16 @@ export function Field({
             </span>
           )}
           <FieldHelpTip label={label} content={hint} extra={extraHint} />
+          {showPlaceholderPicker && templateCtx ? (
+            <PlaceholderPicker
+              label={label}
+              catalog={templateCtx.catalog}
+              operator={templateCtx.operator}
+              readOnly={false}
+              onBeforeOpen={snapshotActiveTarget}
+              onInsert={handleInsertPlaceholder}
+            />
+          ) : null}
         </div>
         {headerActions ? <div className="flex shrink-0 items-center gap-1">{headerActions}</div> : null}
       </div>

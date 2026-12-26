@@ -54,6 +54,7 @@ import {
   InspectorValidationProvider,
   useInspectorValidation,
 } from "@/components/operators/NodeValidationContext";
+import { TemplateFieldProvider } from "@/components/operators/PlaceholderPicker";
 import type { NodeValidationIssue } from "@/lib/nodeValidation";
 import {
   BranchFields,
@@ -302,6 +303,7 @@ export function OperatorConfigForm({
   }
 
   return (
+    <TemplateFieldProvider catalog={catalog} operator={operator} readOnly={readOnly}>
     <InspectorValidationProvider
       issues={validationIssues}
       triggered={validationTriggered}
@@ -721,6 +723,7 @@ export function OperatorConfigForm({
       ) : null}
     </div>
     </InspectorValidationProvider>
+    </TemplateFieldProvider>
   );
 }
 

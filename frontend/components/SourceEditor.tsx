@@ -46,6 +46,10 @@ import { createPortal } from "react-dom";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import type { PlaceholderCatalog, PlaceholderEntry, SourceField } from "@/lib/placeholderCatalog";
+import {
+  PlaceholderPicker,
+  useTemplateFieldContext,
+} from "@/components/operators/PlaceholderPicker";
 
 const PLACEHOLDER_SOURCE =
   String.raw`\{\{\s*(?:xcom\.(?<node>[A-Za-z0-9_-]+)\.(?<key>[A-Za-z_][A-Za-z0-9_]*)|var\.(?<var>[A-Za-z_][A-Za-z0-9_]*)|input\.(?<input>[A-Za-z_][A-Za-z0-9_]*)|run\.(?<run>[A-Za-z_][A-Za-z0-9_]*)|(?<macro>yesterday_ds_nodash|tomorrow_ds_nodash|yesterday_ds|tomorrow_ds|ds_nodash|ts_nodash|ds|ts))\s*\}\}`;
@@ -353,6 +357,7 @@ export function SourceEditor({
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; frame: DialogFrame } | null>(null);
   const resizeClickRef = useRef(false);
   const clientReady = useClientReady();
+  const templateCtx = useTemplateFieldContext();
 
   const closeDialog = useCallback(() => {
     expandedRef.current = false;
@@ -526,6 +531,19 @@ export function SourceEditor({
     if (view) revealLine(view, line);
   }
 
+  function insertPlaceholder(expression: string) {
+    const view = viewRef.current;
+    if (!view || view.state.readOnly) return;
+    const selection = view.state.selection.main;
+    view.dispatch({
+      changes: { from: selection.from, to: selection.to, insert: expression },
+      selection: { anchor: selection.from + expression.length },
+      annotations: Transaction.userEvent.of("input.complete"),
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
   function openDialog() {
     const next = defaultFrame(viewportSize());
     savedFrameRef.current = next;
@@ -625,15 +643,27 @@ export function SourceEditor({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <div className="source-editor-inline-header">
-        <span className="inspector-label">
-          {label}
-          {required ? (
-            <span className="inspector-required" aria-label="required">
-              {" "}
-              *
-            </span>
+        <div className="inspector-label-row">
+          <span className="inspector-label">
+            {label}
+            {required ? (
+              <span className="inspector-required" aria-label="required">
+                {" "}
+                *
+              </span>
+            ) : null}
+          </span>
+          {!readOnly ? (
+            <PlaceholderPicker
+              label={label}
+              catalog={catalog}
+              operator={templateCtx?.operator}
+              readOnly={false}
+              sourceCode
+              onInsert={insertPlaceholder}
+            />
           ) : null}
-        </span>
+        </div>
         <button
           type="button"
           aria-label="Expand"
@@ -684,6 +714,17 @@ export function SourceEditor({
                     ) : null}
                   </div>
                   <div className="source-editor-dialog__actions">
+                    {!readOnly && expanded ? (
+                      <PlaceholderPicker
+                        label={label}
+                        catalog={catalog}
+                        operator={templateCtx?.operator}
+                        readOnly={false}
+                        sourceCode
+                        onInsert={insertPlaceholder}
+                        getPortalContainer={() => portalRef.current}
+                      />
+                    ) : null}
                     <button
                       type="button"
                       aria-label={maximized ? "Restore" : "Maximize"}
@@ -712,7 +753,7 @@ export function SourceEditor({
                   </div>
                   <div className="source-editor-dialog__footer-right">
                     <span className="source-editor-dialog__hint">
-                      Type <code>{"{{"}</code> for inputs, variables &amp; XCom
+                      Type <code>{"{{"}</code> or click <code>{"{x}"}</code> for macros, inputs, variables &amp; XCom
                     </span>
                     <span className="source-editor-dialog__kbd">Esc to close</span>
                   </div>
@@ -839,8 +880,10 @@ function fieldLabel(field: SourceField): "Command" | "Code" | "SQL" {
   }
 }
 
-function categoryLabel(kind: PlaceholderEntry["kind"]): "Input" | "Variable" | "XCom" {
+function categoryLabel(kind: PlaceholderEntry["kind"]): "Date & Run" | "Input" | "Variable" | "XCom" {
   switch (kind) {
+    case "macro":
+      return "Date & Run";
     case "input":
       return "Input";
     case "variable":
@@ -856,6 +899,8 @@ function categoryLabel(kind: PlaceholderEntry["kind"]): "Input" | "Variable" | "
 
 function insertForm(entry: PlaceholderEntry): string {
   switch (entry.kind) {
+    case "macro":
+      return `{{ ${entry.name} }}`;
     case "input":
       return `{{ input.${entry.name} }}`;
     case "variable":
@@ -945,6 +990,8 @@ function entryMatches(entry: PlaceholderEntry, needle: string): boolean {
   const typed = body.startsWith("{{") ? body.slice(2) : body;
   if (typed.startsWith(needle)) return true;
   switch (entry.kind) {
+    case "macro":
+      return entry.name.startsWith(needle);
     case "input":
     case "variable":
       return entry.name.startsWith(needle);
@@ -963,8 +1010,20 @@ function entryMatches(entry: PlaceholderEntry, needle: string): boolean {
 function completionFor(entry: PlaceholderEntry): Completion {
   const apply = applyEntry(entry);
   switch (entry.kind) {
+    case "macro":
+      return {
+        label: entry.name,
+        detail: entry.sample,
+        section: categoryLabel(entry.kind),
+        apply,
+      };
     case "input":
-      return { label: entry.name, section: categoryLabel(entry.kind), apply };
+      return {
+        label: entry.name,
+        detail: entry.inputType,
+        section: categoryLabel(entry.kind),
+        apply,
+      };
     case "variable": {
       const parts: string[] = [];
       if (entry.scope === "task") parts.push("Task");

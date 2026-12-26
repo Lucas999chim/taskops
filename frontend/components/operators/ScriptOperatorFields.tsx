@@ -125,6 +125,7 @@ export function PythonToolFields({
             label="Script file"
             fieldName="script"
             required
+            templateable
             hint="Relative to the mounted script root. Example: etl/daily_sync.py. Absolute paths, .., and non-.py files are refused."
           >
             <div className="flex flex-col gap-2" data-testid="script-picker">
@@ -178,6 +179,7 @@ export function PythonToolFields({
           <Field
             label="Arguments"
             fieldName="args"
+            templateable
             hint="One CLI argument per line. Supports {{ var.name }}, {{ input.name }}, and {{ xcom.node.key }}. Upstream shared outputs and downstream ids are also available as environment variables."
           >
             <Input.TextArea
