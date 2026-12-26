@@ -21,9 +21,38 @@ import {
   FieldError,
   FieldGrid,
   Fields,
-  InlineToggleField,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
+
+export type SqlTransactionMode = "single_tx" | "multi_tx" | "autocommit";
+
+export function sqlTransactionMode(config: OperatorConfig): SqlTransactionMode {
+  if (config.autocommit === true) return "autocommit";
+  if (config.allow_multi_statement === true) return "multi_tx";
+  return "single_tx";
+}
+
+export function sqlTransactionModePatch(mode: SqlTransactionMode): OperatorConfig {
+  switch (mode) {
+    case "multi_tx":
+      return { allow_multi_statement: true, autocommit: undefined };
+    case "autocommit":
+      return { allow_multi_statement: undefined, autocommit: true };
+    case "single_tx":
+      return { allow_multi_statement: undefined, autocommit: undefined };
+  }
+}
+
+function transactionModeSummary(mode: SqlTransactionMode): string {
+  switch (mode) {
+    case "autocommit":
+      return "Autocommit";
+    case "multi_tx":
+      return "Multi-statement";
+    case "single_tx":
+      return "Single txn";
+  }
+}
 
 function sourceSummary(id: string | undefined, connections: ConnectionLists): string {
   const trimmed = id?.trim() ?? "";
@@ -42,7 +71,7 @@ export function SqlExecuteFields({
   editorNode,
 }: {
   config: OperatorConfig;
-  patch: (partial: OperatorConfig) => void;
+  patch: (partial: OperatorConfig, passOutput?: boolean) => void;
   connections: ConnectionLists;
   passOutput?: boolean;
   onEnablePassOutput?: () => void;
@@ -53,18 +82,14 @@ export function SqlExecuteFields({
     config.fetch_mode === "scalar" || config.fetch_mode === "first_row"
       ? config.fetch_mode
       : "none";
+  const txMode = sqlTransactionMode(config);
   const querySummary = [
     sourceSummary(config.data_source, connections),
     fetchMode === "none" ? null : fetchMode === "scalar" ? "Scalar" : "First row",
   ]
     .filter(Boolean)
     .join(" · ");
-  const optionsSummary =
-    config.autocommit === true
-      ? "Autocommit"
-      : config.allow_multi_statement === true
-        ? "Multi-statement"
-        : "Single txn";
+  const optionsSummary = transactionModeSummary(txMode);
 
   return (
     <>
@@ -90,7 +115,7 @@ export function SqlExecuteFields({
             <Field
               label="Publish result"
               fieldName="fetch_mode"
-              hint="Off by default. Scalar stores the first column; First row stores a JSON object. Values still follow the normal XCom size and safety limits."
+              hint="Off by default. Scalar stores the first column; First row stores a JSON object. Switching between Do not publish and Scalar/First row automatically turns Share output (XCom) on or off."
             >
               <Select<SqlFetchMode>
                 style={{ width: "100%" }}
@@ -100,9 +125,16 @@ export function SqlExecuteFields({
                   { value: "scalar", label: "Scalar (first row, first column)" },
                   { value: "first_row", label: "First row (JSON object)" },
                 ]}
-                onChange={(value) =>
-                  patch({ fetch_mode: value === "none" ? undefined : value })
-                }
+                onChange={(value) => {
+                  const nextFetchMode = value === "none" ? undefined : value;
+                  if (value === "none" && fetchMode !== "none") {
+                    patch({ fetch_mode: undefined }, false);
+                  } else if (value !== "none" && fetchMode === "none") {
+                    patch({ fetch_mode: nextFetchMode }, true);
+                  } else {
+                    patch({ fetch_mode: nextFetchMode });
+                  }
+                }}
               />
             </Field>
           </FieldGrid>
@@ -137,34 +169,24 @@ export function SqlExecuteFields({
         fieldNames={["allow_multi_statement", "autocommit"]}
       >
         <Fields readOnly={readOnly}>
-          <InlineToggleField
-            label="Allow multiple statements"
+          <Field
+            label="Transaction mode"
             fieldName="allow_multi_statement"
-            checked={config.allow_multi_statement === true}
-            disabled={config.autocommit === true}
-            onChange={(checked) =>
-              patch(
-                checked
-                  ? { allow_multi_statement: true, autocommit: undefined }
-                  : { allow_multi_statement: undefined },
-              )
-            }
-            hint="Runs every scanned statement in one transaction and commits once at the end. Any error rolls the whole batch back. Autocommit is unavailable with this option because it would commit each statement separately."
-          />
-          <InlineToggleField
-            label="Autocommit"
-            fieldName="autocommit"
-            checked={config.autocommit === true}
-            disabled={config.allow_multi_statement === true}
-            onChange={(checked) =>
-              patch(
-                checked
-                  ? { autocommit: true, allow_multi_statement: undefined }
-                  : { autocommit: undefined },
-              )
-            }
-            hint="Needed for DDL that cannot run inside a transaction, such as VACUUM or CREATE INDEX CONCURRENTLY. Each statement commits immediately, so it cannot be combined with multi-statement. Off keeps the normal commit."
-          />
+            hint="Single statement runs inside a transaction and commits automatically when the node succeeds (rolling back on error). Use No transaction / DDL only for commands like VACUUM or CREATE INDEX CONCURRENTLY."
+          >
+            <Select<SqlTransactionMode>
+              style={{ width: "100%" }}
+              aria-label="Transaction mode"
+              value={txMode}
+              options={[
+                { value: "single_tx", label: "Single statement (commit on success)" },
+                { value: "multi_tx", label: "Multiple statements (one transaction)" },
+                { value: "autocommit", label: "No transaction / DDL (autocommit)" },
+              ]}
+              onChange={(value) => patch(sqlTransactionModePatch(value))}
+            />
+          </Field>
+          <FieldError fieldName="autocommit" />
         </Fields>
       </Block>
     </>
@@ -731,6 +753,7 @@ export function sheetEditors({
       <SourceEditor
         key={`${nodeId}:sheet:${index}`}
         field="sql"
+        title={sheet.name.trim() ? `Sheet: ${sheet.name.trim()}` : `Sheet ${index + 1}`}
         initialSource={sheet.sql}
         catalog={catalog}
         readOnly={readOnly}

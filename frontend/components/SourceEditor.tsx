@@ -4,6 +4,7 @@ import {
   acceptCompletion,
   autocompletion,
   closeCompletion,
+  completionStatus,
   pickedCompletion,
   type Completion,
   type CompletionContext,
@@ -26,6 +27,7 @@ import {
 } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import {
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -35,6 +37,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import type { PlaceholderCatalog, PlaceholderEntry, SourceField } from "@/lib/placeholderCatalog";
 
@@ -45,6 +48,7 @@ const HINT_DELAY_MS = 400;
 const KNOWN_PLACEHOLDER = "cm-known-placeholder";
 
 type SyntaxHint = { readonly line: number; readonly message: string };
+type DocStats = { readonly lines: number; readonly chars: number };
 
 const placeholderMark = Decoration.mark({ class: KNOWN_PLACEHOLDER });
 
@@ -70,31 +74,40 @@ const editorTheme = EditorView.theme({
   },
   ".cm-scroller": {
     overflow: "auto",
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    fontFamily:
+      'var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)',
+    lineHeight: "1.55",
   },
   ".cm-content": {
     minHeight: "100%",
+    padding: "10px 0",
   },
-  [`.${KNOWN_PLACEHOLDER}`]: {
-    backgroundColor: "#FDE68A",
-    borderRadius: "2px",
+  ".cm-gutters": {
+    borderRight: "1px solid var(--border)",
+    background: "var(--surface-2)",
+    color: "var(--fg-muted)",
+  },
+  ".cm-lineNumbers .cm-gutterElement": {
+    padding: "0 10px 0 8px",
+    minWidth: "34px",
+  },
+  ".cm-activeLine": {
+    background: "color-mix(in srgb, var(--primary) 5%, transparent)",
+  },
+  ".cm-activeLineGutter": {
+    background: "color-mix(in srgb, var(--primary) 9%, transparent)",
+    color: "var(--fg-secondary)",
+  },
+  ".cm-focused": {
+    outline: "none",
   },
 });
 
-const sidebarHostStyle = {
-  height: 200,
-  overflow: "hidden",
-  border: "1px solid var(--border)",
-  borderRadius: 6,
-  background: "var(--surface)",
-} as const;
-
-const overlayHostStyle = { flex: 1, minHeight: 0, overflow: "hidden" } as const;
-
-const DEFAULT_DIALOG_WIDTH = 720;
-const DEFAULT_DIALOG_HEIGHT = 480;
+const DEFAULT_DIALOG_WIDTH = 860;
+const DEFAULT_DIALOG_HEIGHT = 560;
 const MIN_DIALOG_WIDTH = 480;
 const MIN_DIALOG_HEIGHT = 320;
+const DIALOG_MARGIN = 16;
 
 type DialogFrame = {
   width: number;
@@ -105,28 +118,12 @@ type DialogFrame = {
 
 type ViewportSize = { width: number; height: number };
 
-const scrimStyle = {
-  position: "fixed",
-  inset: 0,
-  zIndex: 2000,
-  background: "rgba(17, 24, 39, 0.45)",
-} as const;
-
-const resizeHandleStyle = {
-  position: "absolute",
-  right: 0,
-  bottom: 0,
-  zIndex: 1,
-  width: 18,
-  height: 18,
-  cursor: "nwse-resize",
-  touchAction: "none",
-  background:
-    "linear-gradient(135deg, transparent 0 42%, var(--fg-secondary) 42% 54%, transparent 54% 64%, var(--fg-secondary) 64% 76%, transparent 76%)",
-} as const;
-
 function viewportSize(): ViewportSize {
   return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function maxMargin(viewport: ViewportSize): number {
+  return viewport.width < 520 || viewport.height < 380 ? 8 : DIALOG_MARGIN;
 }
 
 function clampFrame(frame: DialogFrame, viewport: ViewportSize): DialogFrame {
@@ -143,8 +140,11 @@ function clampFrame(frame: DialogFrame, viewport: ViewportSize): DialogFrame {
 }
 
 function defaultFrame(viewport: ViewportSize): DialogFrame {
-  const width = Math.min(DEFAULT_DIALOG_WIDTH, Math.max(viewport.width, 0));
-  const height = Math.min(DEFAULT_DIALOG_HEIGHT, Math.max(viewport.height, 0));
+  const margin = maxMargin(viewport);
+  const availableW = Math.max(viewport.width - margin * 2, 0);
+  const availableH = Math.max(viewport.height - margin * 2, 0);
+  const width = Math.min(DEFAULT_DIALOG_WIDTH, availableW);
+  const height = Math.min(DEFAULT_DIALOG_HEIGHT, availableH);
   return clampFrame(
     {
       width,
@@ -154,6 +154,16 @@ function defaultFrame(viewport: ViewportSize): DialogFrame {
     },
     viewport,
   );
+}
+
+function maximizedFrame(viewport: ViewportSize): DialogFrame {
+  const margin = maxMargin(viewport);
+  return {
+    top: margin,
+    left: margin,
+    width: Math.max(viewport.width - margin * 2, 0),
+    height: Math.max(viewport.height - margin * 2, 0),
+  };
 }
 
 function resizeFrame(start: DialogFrame, deltaX: number, deltaY: number, viewport: ViewportSize): DialogFrame {
@@ -167,34 +177,21 @@ function resizeFrame(start: DialogFrame, deltaX: number, deltaY: number, viewpor
   };
 }
 
-function dialogStyle(frame: DialogFrame) {
-  return {
-    position: "absolute" as const,
-    top: frame.top,
-    left: frame.left,
-    width: frame.width,
-    height: frame.height,
-    boxSizing: "border-box" as const,
-    background: "var(--surface)",
-    border: "1px solid var(--border)",
-    borderRadius: 6,
-    padding: 16,
-    display: "flex" as const,
-    flexDirection: "column" as const,
-    gap: 12,
-  };
+function countDocStats(text: string): DocStats {
+  const lines = text === "" ? 1 : text.split("\n").length;
+  return { lines, chars: text.length };
 }
 
-const controlButtonStyle = {
-  border: "1px solid var(--border)",
-  background: "var(--surface)",
-  borderRadius: 6,
-  padding: "2px 8px",
-  fontSize: 12,
-  lineHeight: "20px",
-  color: "var(--foreground)",
-  cursor: "pointer",
-} as const;
+function languageBadge(field: SourceField): "SQL" | "Python" | "Bash" {
+  switch (field) {
+    case "sql":
+      return "SQL";
+    case "code":
+      return "Python";
+    case "command":
+      return "Bash";
+  }
+}
 
 const noMatch: Completion = {
   label: "No matching placeholders",
@@ -205,6 +202,7 @@ const noMatch: Completion = {
 
 export function SourceEditor({
   field,
+  title,
   initialSource,
   catalog,
   readOnly,
@@ -212,6 +210,8 @@ export function SourceEditor({
   required = false,
 }: {
   field: SourceField;
+  /** Optional node/sheet context shown in the expanded modal header. */
+  title?: string;
   initialSource: string;
   catalog: PlaceholderCatalog;
   readOnly: boolean;
@@ -225,20 +225,36 @@ export function SourceEditor({
   const catalogRef = useRef(catalog);
   const onSourceRef = useRef(onSource);
   const readOnlyRef = useRef(readOnly);
+  const expandedRef = useRef(false);
   const [readOnlyCompartment] = useState(() => new Compartment());
   const [hint, setHint] = useState<SyntaxHint | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const [frame, setFrame] = useState<DialogFrame | null>(null);
+  const [stats, setStats] = useState<DocStats>(() => countDocStats(initialSource));
+  const savedFrameRef = useRef<DialogFrame | null>(null);
   const portalRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; frame: DialogFrame } | null>(null);
   const resizeClickRef = useRef(false);
   const clientReady = useClientReady();
 
+  const closeDialog = useCallback(() => {
+    expandedRef.current = false;
+    setExpanded(false);
+    setMaximized(false);
+    setFrame(null);
+    savedFrameRef.current = null;
+    dragRef.current = null;
+  }, []);
+  const closeDialogRef = useRef(closeDialog);
+
   useLayoutEffect(() => {
     catalogRef.current = catalog;
     onSourceRef.current = onSource;
     readOnlyRef.current = readOnly;
-  }, [catalog, onSource, readOnly]);
+    expandedRef.current = expanded;
+    closeDialogRef.current = closeDialog;
+  }, [catalog, onSource, readOnly, expanded, closeDialog]);
 
   useLayoutEffect(() => {
     const sidebar = sidebarHostRef.current;
@@ -306,7 +322,14 @@ export function SourceEditor({
     }
 
     function onEscape(view: EditorView): boolean {
-      return closeCompletion(view);
+      if (completionStatus(view.state) === "active") {
+        return closeCompletion(view);
+      }
+      if (expandedRef.current) {
+        closeDialogRef.current();
+        return true;
+      }
+      return false;
     }
 
     const view = new EditorView({
@@ -316,6 +339,7 @@ export function SourceEditor({
         extensions: editorExtensions(field, readOnlyRef.current, readOnlyCompartment, placeholderSource, onEscape, (update) => {
           if (!update.docChanged) return;
           const text = update.state.doc.toString();
+          setStats({ lines: update.state.doc.lines, chars: text.length });
           onSourceRef.current(text);
           if (field === "code") schedule(text);
         }),
@@ -371,11 +395,15 @@ export function SourceEditor({
   useLayoutEffect(() => {
     if (!expanded) return;
     function onResize() {
-      setFrame((current) => (current ? clampFrame(current, viewportSize()) : current));
+      const vp = viewportSize();
+      setFrame((current) => {
+        if (!current) return current;
+        return maximized ? maximizedFrame(vp) : clampFrame(current, vp);
+      });
     }
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [expanded]);
+  }, [expanded, maximized]);
 
   function reveal(line: number) {
     const view = viewRef.current;
@@ -383,14 +411,28 @@ export function SourceEditor({
   }
 
   function openDialog() {
-    setFrame(defaultFrame(viewportSize()));
+    const next = defaultFrame(viewportSize());
+    savedFrameRef.current = next;
+    setMaximized(false);
+    setFrame(next);
+    expandedRef.current = true;
     setExpanded(true);
   }
 
-  function closeDialog() {
-    setExpanded(false);
-    setFrame(null);
-    dragRef.current = null;
+  function toggleMaximize() {
+    const vp = viewportSize();
+    if (!maximized) {
+      if (frame) savedFrameRef.current = frame;
+      setMaximized(true);
+      setFrame(maximizedFrame(vp));
+    } else {
+      const restore = savedFrameRef.current
+        ? clampFrame(savedFrameRef.current, vp)
+        : defaultFrame(vp);
+      setMaximized(false);
+      setFrame(restore);
+    }
+    viewRef.current?.requestMeasure();
   }
 
   function onScrimClick(event: ReactMouseEvent<HTMLDivElement>) {
@@ -403,15 +445,17 @@ export function SourceEditor({
   }
 
   function onOverlayKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "Escape" || !expanded) return;
+    if (event.key !== "Escape" || !expanded || event.defaultPrevented) return;
     const view = viewRef.current;
-    if (view && event.target instanceof Node && view.dom.contains(event.target)) return;
+    if (view && event.target instanceof Node && view.dom.contains(event.target)) {
+      if (completionStatus(view.state) === "active") return;
+    }
     event.preventDefault();
     closeDialog();
   }
 
   function onResizePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || !frame) return;
+    if (event.button !== 0 || !frame || maximized) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -427,7 +471,9 @@ export function SourceEditor({
   function onResizePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) return;
-    setFrame(resizeFrame(drag.frame, event.clientX - drag.startX, event.clientY - drag.startY, viewportSize()));
+    const next = resizeFrame(drag.frame, event.clientX - drag.startX, event.clientY - drag.startY, viewportSize());
+    savedFrameRef.current = next;
+    setFrame(next);
   }
 
   function endResize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -444,21 +490,17 @@ export function SourceEditor({
     }, 0);
   }
 
+  const label = fieldLabel(field);
+  const lang = languageBadge(field);
+  const dialogTitle = title?.trim() ? `${title.trim()} · ${label}` : label;
+  const lineText = stats.lines === 1 ? "1 line" : `${stats.lines} lines`;
+  const charText = stats.chars === 1 ? "1 char" : `${stats.chars} chars`;
+
   const hintButton = hint ? (
     <button
       type="button"
       onClick={() => reveal(hint.line)}
-      style={{
-        textAlign: "left",
-        background: "var(--tone-failed-bg)",
-        color: "#991B1B",
-        border: "1px solid #FECACA",
-        borderRadius: 6,
-        padding: "4px 8px",
-        fontSize: 12,
-        lineHeight: "18px",
-        cursor: "pointer",
-      }}
+      className="source-editor-syntax-hint"
     >
       {`Line ${hint.line}: ${hint.message}`}
     </button>
@@ -466,9 +508,9 @@ export function SourceEditor({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>
-          {fieldLabel(field)}
+      <div className="source-editor-inline-header">
+        <span className="inspector-label">
+          {label}
           {required ? (
             <span className="inspector-required" aria-label="required">
               {" "}
@@ -476,14 +518,17 @@ export function SourceEditor({
             </span>
           ) : null}
         </span>
-        <button type="button" aria-label="Expand" onClick={openDialog} style={controlButtonStyle}>
+        <button
+          type="button"
+          aria-label="Expand"
+          onClick={openDialog}
+          className="inspector-link-button"
+        >
+          <Maximize2 aria-hidden="true" />
           Expand
         </button>
       </div>
-      <div
-        ref={sidebarHostRef}
-        style={sidebarHostStyle}
-      />
+      <div ref={sidebarHostRef} className="source-editor-inline-host" />
       {expanded ? null : hintButton}
       {clientReady
         ? createPortal(
@@ -493,29 +538,80 @@ export function SourceEditor({
               hidden={!expanded}
               onClick={onScrimClick}
               onKeyDown={onOverlayKeyDown}
-              style={expanded ? scrimStyle : undefined}
+              className={expanded ? "source-editor-scrim" : undefined}
             >
               <div
                 role="dialog"
                 aria-modal={expanded}
-                aria-label={fieldLabel(field)}
-                style={frame ? dialogStyle(frame) : { display: "none" }}
+                aria-label={dialogTitle}
+                data-maximized={maximized ? "true" : "false"}
+                className="source-editor-dialog"
+                style={
+                  frame
+                    ? {
+                        top: frame.top,
+                        left: frame.left,
+                        width: frame.width,
+                        height: frame.height,
+                      }
+                    : { display: "none" }
+                }
               >
-                <div>
-                  <button type="button" aria-label="Close" onClick={closeDialog} style={controlButtonStyle}>
-                    Close
-                  </button>
+                <div className="source-editor-dialog__header">
+                  <div className="source-editor-dialog__title-group">
+                    <h2 className="source-editor-dialog__title" title={dialogTitle}>
+                      {dialogTitle}
+                    </h2>
+                    <span className={`source-editor-lang-pill is-${field}`}>{lang}</span>
+                    {readOnly ? (
+                      <span className="source-editor-readonly-pill">Read-only</span>
+                    ) : null}
+                  </div>
+                  <div className="source-editor-dialog__actions">
+                    <button
+                      type="button"
+                      aria-label={maximized ? "Restore" : "Maximize"}
+                      title={maximized ? "Restore size" : "Maximize"}
+                      onClick={toggleMaximize}
+                      className="source-editor-icon-btn"
+                    >
+                      {maximized ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeDialog}
+                      className="source-editor-done-btn"
+                    >
+                      Done
+                    </button>
+                  </div>
                 </div>
-                <div ref={overlayHostRef} style={overlayHostStyle} />
+                <div ref={overlayHostRef} className="source-editor-dialog__body" />
                 {expanded ? hintButton : null}
-                <div
-                  aria-hidden="true"
-                  style={resizeHandleStyle}
-                  onPointerDown={onResizePointerDown}
-                  onPointerMove={onResizePointerMove}
-                  onPointerUp={endResize}
-                  onPointerCancel={endResize}
-                />
+                <div className="source-editor-dialog__footer">
+                  <div className="source-editor-dialog__stats">
+                    <span>{lineText}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{charText}</span>
+                  </div>
+                  <div className="source-editor-dialog__footer-right">
+                    <span className="source-editor-dialog__hint">
+                      Type <code>{"{{"}</code> for inputs, variables &amp; XCom
+                    </span>
+                    <span className="source-editor-dialog__kbd">Esc to close</span>
+                  </div>
+                </div>
+                {!maximized ? (
+                  <div
+                    aria-hidden="true"
+                    data-testid="source-editor-resize-handle"
+                    className="source-editor-resize-handle"
+                    onPointerDown={onResizePointerDown}
+                    onPointerMove={onResizePointerMove}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                  />
+                ) : null}
               </div>
             </div>,
             document.body,
@@ -541,6 +637,9 @@ function editorExtensions(
   onEscape: (view: EditorView) => boolean,
   onUpdate: (update: ViewUpdate) => void,
 ): Extension {
+  // Notice: Prec.highest in editorExtensions puts our Escape handler ahead of
+  // CodeMirror's completionKeymap so Escape closes an open popup first, and
+  // closes the expanded modal when no popup is active.
   return [
     lineNumbers(),
     history(),
@@ -749,8 +848,20 @@ function completionFor(entry: PlaceholderEntry): Completion {
   const apply = applyEntry(entry);
   switch (entry.kind) {
     case "input":
-    case "variable":
       return { label: entry.name, section: categoryLabel(entry.kind), apply };
+    case "variable": {
+      const parts: string[] = [];
+      if (entry.scope === "task") parts.push("Task");
+      else if (entry.scope === "team") parts.push(entry.teamName ? `Team: ${entry.teamName}` : "Team");
+      else if (entry.scope === "global") parts.push("Global");
+      if (entry.isSecret) parts.push("Secret");
+      return {
+        label: entry.name,
+        detail: parts.length > 0 ? parts.join(" · ") : undefined,
+        section: categoryLabel(entry.kind),
+        apply,
+      };
+    }
     case "xcom":
       return {
         label: entry.nodeId,

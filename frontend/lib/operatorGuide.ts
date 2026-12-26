@@ -710,9 +710,10 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     params: [
       param("data_source", "Data source", "connection", "Saved database connection to execute against.", true),
       param("sql", "SQL", "text", "SQL query or DML statement; supports {{ ... }} placeholders.", true),
-      param("fetch_mode", "Fetch mode", "select", "none (default), scalar (row 1 col 1), or first_row (row 1 as JSON object)."),
-      param("allow_multi_statement", "Allow multiple statements", "boolean", "Run semicolon-separated statements in one transaction (mutually exclusive with Autocommit)."),
-      param("autocommit", "Autocommit", "boolean", "Run statements outside a transaction (e.g. VACUUM / CREATE DATABASE)."),
+      param("fetch_mode", "Publish result", "select", "none (Do not publish, default), scalar (row 1 col 1), or first_row (row 1 as JSON object). Automatically toggles Share output (XCom) when switching between Do not publish and Scalar/First row."),
+      param("transaction_mode", "Transaction mode", "select", "Single control in Design: Single statement (commit on success, default), Multiple statements (one transaction), or No transaction / DDL (autocommit)."),
+      param("allow_multi_statement", "Multiple statements", "boolean", "Set automatically by Transaction mode = Multiple statements (one transaction). Mutually exclusive with autocommit."),
+      param("autocommit", "Autocommit", "boolean", "Set automatically by Transaction mode = No transaction / DDL (autocommit), e.g. VACUUM or CREATE INDEX CONCURRENTLY."),
     ],
     templateFields: ["sql"],
     examples: [
@@ -720,10 +721,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     rules: [
       {
-        title: "Statement mode & empty results",
-        body: "By default, one statement runs inside a transaction and commits on success.",
+        title: "Transaction mode & empty results",
+        body: "Single statement runs inside a transaction and commits automatically when the node succeeds (rolling back on error).",
         bullets: [
-          "Allow multiple statements and Autocommit are mutually exclusive — pick at most one.",
+          "Multiple statements (allow_multi_statement) and No transaction / DDL (autocommit) are mutually exclusive — pick one Transaction mode option.",
+          "Use No transaction / DDL (autocommit) only for commands such as VACUUM or CREATE INDEX CONCURRENTLY.",
           "With scalar or first_row fetch mode, an empty result logs a warning and publishes no XCom keys.",
           "Use {{ input.<name> }} for safe SQL quoting; {{ var.* }} and {{ xcom.* }} insert literal text.",
         ],

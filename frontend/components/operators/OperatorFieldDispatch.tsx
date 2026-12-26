@@ -110,7 +110,7 @@ export type OperatorFieldOptions = {
 export function operatorFields(
   operator: string,
   config: OperatorConfig,
-  patch: (partial: OperatorConfig) => void,
+  patch: (partial: OperatorConfig, passOutput?: boolean) => void,
   connections: ConnectionLists,
   downstream: { id: string; label: string }[],
   options: OperatorFieldOptions = {},

@@ -42,7 +42,12 @@ import {
   versionOptionLabel,
   type VersionOption,
 } from "@/lib/activeVersion";
-import { isGlobalAdmin, type TaskPermission } from "@/lib/session";
+import {
+  buildPlaceholderCatalog,
+  mergeScopedVariables,
+} from "@/lib/placeholderCatalog";
+import { parseVariables, type VariableRow } from "@/lib/variables";
+import { canReadVariables, isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import {
   definitionValidationIssues,
   isOperator,
@@ -75,7 +80,6 @@ import {
   restoredSelection,
 } from "@/lib/editHistory";
 import { autoLayout } from "@/lib/autoLayout";
-import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
 import {
   configValue,
   useOperatorCatalog,
@@ -193,6 +197,8 @@ export function DesignView({
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [variables, setVariables] = useState<TaskVariable[]>([]);
+  const [centralizedVariables, setCentralizedVariables] = useState<VariableRow[]>([]);
+  const [variablesStatus, setVariablesStatus] = useState<"loading" | "ready" | "error">("loading");
   const [workdirRoot, setWorkdirRoot] = useState<string | null>(null);
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
@@ -203,6 +209,46 @@ export function DesignView({
     canManageConnectionSettings,
   );
   const operatorCatalog = useOperatorCatalog(Boolean(me));
+  const canLoadVariables = canReadVariables(me);
+  useEffect(() => {
+    if (!ready || !canLoadVariables) return;
+    let alive = true;
+    const controller = new AbortController();
+    void apiFetch("/variables", { signal: controller.signal })
+      .then(async (response) => {
+        if (!alive) return;
+        if (!response.ok) {
+          setCentralizedVariables([]);
+          setVariablesStatus("error");
+          return;
+        }
+        const body: unknown = await response.json().catch(() => null);
+        if (!alive) return;
+        const parsed = parseVariables(body);
+        if (!parsed) {
+          setCentralizedVariables([]);
+          setVariablesStatus("error");
+          return;
+        }
+        setCentralizedVariables(parsed);
+        setVariablesStatus("ready");
+      })
+      .catch((cause: unknown) => {
+        if (!alive || (cause instanceof Error && cause.name === "AbortError")) return;
+        setCentralizedVariables([]);
+        setVariablesStatus("error");
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [canLoadVariables, ready]);
+  const resolvedVariablesStatus: "loading" | "ready" | "error" =
+    ready && !canLoadVariables ? "ready" : variablesStatus;
+  const scopedVariables = useMemo(
+    () => mergeScopedVariables(variables, canLoadVariables ? centralizedVariables : []),
+    [variables, centralizedVariables, canLoadVariables],
+  );
   const catalogEntries =
     operatorCatalog.status === "ready" ? operatorCatalog.entries : null;
   const validationDefinition = useMemo(
@@ -1779,6 +1825,7 @@ export function DesignView({
                 nodes,
                 edges,
                 variables,
+                centralizedVariables: canLoadVariables ? centralizedVariables : [],
               })}
               connections={connections}
               operatorEntry={selectedEntry}
@@ -1802,6 +1849,8 @@ export function DesignView({
               onDescription={updateDescription}
               onDelete={deleteSelected}
               variables={variables}
+              scopedVariables={scopedVariables}
+              variablesStatus={resolvedVariablesStatus}
               onInputsChange={updateInputs}
               onVariablesChange={updateVariables}
               onOpenGuide={(tab, section) => {
