@@ -29,17 +29,16 @@ const SUBPROTOCOL: Record<string, SqlDriverId> = {
 };
 
 const PLACEHOLDER: Record<SqlDriverId, string> = {
-  mysql: "jdbc:mysql://127.0.0.1:3306/orchestrator",
-  postgresql: "jdbc:postgresql://127.0.0.1:5432/orchestrator",
+  mysql: "jdbc:mysql://host:3306/dbname",
+  postgresql: "jdbc:postgresql://host:5432/dbname",
   oracle: "jdbc:oracle:thin:@//host:1521/service",
 };
 
 const HELP: Record<SqlDriverId, string> = {
-  mysql:
-    "Local Compose from this machine: jdbc:mysql://127.0.0.1:3306/orchestrator, user orchestrator, password live-sql-secret. When the API and worker run in Compose, use host mysql instead of 127.0.0.1.",
-  postgresql:
-    "Local Compose from this machine: jdbc:postgresql://127.0.0.1:5432/orchestrator, user orchestrator, password live-sql-secret. When the API and worker run in Compose, use host postgres instead of 127.0.0.1.",
-  oracle: "Example: jdbc:oracle:thin:@//host:1521/service or jdbc:oracle:thin:@host:1521:ORCL",
+  mysql: "Example: jdbc:mysql://host:3306/dbname",
+  postgresql: "Example: jdbc:postgresql://host:5432/dbname",
+  oracle:
+    "Example: jdbc:oracle:thin:@//host:1521/service or jdbc:oracle:thin:@host:1521:sid",
 };
 
 export function canonicalSqlDriver(value: string | null | undefined): SqlDriverId | null {

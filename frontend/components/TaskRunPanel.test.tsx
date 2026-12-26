@@ -247,4 +247,105 @@ describe("TaskRunPanel retry and cache behavior", () => {
     expect(versionCalls).toBe(1);
     expect(schemaCalls).toBe(1);
   });
+
+  it("fetches artifacts for a viewed run and shows the bottom Run Artifacts bar only when files exist", async () => {
+    let artifactList: Array<Record<string, unknown>> = [
+      {
+        path: "bundle.zip",
+        name: "bundle.zip",
+        size_bytes: 512,
+        content_type: "application/zip",
+        modified_at: "2026-12-26T06:00:00Z",
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/dags/42/versions")) {
+        return jsonResponse(200, [{ id: 101, version: 1, status: "active" }]);
+      }
+      if (url.includes("/dags/42/input-schema")) {
+        return jsonResponse(200, { dag_version_id: 101, fields: [] });
+      }
+      if (url.endsWith("/dags/42")) {
+        return jsonResponse(200, { id: 42, can_select_version: true });
+      }
+      if (url.includes("/runs/99/logs")) {
+        return jsonResponse(200, {
+          run_id: 99,
+          dag_id: 42,
+          dag_name: "demo",
+          status: "success",
+          version: 1,
+          created_at: null,
+          started_at: null,
+          finished_at: null,
+          updated_at: "2026-12-26T06:00:00Z",
+          nodes: [
+            {
+              node_id: "export",
+              label: "export",
+              operator_type: "bash",
+              attempt_id: 1,
+              attempt_number: 1,
+              retry_index: 0,
+              status: "success",
+              started_at: null,
+              finished_at: null,
+              duration_ms: 10,
+              error: null,
+              log: "done\n",
+              log_truncated: false,
+              log_omitted: false,
+              log_bytes: 5,
+              failure_cause: null,
+            },
+          ],
+        });
+      }
+      if (url.includes("/runs/99/artifacts")) {
+        return jsonResponse(200, { artifacts: artifactList, truncated: false });
+      }
+      return jsonResponse(404, { detail: "Not found" });
+    });
+
+    await act(async () => {
+      root?.render(
+        <TaskRunPanel
+          taskId={42}
+          published
+          canTrigger
+          canCancel
+          viewRunId={99}
+          refreshToken={0}
+          onViewRun={() => {}}
+        />,
+      );
+    });
+    await flush(10);
+
+    const bar = container?.querySelector('[data-testid="console-artifacts-bar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.textContent).toContain("bundle.zip");
+    expect(bar?.textContent).toContain("512 B");
+    const link = bar?.querySelector<HTMLAnchorElement>('[data-testid="console-artifact-link"]');
+    expect(link?.getAttribute("href")).toBe("/api/runs/99/artifacts/bundle.zip");
+
+    // Re-rendering with no artifacts hides the bar completely.
+    artifactList = [];
+    await act(async () => {
+      root?.render(
+        <TaskRunPanel
+          taskId={42}
+          published
+          canTrigger
+          canCancel
+          viewRunId={99}
+          refreshToken={1}
+          onViewRun={() => {}}
+        />,
+      );
+    });
+    await flush(10);
+    expect(container?.querySelector('[data-testid="console-artifacts-bar"]')).toBeNull();
+  });
 });

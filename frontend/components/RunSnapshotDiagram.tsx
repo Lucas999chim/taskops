@@ -11,9 +11,9 @@ import {
   triggerChildRunId,
   type AttemptRef,
 } from "@/lib/attemptStatus";
-import { parseDefinition } from "@/lib/dagDefinition";
+import { parseDefinition, type OperatorConfig } from "@/lib/dagDefinition";
 import { formatInMacau } from "@/lib/runDisplay";
-import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
+import { edgeId, isLabeledBranchNode, labeledEdgeProps } from "@/lib/dagFlow";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
@@ -38,6 +38,7 @@ import { createContext, useContext, useMemo } from "react";
 type SnapshotNodeData = {
   label: string;
   operator: string;
+  config: OperatorConfig;
   operatorName: string;
   description: string | null;
   status: string | null;
@@ -134,11 +135,12 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
   const tone = snapshotTone(data.status);
   const statusLabel = snapshotStatusLabel(data.status);
   const duration = snapshotDuration(data.startedAt, data.finishedAt);
+  const labeledBranch = isLabeledBranchNode({ data });
   const className = [
     "operator-node",
     "snapshot-node",
     data.operator === "start" ? "is-start" : "",
-    data.operator === "branch" ? "is-branch" : "",
+    labeledBranch ? "is-branch" : "",
     missing ? "is-missing" : "",
     data.selected ? "is-selected" : "",
     tone ? "is-run" : "",
@@ -251,7 +253,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
             </Tag>
           ) : null}
         </div>
-        {data.operator === "branch" ? (
+        {labeledBranch ? (
           <>
             <span className="operator-node__port is-true" style={{ top: "36%" }}>
               true
@@ -421,7 +423,7 @@ function NodeHoverCard({
   );
 }
 
-function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeId: string | null) {
+export function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeId: string | null) {
   const parsed = parseDefinition(definition);
   const nodes: SnapshotNode[] = parsed.nodes.map((node) => {
     const attempt = attemptForNode(attempts, node.id);
@@ -438,6 +440,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
       data: {
         label: snapshotNodeLabel(node.operator, node.display_name),
         operator: node.operator,
+        config: node.config,
         operatorName,
         description: node.description?.trim() ? node.description.trim() : null,
         status: attempt?.status ?? null,

@@ -154,6 +154,23 @@ export function connectionPath(kind: ConnectionKind, id: number): string {
   }
 }
 
+export function draftTestPath(kind: ConnectionKind): string {
+  switch (kind) {
+    case "source":
+      return "/data-sources/test";
+    case "host":
+      return "/hosts/test";
+    case "http":
+      return "/http-connections/test";
+    case "smtp":
+      return "/smtp-connections/test";
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
 export function connectionLabel(kind: ConnectionKind): string {
   switch (kind) {
     case "source":

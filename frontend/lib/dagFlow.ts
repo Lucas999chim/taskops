@@ -149,7 +149,7 @@ export function nextNodeId(nodes: OperatorFlowNode[]): string {
  * labeled true/false source ports. sql_branch in node_id mode has one plain port.
  */
 export function isLabeledBranchNode(
-  node: Pick<OperatorFlowNode, "data"> | null | undefined,
+  node: { data: Pick<OperatorNodeData, "operator" | "config"> } | null | undefined,
 ): boolean {
   if (!node) return false;
   if (node.data.operator === "branch") return true;
