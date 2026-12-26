@@ -459,7 +459,7 @@ def test_csv_round_trip_from_sql_export_xcom_and_utf8_bom(client, pg_target):
     assert values == {
         "rows_imported": 3,
         "target_table": f"public.{target_table}",
-        "source_path": f"export-{export['id']}.csv",
+        "source_path": "export.csv",
     }
     messages = _messages(client, body["id"], imported["id"])
     assert "started file_import" in messages

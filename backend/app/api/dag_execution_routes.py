@@ -36,6 +36,7 @@ from app.services.access import (
     require_visible_task_perm,
 )
 from app.services.service_accounts import has_service_task_grant
+from app.services.system_settings import scheduler_maintenance
 from app.services.run_inputs import schema_payload
 from app.services.serialization import (
     strip_run_definition,
@@ -199,6 +200,12 @@ def trigger_dag_route(
         session.rollback()
     else:
         require_task_perm(session, actor, dag_id, "task.trigger")
+    maintenance = scheduler_maintenance(session)
+    if maintenance["paused"] and maintenance["block_manual_triggers"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Maintenance mode is active: manual triggers are temporarily disabled.",
+        )
     try:
         queued = trigger_dag(
             dag_id=dag_id,

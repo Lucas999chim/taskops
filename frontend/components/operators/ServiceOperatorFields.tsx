@@ -25,6 +25,7 @@ import {
   Field,
   FieldGrid,
   Fields,
+  InlineToggleField,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
 
@@ -198,8 +199,15 @@ export function HttpFields({
       <Block
         key="http-response"
         title="Response"
-        summary={config.expected_status?.trim() || "2xx"}
-        fieldNames={["expected_status"]}
+        summary={
+          [
+            config.expected_status?.trim() || "2xx",
+            config.allow_download === false ? "Hidden" : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        }
+        fieldNames={["expected_status", "allow_download"]}
       >
         <Fields readOnly={readOnly}>
           <Field
@@ -213,6 +221,13 @@ export function HttpFields({
               onChange={(event) => patch({ expected_status: event.target.value })}
             />
           </Field>
+          <InlineToggleField
+            label="Allow download"
+            fieldName="allow_download"
+            checked={config.allow_download !== false}
+            onChange={(checked) => patch({ allow_download: checked })}
+            hint="When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."
+          />
         </Fields>
       </Block>
     </>
@@ -594,7 +609,7 @@ export function SftpFields({
       key="sftp-connection"
       title="Connection & Paths"
       summary={summary}
-      fieldNames={["host", "direction", "local_path", "remote_path"]}
+      fieldNames={["host", "direction", "local_path", "remote_path", "allow_download"]}
     >
       <Fields readOnly={readOnly}>
         <FieldGrid>
@@ -648,6 +663,15 @@ export function SftpFields({
             onChange={(event) => patch({ remote_path: event.target.value })}
           />
         </Field>
+        {direction === "get" ? (
+          <InlineToggleField
+            label="Allow download"
+            fieldName="allow_download"
+            checked={config.allow_download !== false}
+            onChange={(checked) => patch({ allow_download: checked })}
+            hint="When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."
+          />
+        ) : null}
       </Fields>
     </Block>
   );

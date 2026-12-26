@@ -5,6 +5,7 @@ import gc
 import io
 import inspect
 import os
+import re
 import zipfile
 
 import psycopg
@@ -187,7 +188,7 @@ def test_csv_writes_one_quoted_file_with_a_bom(client, tmp_path, monkeypatch, pg
     assert any(message.startswith("running sql_export:") for message in messages)
     assert any(message.startswith("sql_export exited with code 0:") for message in messages)
     assert "acquired connection slot" in content
-    name = f"export-{attempt['id']}.csv"
+    name = "export.csv"
     values = _xcom(client, body["id"], attempt["id"])
     assert values["format"] == "csv"
     assert values["row_count"] == 3
@@ -223,7 +224,7 @@ def test_csv_utf8_has_no_bom(client, tmp_path, monkeypatch, pg_target):
     body = _run(client, dag_id)
     assert body["status"] == "success"
     attempt = _attempt(body)
-    name = f"export-{attempt['id']}.csv"
+    name = "export.csv"
     raw = (_directory(dag_id, body["id"]) / name).read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf")
     rows = list(csv.reader(io.StringIO(raw.decode("utf-8")), dialect=csv.excel))
@@ -249,7 +250,7 @@ def test_csv_with_no_rows_writes_no_file(client, tmp_path, monkeypatch, pg_targe
     assert any(message.startswith("sql_export exited with code 0:") for message in messages)
 
 
-def test_filename_prefix_is_joined_to_the_attempt_id(client, tmp_path, monkeypatch, pg_target):
+def test_filename_prefix_is_kept_without_attempt_id(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
     database = pg_target
     _source(client, database, "prefixed")
@@ -261,9 +262,51 @@ def test_filename_prefix_is_joined_to_the_attempt_id(client, tmp_path, monkeypat
     body = _run(client, dag_id)
     assert body["status"] == "success"
     attempt = _attempt(body)
-    name = f"orders-{attempt['id']}.csv"
+    name = "orders-.csv"
     assert [path.name for path in _files(dag_id, body["id"])] == [name]
     assert _xcom(client, body["id"], attempt["id"])["output_path"] == name
+
+
+def test_exact_filename_extension_dedup_and_allow_download_false(client, tmp_path, monkeypatch, pg_target):
+    _keep(monkeypatch)
+    database = pg_target
+    _source(client, database, "exact")
+    dag_id = _publish(
+        client,
+        "csv-exact",
+        [
+            _node(
+                _csv_config(
+                    "exact",
+                    "SELECT 42 AS n",
+                    filename="orders_{{ ds_nodash }}",
+                    allow_download=False,
+                ),
+                node_id="templated",
+            ),
+            _node(
+                _csv_config(
+                    "exact",
+                    "SELECT 9 AS n",
+                    filename="report.CSV",
+                ),
+                node_id="with_ext",
+            ),
+        ],
+    )
+    body = _run(client, dag_id)
+    assert body["status"] == "success", body
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    templated_name = _xcom(client, body["id"], by_node["templated"]["id"])["output_path"]
+    assert re.fullmatch(r"orders_\d{8}\.csv", templated_name), templated_name
+    assert _xcom(client, body["id"], by_node["with_ext"]["id"])["output_path"] == "report.CSV"
+
+    listed = client.get(f"/runs/{body['id']}/artifacts")
+    assert listed.status_code == 200, listed.text
+    assert [row["path"] for row in listed.json()["artifacts"]] == ["report.CSV"]
+    assert client.get(f"/runs/{body['id']}/artifacts/{templated_name}").status_code == 404
+    assert client.get(f"/runs/{body['id']}/artifacts/.taskops-artifact-policy.json").status_code == 404
+    assert client.get(f"/runs/{body['id']}/artifacts/report.CSV").status_code == 200
 
 
 def test_missing_sql_is_refused_and_writes_no_file(client, tmp_path, monkeypatch, pg_target):
@@ -391,7 +434,7 @@ def test_wide_integers_stay_text_in_csv_and_xlsx(client, tmp_path, monkeypatch, 
     body = _run(client, dag_id)
     assert body["status"] == "success"
     by_node = {row["node_id"]: row for row in body["attempts"]}
-    csv_name = f"export-{by_node['csv']['id']}.csv"
+    csv_name = "export.csv"
     csv_rows = list(
         csv.reader(
             io.StringIO((_directory(dag_id, body["id"]) / csv_name).read_text(encoding="utf-8-sig")),
@@ -399,7 +442,7 @@ def test_wide_integers_stay_text_in_csv_and_xlsx(client, tmp_path, monkeypatch, 
         )
     )
     assert csv_rows == [["big", "fit"], ["1000000000000000", "999999999999999"]]
-    sheet = _sheet_xml(_directory(dag_id, body["id"]) / f"export-{by_node['xlsx']['id']}.xlsx")
+    sheet = _sheet_xml(_directory(dag_id, body["id"]) / "export.xlsx")
     assert ">1000000000000000</t>" in sheet
     assert "<v>1000000000000000</v>" not in sheet
     assert "<v>999999999999999</v>" in sheet
@@ -453,7 +496,7 @@ def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch, pg_tar
     assert body["status"] == "success"
     by_node = {row["node_id"]: row for row in body["attempts"]}
     named = by_node["named"]
-    book_name = f"book-{named['id']}.xlsx"
+    book_name = "book-.xlsx"
     names, workbook, sheets = _workbook(_directory(dag_id, body["id"]) / book_name)
     assert "xl/sharedStrings.xml" not in names
     assert 'name="Orders"' in workbook
@@ -469,14 +512,14 @@ def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch, pg_tar
     assert values["row_count"] == 3
     assert values["sheets"] == '[{"name":"Orders","row_count":2},{"name":"Kept","row_count":1}]'
     blank = by_node["blank"]
-    _names, blank_book, _sheets = _workbook(_directory(dag_id, body["id"]) / f"export-{blank['id']}.xlsx")
+    _names, blank_book, _sheets = _workbook(_directory(dag_id, body["id"]) / "export.xlsx")
     assert 'name="Sheet1"' in blank_book
     empty = _xcom(client, body["id"], by_node["none"]["id"])
     assert empty == {"row_count": 0, "format": "xlsx", "sheets": "[]"}
     assert "output_path" not in empty
     assert "byte_size" not in empty
     published = {path.name for path in _files(dag_id, body["id"])}
-    assert f"export-{by_node['none']['id']}.xlsx" not in published
+    assert published == {"book-.xlsx", "export.xlsx"}
 
 
 def test_bad_sheet_names_fail_before_a_file(client, tmp_path, monkeypatch, pg_target):
@@ -551,7 +594,7 @@ def test_placeholders_expand_and_a_data_source_name_stays_literal(client, tmp_pa
     )
     assert body["status"] == "success"
     attempt = _attempt(body)
-    name = f"orders-{attempt['id']}.xlsx"
+    name = "orders-.xlsx"
     assert _xcom(client, body["id"], attempt["id"])["output_path"] == name
     names, workbook, sheets = _workbook(_directory(dag_id, body["id"]) / name)
     assert names
@@ -595,7 +638,7 @@ def test_datetimes_are_iso_text_and_rows_are_streamed(client, tmp_path, monkeypa
         )
     )
     assert outcome.status == "success"
-    csv_path = _directory(4, 8) / "export-41.csv"
+    csv_path = _directory(4, 8) / "export.csv"
     rows = list(csv.reader(io.StringIO(csv_path.read_text(encoding="utf-8-sig")), dialect=csv.excel))
     assert rows == [
         ["when_aware", "when_naive", "big"],
@@ -624,7 +667,7 @@ def test_datetimes_are_iso_text_and_rows_are_streamed(client, tmp_path, monkeypa
         )
     )
     assert outcome.status == "success"
-    sheet = _sheet_xml(_directory(4, 8) / "export-42.xlsx")
+    sheet = _sheet_xml(_directory(4, 8) / "export.xlsx")
     assert "2026-01-02T03:04:05+08:00" in sheet
     assert "2024-05-06T07:08:09" in sheet
     assert "2024-05-06T07:08:09Z" not in sheet
@@ -700,7 +743,7 @@ def test_rows_are_not_retained_or_loaded_at_once(client, tmp_path, monkeypatch):
     gc.collect()
     assert cursor.held < 1000
     assert Row.alive == 0
-    path = _directory(4, 8) / "export-43.csv"
+    path = _directory(4, 8) / "export.csv"
     assert sum(1 for _line in path.open(encoding="utf-8-sig")) == total + 1
 
 
@@ -882,7 +925,7 @@ def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, mo
     body = _run(client, dag_id)
     assert body["status"] == "success", body
     attempt = _attempt(body)
-    name = f"export-{attempt['id']}.csv"
+    name = "export.csv"
     raw = (_directory(dag_id, body["id"]) / name).read_bytes()
     rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig")), dialect=csv.excel))
     assert rows == [["v", "n"], ["a;b", "2"]]
@@ -927,7 +970,7 @@ def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path
     body = _run(client, accepted)
     assert body["status"] == "success", body
     attempt = _attempt(body)
-    name = f"export-{attempt['id']}.csv"
+    name = "export.csv"
     raw = (_directory(accepted, body["id"]) / name).read_bytes()
     assert list(csv.reader(io.StringIO(raw.decode("utf-8-sig")), dialect=csv.excel)) == [
         ["v"],

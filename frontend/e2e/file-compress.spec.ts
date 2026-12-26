@@ -145,7 +145,8 @@ test("File Compress palette, inspector, guide, SQL Export round-trip, and artifa
           data_source: sourceName,
           format: "csv",
           sql: `SELECT id, name FROM ${sourceTable} ORDER BY id`,
-          filename_prefix: "orders-",
+          filename: "orders_{{ ds_nodash }}",
+          allow_download: false,
         },
         pass_output_to_downstream: true,
         inputs: [],
@@ -227,7 +228,7 @@ test("File Compress palette, inspector, guide, SQL Export round-trip, and artifa
 
   const exportValues = await xcomValues(page, runId, attemptId(body, "export"));
   const exportPath = String(exportValues.output_path);
-  expect(exportPath).toMatch(/^orders-\d+\.csv$/);
+  expect(exportPath).toMatch(/^orders_\d{8}\.csv$/);
   const packValues = await xcomValues(page, runId, attemptId(body, "pack"));
   expect(packValues.output_path).toBe("archives/orders.zip");
   expect(packValues.file_count).toBe(1);
@@ -257,6 +258,20 @@ test("File Compress palette, inspector, guide, SQL Export round-trip, and artifa
   await expect(artifacts).toContainText("archives/orders.csv.gz");
   await expect(artifacts).toContainText(`unpacked/${exportPath}`);
   await expect(artifacts).toContainText("restored/orders.csv");
+  // Hidden CSV from allow_download=false must not appear in Artifacts list or be downloadable.
+  const artifactsResp = await page.request.get(`/api/runs/${runId}/artifacts`);
+  expect(artifactsResp.ok()).toBe(true);
+  const artifactPaths = ((await artifactsResp.json()) as { artifacts: { path: string }[] }).artifacts.map(
+    (item) => item.path,
+  );
+  expect(artifactPaths).not.toContain(exportPath);
+  expect(artifactPaths).toContain("archives/orders.zip");
+  const hiddenDownload = await page.request.get(`/api/runs/${runId}/artifacts/${exportPath}`);
+  expect(hiddenDownload.status()).toBe(404);
+  const manifestDownload = await page.request.get(
+    `/api/runs/${runId}/artifacts/.taskops-artifact-policy.json`,
+  );
+  expect(manifestDownload.status()).toBe(404);
 
   const zipApi = await page.request.get(`/api/runs/${runId}/artifacts/archives/orders.zip`);
   expect(zipApi.status(), await zipApi.text()).toBe(200);

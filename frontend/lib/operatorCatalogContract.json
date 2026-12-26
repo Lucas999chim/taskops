@@ -824,12 +824,23 @@
           "connection_kind": null,
           "default": null,
           "description": "",
-          "label": "Filename prefix",
-          "name": "filename_prefix",
+          "label": "Filename",
+          "name": "filename",
           "options": [],
           "required": false,
           "templateable": true,
           "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": true,
+          "description": "",
+          "label": "Allow download",
+          "name": "allow_download",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
         }
       ]
     },
@@ -1037,6 +1048,17 @@
           "required": false,
           "templateable": false,
           "type": "boolean"
+        },
+        {
+          "connection_kind": null,
+          "default": true,
+          "description": "",
+          "label": "Allow download",
+          "name": "allow_download",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
         }
       ]
     },
@@ -1132,6 +1154,17 @@
           "required": false,
           "templateable": true,
           "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": true,
+          "description": "",
+          "label": "Allow download",
+          "name": "allow_download",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
         }
       ]
     },
@@ -1326,6 +1359,17 @@
           "required": false,
           "templateable": true,
           "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": true,
+          "description": "",
+          "label": "Allow download",
+          "name": "allow_download",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
         }
       ]
     },

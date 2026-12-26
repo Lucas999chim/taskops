@@ -16,7 +16,12 @@ const session = vi.hoisted(() => ({
     team_admin_of?: number[];
     can_read_connections?: boolean;
     can_read_variables?: boolean;
-    scheduler_paused?: { paused: boolean; reason?: string; paused_at?: string | null };
+    scheduler_paused?: {
+      paused: boolean;
+      reason?: string;
+      paused_at?: string | null;
+      block_manual_triggers?: boolean;
+    };
   },
 }));
 
@@ -265,11 +270,31 @@ describe("AppShell change-password entry", () => {
     const banner = maintenanceBanner();
     expect(banner).not.toBeNull();
     expect(banner?.getAttribute("role")).toBe("status");
-    expect(banner?.textContent).toContain("Schedules paused for maintenance");
+    expect(banner?.textContent).toContain("Scheduled runs paused for maintenance");
     expect(banner?.textContent).toContain("DB upgrade");
     expect(banner?.className).toContain("bg-amber-50");
     expect(document.querySelector("header")).not.toBeNull();
     expect(document.querySelector("main")?.textContent).toBe("content");
+  });
+
+  it("shows when manual triggers are blocked during maintenance", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    session.me = {
+      username: "viewer",
+      role: "user",
+      auth_source: "local_user",
+      scheduler_paused: {
+        paused: true,
+        reason: "Schema freeze",
+        block_manual_triggers: true,
+      },
+    };
+    render();
+    await settle();
+
+    const banner = maintenanceBanner();
+    expect(banner?.textContent).toContain("Scheduled runs paused · Manual triggers blocked");
+    expect(banner?.textContent).toContain("Schema freeze");
   });
 
   it("omits the reason separator when the pause has no reason", async () => {
@@ -284,7 +309,7 @@ describe("AppShell change-password entry", () => {
     await settle();
 
     const banner = maintenanceBanner();
-    expect(banner?.textContent).toBe("Schedules paused for maintenance");
+    expect(banner?.textContent).toBe("Scheduled runs paused for maintenance");
     expect(banner?.textContent).not.toContain("·");
   });
 
@@ -300,7 +325,7 @@ describe("AppShell change-password entry", () => {
     await settle();
 
     expect(maintenanceBanner()).toBeNull();
-    expect(document.body.textContent).not.toContain("Schedules paused for maintenance");
+    expect(document.body.textContent).not.toContain("Scheduled runs paused for maintenance");
   });
 
   it("shows Variables navigation for team admins and task editors without Connections access", async () => {

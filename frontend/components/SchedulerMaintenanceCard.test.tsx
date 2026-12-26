@@ -84,6 +84,12 @@ describe("SchedulerMaintenanceCard", () => {
     return document.querySelector<HTMLInputElement>('input[aria-label="Maintenance reason"]');
   }
 
+  function blockManualCheckbox() {
+    return document.querySelector<HTMLInputElement>(
+      'input[aria-label="Also block manual triggers"]',
+    );
+  }
+
   function skipCheckbox() {
     return document.querySelector<HTMLInputElement>(
       'input[aria-label="Skip missed schedules on resume"]',
@@ -111,30 +117,86 @@ describe("SchedulerMaintenanceCard", () => {
     expect(reasonInput()).not.toBeNull();
 
     act(() => setInputValue(reasonInput()!, "  DB upgrade  "));
-    act(() => findButton("Pause all schedules").click());
+    expect(blockManualCheckbox()?.checked).toBe(false);
+    act(() => findButton("Pause scheduled runs").click());
 
     // Opening the confirmation dialog does not call the API yet.
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain("Pause all schedules?");
+    expect(dialog?.textContent).toContain("Pause scheduled runs?");
     expect(dialog?.textContent).toContain("DB upgrade");
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
 
-    act(() => findButton("Pause schedules").click());
+    act(() => {
+      const buttons = Array.from(dialog!.querySelectorAll("button"));
+      const ok = buttons.find((item) => item.textContent?.trim() === "Pause scheduled runs");
+      ok!.click();
+    });
     await settle();
 
     expect(apiFetchMock).toHaveBeenCalledTimes(2);
     const [path, init] = apiFetchMock.mock.calls[1];
     expect(path).toBe("/admin/settings/scheduler");
     expect(init?.method).toBe("PUT");
-    expect(JSON.parse(String(init?.body))).toEqual({ paused: true, reason: "DB upgrade" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      paused: true,
+      reason: "DB upgrade",
+      block_manual_triggers: false,
+    });
 
     expect(statusText()).toBe("Paused");
     const details = document.querySelector('[data-testid="scheduler-maintenance-details"]');
+    expect(details?.textContent).toContain("Manual triggers: Allowed");
     expect(details?.textContent).toContain("DB upgrade");
     expect(details?.textContent).toContain("local-admin");
     expect(skipCheckbox()?.checked).toBe(true);
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends block_manual_triggers=true when checked", async () => {
+    apiFetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          paused: false,
+          reason: "",
+          paused_by: null,
+          paused_at: null,
+          block_manual_triggers: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          paused: true,
+          reason: "Full freeze",
+          paused_by: "local-admin",
+          paused_at: "2026-10-15T08:00:00",
+          block_manual_triggers: true,
+        }),
+      );
+    render();
+    await settle();
+
+    act(() => setInputValue(reasonInput()!, "Full freeze"));
+    act(() => blockManualCheckbox()!.click());
+    expect(blockManualCheckbox()?.checked).toBe(true);
+    act(() => findButton("Pause scheduled runs").click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Manual triggers will also be blocked");
+    act(() => {
+      const buttons = Array.from(dialog!.querySelectorAll("button"));
+      const ok = buttons.find((item) => item.textContent?.trim() === "Pause scheduled runs");
+      ok!.click();
+    });
+    await settle();
+
+    const [, init] = apiFetchMock.mock.calls[1];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      paused: true,
+      reason: "Full freeze",
+      block_manual_triggers: true,
+    });
+    const details = document.querySelector('[data-testid="scheduler-maintenance-details"]');
+    expect(details?.textContent).toContain("Manual triggers: Blocked");
   });
 
   it("resumes with skip missed schedules unchecked when the admin unticks it", async () => {
@@ -211,7 +273,7 @@ describe("SchedulerMaintenanceCard", () => {
     await settle();
 
     expect(document.body.textContent).toContain("forbidden");
-    expect(findButton("Pause all schedules").disabled).toBe(true);
+    expect(findButton("Pause scheduled runs").disabled).toBe(true);
     expect(findButton("Retry")).toBeTruthy();
   });
 });

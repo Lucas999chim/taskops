@@ -299,7 +299,7 @@ def test_file_body_is_the_upstream_file(client, tmp_path, monkeypatch, pg_target
     assert body["status"] == "success"
     export = _attempt(body, "export")
     call = _attempt(body, "call")
-    source = _directory(dag_id, body["id"]) / f"export-{export['id']}.csv"
+    source = _directory(dag_id, body["id"]) / "export.csv"
     assert seen[0]["path"] == "/upload"
     assert seen[0]["body"] == source.read_bytes()
     assert b"payload-line" in seen[0]["body"]
