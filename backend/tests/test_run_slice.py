@@ -147,7 +147,10 @@ def test_running_holder_still_conflicts_and_claim_is_not_a_rejection(client):
     assert conflict.status_code == 409
     assert conflict.json()["detail"]["holder"]["status"] == "running"
     actions = [row["action"] for row in client.get("/audits").json()["items"]]
-    assert actions == ["trigger_rejected", "trigger"]
+    assert [action for action in actions if action in {"trigger_rejected", "trigger"}] == [
+        "trigger_rejected",
+        "trigger",
+    ]
 
 
 def test_concurrency_allows_n_formal_runs_and_rejects_the_next(client):
@@ -359,14 +362,14 @@ def test_audit_append_only(client):
     dag_id = _dag(client, "audited")
     assert _trigger(client, dag_id).status_code == 201
     with get_session_factory()() as session:
-        row = session.scalars(select(Audit)).one()
+        row = session.scalars(select(Audit).where(Audit.action == "trigger")).one()
         row.actor = "mutated"
         try:
             session.flush()
             raise AssertionError("update should fail")
         except AuditAppendOnlyError:
             session.rollback()
-        row = session.scalars(select(Audit)).one()
+        row = session.scalars(select(Audit).where(Audit.action == "trigger")).one()
         assert row.actor == "local-admin"
         session.delete(row)
         try:
@@ -384,7 +387,10 @@ def test_audit_append_only(client):
             session.execute(text("DELETE FROM audits"))
             session.commit()
     with get_session_factory()() as session:
-        assert session.scalars(select(Audit)).one().actor == "local-admin"
+        assert (
+            session.scalars(select(Audit).where(Audit.action == "trigger")).one().actor
+            == "local-admin"
+        )
 
 
 def test_clear_policy_refuses_queued_and_running_and_requires_exact_text(client):

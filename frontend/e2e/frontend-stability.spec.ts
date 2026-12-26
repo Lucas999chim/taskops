@@ -38,8 +38,12 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
   await createFolder(page, slowName);
   await createFolder(page, fastName);
 
-  await page.goto("/audit");
-  await expect(page.getByRole("heading", { name: "Audit" })).toBeVisible();
+  await page.goto("/admin?tab=audit");
+  await expect(page.getByRole("tab", { name: "Audit Log" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("heading", { name: "Audit", exact: true })).toHaveCount(0);
   const search = page.getByLabel("Search audit entries");
   await search.fill(slowName);
   const table = page.locator("table").first();

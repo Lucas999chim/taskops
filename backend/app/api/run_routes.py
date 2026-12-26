@@ -527,7 +527,7 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
         forbid_run_mutate(actor, run)
     else:
         require_task_perm(session, actor, run.dag_id, "task.cancel")
-    payload = _transition(session, run_id, RunStatus.CANCELLED)
+    payload = _transition(session, run_id, RunStatus.CANCELLED, actor=actor.username)
     if actor.service_account_id is not None:
         strip_run_definition(payload)
     return payload
@@ -583,8 +583,8 @@ def complete_run(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "complete_run")
-    return _transition(session, run_id, RunStatus(body.status))
+    actor = require(request, "complete_run")
+    return _transition(session, run_id, RunStatus(body.status), actor=actor.username)
 
 
 @router.post(

@@ -8,6 +8,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import require, require_session
 from app.database import get_db
 from app.schemas import ServiceAccountCreate, ServiceAccountUpdate
+from app.services.audit_log import (
+    SERVICE_ACCOUNT_CREATED,
+    SERVICE_ACCOUNT_DELETED,
+    SERVICE_ACCOUNT_SECRET_CREATED,
+    SERVICE_ACCOUNT_SECRET_REVOKED,
+    SERVICE_ACCOUNT_UPDATED,
+    append_audit,
+)
 from app.services.service_accounts import (
     ServiceAccountRejected,
     create_service_account,
@@ -28,9 +36,22 @@ def create_account(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "manage_roles")
+    actor = require(request, "manage_roles")
     payload = _call(
         lambda: create_service_account(session, name=body.name, dag_ids=body.dag_ids)
+    )
+    append_audit(
+        session,
+        actor=actor.username,
+        action=SERVICE_ACCOUNT_CREATED,
+        resource_type="service_account",
+        resource_id=str(payload["id"]),
+        detail={
+            "account_id": payload["id"],
+            "name": payload["name"],
+            "client_id": payload["client_id"],
+            "dag_ids": [task["id"] for task in payload["tasks"]],
+        },
     )
     # The client secret is usable immediately, so commit before returning it.
     session.commit()
@@ -60,7 +81,7 @@ def patch_account(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "manage_roles")
+    actor = require(request, "manage_roles")
     fields = body.model_fields_set
     payload = _call(
         lambda: update_service_account(
@@ -70,6 +91,20 @@ def patch_account(
             enabled=body.enabled if "enabled" in fields else None,
             dag_ids=body.dag_ids if "dag_ids" in fields else None,
         )
+    )
+    append_audit(
+        session,
+        actor=actor.username,
+        action=SERVICE_ACCOUNT_UPDATED,
+        resource_type="service_account",
+        resource_id=str(account_id),
+        detail={
+            "account_id": account_id,
+            "name": payload["name"],
+            "enabled": payload["enabled"],
+            "dag_ids": [task["id"] for task in payload["tasks"]],
+            "changed_fields": sorted(fields),
+        },
     )
     # The next GET must already see the new grants; commit before returning.
     session.commit()
@@ -82,8 +117,17 @@ def create_secret(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "manage_roles")
+    actor = require(request, "manage_roles")
     payload = _call(lambda: mint_secret(session, account_id))
+    secret_id = payload["secrets"][-1]["id"]
+    append_audit(
+        session,
+        actor=actor.username,
+        action=SERVICE_ACCOUNT_SECRET_CREATED,
+        resource_type="service_account",
+        resource_id=str(account_id),
+        detail={"account_id": account_id, "secret_id": secret_id},
+    )
     # The new secret is usable immediately, so commit before returning it.
     session.commit()
     return payload
@@ -96,8 +140,18 @@ def revoke_account_secret(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "manage_roles")
-    return _call(lambda: revoke_secret(session, account_id, secret_id))
+    actor = require(request, "manage_roles")
+    payload = _call(lambda: revoke_secret(session, account_id, secret_id))
+    append_audit(
+        session,
+        actor=actor.username,
+        action=SERVICE_ACCOUNT_SECRET_REVOKED,
+        resource_type="service_account",
+        resource_id=str(account_id),
+        detail={"account_id": account_id, "secret_id": secret_id},
+    )
+    session.commit()
+    return payload
 
 
 @router.delete("/service-accounts/{account_id}", status_code=204)
@@ -106,8 +160,22 @@ def remove_account(
     request: Request,
     session: Session = Depends(get_db),
 ) -> Response:
-    require(request, "manage_roles")
+    actor = require(request, "manage_roles")
+    snapshot = _call(lambda: get_service_account(session, account_id))
     _call(lambda: delete_service_account(session, account_id))
+    append_audit(
+        session,
+        actor=actor.username,
+        action=SERVICE_ACCOUNT_DELETED,
+        resource_type="service_account",
+        resource_id=str(account_id),
+        detail={
+            "account_id": account_id,
+            "name": snapshot["name"],
+            "client_id": snapshot["client_id"],
+        },
+    )
+    session.commit()
     return Response(status_code=204)
 
 

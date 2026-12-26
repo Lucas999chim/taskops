@@ -58,7 +58,7 @@ type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
-  /** Audit stays out of the top bar; admins reach it from Admin and ⌘K. */
+  /** Audit Log stays out of the top bar; admins reach it from Admin and ⌘K. */
   primary?: boolean;
 };
 
@@ -68,7 +68,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/runs", label: "Runs", icon: Play },
   { href: "/connections", label: "Connections", icon: Cable },
   { href: "/variables", label: "Variables", icon: VariableIcon },
-  { href: "/audit", label: "Audit", icon: ScrollText, primary: false },
+  { href: "/admin?tab=audit", label: "Audit Log", icon: ScrollText, primary: false },
   { href: "/admin", label: "Admin", icon: Settings },
 ];
 
@@ -98,7 +98,7 @@ function visible(
     return canReadVariables(me as SessionUser);
   }
   if (href === "/admin") return isGlobalAdmin(me as never) || managesAnyTeam(me as never);
-  if (href === "/audit") return isGlobalAdmin(me as never);
+  if (href === "/admin?tab=audit") return isGlobalAdmin(me as never);
   return true;
 }
 
