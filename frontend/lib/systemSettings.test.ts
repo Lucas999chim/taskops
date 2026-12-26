@@ -4,7 +4,9 @@ import {
   boundedSchedulerReason,
   examplesToggleMessage,
   formatPausedAt,
+  oracleDriverModeLabel,
   readExamplesSetting,
+  readOracleDriverMode,
   readSchedulerMaintenance,
   schedulerMaintenanceMessage,
   SCHEDULER_REASON_MAX_CHARS,
@@ -82,5 +84,20 @@ describe("scheduler maintenance helpers", () => {
     expect(formatPausedAt("2026-10-15T16:00:00+08:00")).toBe(expected);
     expect(formatPausedAt(null)).toBe("");
     expect(formatPausedAt("not-a-date")).toBe("not-a-date");
+  });
+});
+
+describe("oracle driver mode helpers", () => {
+  it("accepts only thin or thick from the system health payload", () => {
+    expect(readOracleDriverMode({ oracle_driver_mode: "thin" })).toBe("thin");
+    expect(readOracleDriverMode({ oracle_driver_mode: "thick" })).toBe("thick");
+    expect(readOracleDriverMode({ oracle_driver_mode: "other" })).toBeNull();
+    expect(readOracleDriverMode({})).toBeNull();
+    expect(readOracleDriverMode(null)).toBeNull();
+  });
+
+  it("formats display labels for thin and thick modes", () => {
+    expect(oracleDriverModeLabel("thin")).toBe("Thin");
+    expect(oracleDriverModeLabel("thick")).toBe("Thick");
   });
 });

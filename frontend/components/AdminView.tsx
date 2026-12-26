@@ -11,7 +11,7 @@ import { BrandIconCard } from "@/components/BrandIconCard";
 import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
 import { WorkspaceIdentityCard } from "@/components/WorkspaceIdentityCard";
 import { Forbidden } from "@/components/Forbidden";
-import { HealthProbe } from "@/components/HealthProbe";
+import { HealthProbe, OracleDriverStatus } from "@/components/HealthProbe";
 import { ListPager } from "@/components/ListPager";
 import { ListSearch } from "@/components/ListSearch";
 import { SchedulerMaintenanceCard } from "@/components/SchedulerMaintenanceCard";
@@ -239,8 +239,9 @@ export function AdminView() {
               <div className="flex flex-col gap-4">
                 <SchedulerMaintenanceCard />
                 <Section title="API health" description="A live request from this browser through the BFF.">
-                  <div className="p-4">
+                  <div className="flex flex-col gap-3 p-4">
                     <HealthProbe />
+                    <OracleDriverStatus />
                   </div>
                 </Section>
               </div>

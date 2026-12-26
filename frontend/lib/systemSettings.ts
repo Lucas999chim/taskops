@@ -60,3 +60,15 @@ export function formatPausedAt(value: string | null | undefined): string {
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleString("en-US", { hour12: false });
 }
+
+export type OracleDriverMode = "thin" | "thick";
+
+export function readOracleDriverMode(body: unknown): OracleDriverMode | null {
+  if (!body || typeof body !== "object") return null;
+  const value = (body as { oracle_driver_mode?: unknown }).oracle_driver_mode;
+  return value === "thin" || value === "thick" ? value : null;
+}
+
+export function oracleDriverModeLabel(mode: OracleDriverMode): string {
+  return mode === "thick" ? "Thick" : "Thin";
+}

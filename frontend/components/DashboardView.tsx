@@ -119,6 +119,7 @@ type SystemHealth = {
   stale_after_seconds: number;
   node_stall_after_seconds: number;
   stale_runs: number;
+  oracle_driver_mode?: "thin" | "thick";
 };
 
 type DashboardPayload = {
@@ -950,6 +951,12 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
               : "—"
           }
         />
+        {health.oracle_driver_mode ? (
+          <Metric
+            label="Oracle driver"
+            value={health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
+          />
+        ) : null}
       </dl>
       <div className="border-t border-border px-4 py-2.5 text-[11px] text-fg-muted">
         {health.stale_runs > 0 ? (

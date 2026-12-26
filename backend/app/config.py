@@ -232,6 +232,10 @@ class Settings(BaseSettings):
     ldap_group_attribute: str = "memberOf"
     ldap_bind_dn: str = ""
     ldap_bind_password: str = ""
+    # Optional Oracle Instant Client paths for Thick mode (required for legacy
+    # Oracle 11g / <12.1 servers). Empty keeps python-oracledb in Thin mode.
+    oracle_client_lib_dir: str = ""
+    oracle_client_config_dir: str = ""
 
     @model_validator(mode="after")
     def validate_node_concurrency(self) -> "Settings":

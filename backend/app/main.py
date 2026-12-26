@@ -26,6 +26,7 @@ from app.services.auth import bootstrap_local_admin
 from app.services.builtin_examples import seed_builtin_examples
 from app.services.heartbeat import recover_stale_runs
 from app.services.session_retention import maybe_purge_expired_sessions
+from app.services.sql_driver import init_oracle_thick_mode_if_configured
 
 logger = logging.getLogger("task_orchestrator.api")
 
@@ -37,6 +38,7 @@ async def lifespan(_app: FastAPI):
     # before touching the database or serving any request.
     validate_secret_key(settings)
     log_insecure_cors_warning(settings)
+    init_oracle_thick_mode_if_configured(settings)
     init_db()
     bootstrap_local_admin()
     bootstrap_rbac()

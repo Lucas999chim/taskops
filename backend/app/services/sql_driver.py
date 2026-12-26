@@ -1,7 +1,8 @@
 """Choose a Python DB-API driver from a data source driver and JDBC URL.
 
 Supported drivers are MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle
-(python-oracledb, thin mode). An empty driver is inferred from the JDBC
+(python-oracledb, Thin mode by default or optional Thick mode via
+``ORACLE_CLIENT_LIB_DIR``). An empty driver is inferred from the JDBC
 subprotocol.
 
 ``extra`` keys that each driver applies are documented in
@@ -11,16 +12,29 @@ and any other key are stored and not sent to the driver.
 
 from __future__ import annotations
 
+import logging
 import ssl
+import threading
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
 import oracledb
 import psycopg
 import pymysql
 
+from app.config import get_settings
 from app.services.connection_extra import sql_connect_timeout, sql_ssl_enabled
+
+logger = logging.getLogger("task_orchestrator.sql_driver")
+
+_oracle_init_lock = threading.Lock()
+_ORACLE_THICK_MODE_HINT = (
+    "Oracle server version is not supported by python-oracledb in thin mode "
+    "(Oracle 11g / <12.1 requires Thick mode). Mount Oracle Instant Client "
+    "and set ORACLE_CLIENT_LIB_DIR, then restart the api and worker."
+)
 
 _CHOICES = "Choose MySQL, PostgreSQL, or Oracle."
 _MYSQL_EXAMPLE = "jdbc:mysql://host[:port]/database"
@@ -337,6 +351,74 @@ def _open_postgresql(
     return psycopg.connect(**kwargs)
 
 
+def get_oracle_driver_mode() -> Literal["thin", "thick"]:
+    """Return the active python-oracledb mode without initializing Thick mode."""
+    return "thin" if oracledb.is_thin_mode() else "thick"
+
+
+def _is_already_initialized_error(exc: BaseException) -> bool:
+    return "DPY-2017" in str(exc)
+
+
+def _is_thin_unsupported_server_error(exc: BaseException) -> bool:
+    return "DPY-3010" in str(exc)
+
+
+def init_oracle_thick_mode_if_configured(
+    settings: Any | None = None,
+) -> Literal["thin", "thick"]:
+    """Idempotently initialize python-oracledb Thick mode when configured.
+
+    When ``ORACLE_CLIENT_LIB_DIR`` is empty or whitespace, Thin mode is kept.
+    Safe to call at API startup, worker startup, and lazily before opening an
+    Oracle connection.
+    """
+    cfg = get_settings() if settings is None else settings
+    lib_dir = str(getattr(cfg, "oracle_client_lib_dir", "") or "").strip()
+    config_dir = str(getattr(cfg, "oracle_client_config_dir", "") or "").strip()
+    if not lib_dir:
+        return get_oracle_driver_mode()
+
+    with _oracle_init_lock:
+        if not oracledb.is_thin_mode():
+            return "thick"
+        if not Path(lib_dir).is_dir():
+            message = (
+                f"Oracle Instant Client directory not found: {lib_dir}. "
+                "Verify ORACLE_CLIENT_LIB_DIR points to a mounted Instant Client directory."
+            )
+            logger.error(message)
+            raise SqlDriverError(message)
+        if config_dir and not Path(config_dir).is_dir():
+            message = (
+                f"Oracle client config directory not found: {config_dir}. "
+                "Verify ORACLE_CLIENT_CONFIG_DIR points to a mounted directory."
+            )
+            logger.error(message)
+            raise SqlDriverError(message)
+        try:
+            oracledb.init_oracle_client(
+                lib_dir=lib_dir,
+                config_dir=config_dir or None,
+            )
+        except Exception as exc:
+            if _is_already_initialized_error(exc) or not oracledb.is_thin_mode():
+                return "thick"
+            safe_detail = _safe_connect_message(exc, None)
+            message = (
+                f"Failed to initialize Oracle Thick mode from {lib_dir}: {safe_detail}. "
+                "Verify Instant Client matches container architecture and libaio1 is installed."
+            )
+            logger.error(message)
+            raise SqlDriverError(message) from None
+        logger.info(
+            "Oracle Thick mode enabled (lib_dir=%s%s)",
+            lib_dir,
+            f", config_dir={config_dir}" if config_dir else "",
+        )
+        return "thick"
+
+
 def _open_oracle(
     target: SqlTarget,
     *,
@@ -345,12 +427,37 @@ def _open_oracle(
     extra: object,
 ) -> Any:
     # proxy, proxy_jump, and wallet paths stay in extra. The stored proxy
-    # string is not oracledb ``https_proxy``. Thin mode gets a host, port,
-    # service or SID, and an optional default TLS context.
+    # string is not oracledb ``https_proxy``. Thick mode must not receive
+    # ``ssl_context`` (Thin-only, raises DPY-3001); it uses ConnectParams
+    # with protocol="tcps" instead.
+    mode = init_oracle_thick_mode_if_configured()
+    timeout = float(sql_connect_timeout(extra))
+    ssl_enabled = sql_ssl_enabled(extra) is True
+    if mode == "thick":
+        params_kwargs: dict[str, Any] = {
+            "host": target.host,
+            "port": target.port,
+            "tcp_connect_timeout": timeout,
+        }
+        if target.service_name is not None:
+            params_kwargs["service_name"] = target.service_name
+        if target.sid is not None:
+            params_kwargs["sid"] = target.sid
+        if ssl_enabled:
+            params_kwargs["protocol"] = "tcps"
+        connect_kwargs: dict[str, Any] = {
+            "params": oracledb.ConnectParams(**params_kwargs),
+        }
+        if username is not None:
+            connect_kwargs["user"] = username
+        if password is not None:
+            connect_kwargs["password"] = password
+        return oracledb.connect(**connect_kwargs)
+
     kwargs: dict[str, Any] = {
         "host": target.host,
         "port": target.port,
-        "tcp_connect_timeout": float(sql_connect_timeout(extra)),
+        "tcp_connect_timeout": timeout,
     }
     if target.service_name is not None:
         kwargs["service_name"] = target.service_name
@@ -360,7 +467,7 @@ def _open_oracle(
         kwargs["user"] = username
     if password is not None:
         kwargs["password"] = password
-    if sql_ssl_enabled(extra) is True:
+    if ssl_enabled:
         kwargs["ssl_context"] = ssl.create_default_context()
     return oracledb.connect(**kwargs)
 
@@ -439,6 +546,8 @@ def apply_statement_timeout(
 
 
 def _safe_connect_message(exc: BaseException, secret: str | None) -> str:
+    if _is_thin_unsupported_server_error(exc) and get_oracle_driver_mode() == "thin":
+        return f"DPY-3010: {_ORACLE_THICK_MODE_HINT}"
     text = str(exc).strip() or exc.__class__.__name__
     if secret:
         text = text.replace(secret, "***")
