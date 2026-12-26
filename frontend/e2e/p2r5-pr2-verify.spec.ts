@@ -109,12 +109,27 @@ test("P2R5-PR2 full AC verification in Light & Dark modes", async ({ page }) => 
 
     // 1. Zoom-out disabled at 35%.
     const zoomOut = page.getByRole("button", { name: "Zoom out", exact: true });
-    for (let i = 0; i < 15; i += 1) {
-      if (await zoomOut.isDisabled()) break;
-      await zoomOut.click();
-    }
+    const resetZoom = page.getByRole("button", { name: "Reset zoom to 100%", exact: true });
+    await expect
+      .poll(
+        async () => {
+          if (await zoomOut.isDisabled()) return true;
+          try {
+            await zoomOut.click({ timeout: 1_000 });
+          } catch (error) {
+            // React Flow animates zoomOut over 150ms, so the button can disable mid-click.
+            if (await zoomOut.isDisabled()) return true;
+            throw error;
+          }
+          return await zoomOut.isDisabled();
+        },
+        { timeout: 10_000, intervals: [200] },
+      )
+      .toBe(true);
     await expect(zoomOut).toBeDisabled();
-    await page.getByRole("button", { name: "Reset zoom to 100%", exact: true }).click();
+    await expect(resetZoom).toHaveText("35%");
+    await resetZoom.click();
+    await expect(resetZoom).toHaveText("100%");
 
     // 2. Start node comma typing & Config tab red dot.
     await page.locator('[data-id="start"]').click();
