@@ -11,6 +11,14 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
+async function deleteDagBestEffort(page: Page, id: number | null) {
+  if (id === null) return;
+  const response = await page.request.delete(`/api/dags/${id}`).catch(() => null);
+  if (response && !response.ok() && response.status() !== 404) {
+    console.warn(`Cleanup delete failed for DAG ${id}: ${response.status()}`);
+  }
+}
+
 test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, and Example 12 node card", async ({
   page,
 }) => {
@@ -18,174 +26,181 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
 
-  const targetCreated = await page.request.post("/api/dags", {
-    data: { name: `E2E W5-PR2 target task ${Date.now()}`, concurrency: 1 },
-  });
-  expect(targetCreated.status()).toBe(201);
-  const targetDagId = (await targetCreated.json()).id as number;
+  let targetDagId: number | null = null;
+  let dagId: number | null = null;
+  try {
+    const targetCreated = await page.request.post("/api/dags", {
+      data: { name: `E2E W5-PR2 target task ${Date.now()}`, concurrency: 1 },
+    });
+    expect(targetCreated.status()).toBe(201);
+    targetDagId = (await targetCreated.json()).id as number;
 
-  const created = await page.request.post("/api/dags", {
-    data: { name: `E2E W5-PR2 inspector UX ${Date.now()}`, concurrency: 1 },
-  });
-  expect(created.status()).toBe(201);
-  const dagId = (await created.json()).id as number;
-  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
-    data: {
-      definition: {
-        nodes: [
-          {
-            id: "start",
-            display_name: "Start",
-            operator: "start",
-            config: {},
-            pass_output_to_downstream: false,
-            inputs: [],
-            position: { x: 40, y: 160 },
-          },
-          {
-            id: "trigger-child",
-            display_name: "Trigger child task",
-            operator: "trigger_task",
-            config: {
-              target_dag_id: String(targetDagId),
-              wait_for_completion: false,
+    const created = await page.request.post("/api/dags", {
+      data: { name: `E2E W5-PR2 inspector UX ${Date.now()}`, concurrency: 1 },
+    });
+    expect(created.status()).toBe(201);
+    dagId = (await created.json()).id as number;
+    const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+      data: {
+        definition: {
+          nodes: [
+            {
+              id: "start",
+              display_name: "Start",
+              operator: "start",
+              config: {},
+              pass_output_to_downstream: false,
+              inputs: [],
+              position: { x: 40, y: 160 },
             },
-            pass_output_to_downstream: true,
-            inputs: [],
-            position: { x: 300, y: 160 },
-          },
-          {
-            id: "worker",
-            display_name: "Worker bash",
-            operator: "bash",
-            config: {
-              command: "echo ok",
+            {
+              id: "trigger-child",
+              display_name: "Trigger child task",
+              operator: "trigger_task",
+              config: {
+                target_dag_id: String(targetDagId),
+                wait_for_completion: false,
+              },
+              pass_output_to_downstream: true,
+              inputs: [],
+              position: { x: 300, y: 160 },
             },
-            pass_output_to_downstream: false,
-            inputs: [],
-            position: { x: 600, y: 160 },
-          },
-        ],
-        edges: [
-          { source: "start", target: "trigger-child" },
-          { source: "trigger-child", target: "worker" },
-        ],
-        variables: [],
+            {
+              id: "worker",
+              display_name: "Worker bash",
+              operator: "bash",
+              config: {
+                command: "echo ok",
+              },
+              pass_output_to_downstream: false,
+              inputs: [],
+              position: { x: 600, y: 160 },
+            },
+          ],
+          edges: [
+            { source: "start", target: "trigger-child" },
+            { source: "trigger-child", target: "worker" },
+          ],
+          variables: [],
+        },
       },
-    },
-  });
-  expect(draft.status()).toBe(200);
+    });
+    expect(draft.status()).toBe(200);
 
-  await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+    await page.goto(`/tasks/${dagId}/design`);
+    await expect(page.locator(".react-flow__node")).toHaveCount(3);
 
-  // AC 4: Trigger Task node card reads cleanly without "fire and for..." cutoff.
-  const triggerNodeType = page
-    .getByTestId("operator-node-trigger-child")
-    .locator(".operator-node__type");
-  await expect(triggerNodeType).toHaveText(`Trigger Task · Task ${targetDagId} · async`);
-  await expect(triggerNodeType).not.toContainText("fire and forget");
-  const triggerBox = await page.getByTestId("operator-node-trigger-child").boundingBox();
-  expect(triggerBox?.width ?? 0).toBeLessThanOrEqual(265);
+    // AC 4: Trigger Task node card reads cleanly without "fire and for..." cutoff.
+    const triggerNodeType = page
+      .getByTestId("operator-node-trigger-child")
+      .locator(".operator-node__type");
+    await expect(triggerNodeType).toHaveText(`Trigger Task · Task ${targetDagId} · async`);
+    await expect(triggerNodeType).not.toContainText("fire and forget");
+    const triggerBox = await page.getByTestId("operator-node-trigger-child").boundingBox();
+    expect(triggerBox?.width ?? 0).toBeLessThanOrEqual(265);
 
-  // AC 1 + AC 3: Trigger rule lives inside Identity with a collapsed summary, and dropdown stays inside viewport with full text.
-  await page.getByTestId("operator-node-worker").click();
-  const inspector = page.locator("#design-inspector");
-  const identityBlock = inspector
-    .locator("section.inspector-block")
-    .filter({ hasText: "Identity" });
-  await expect(identityBlock).toHaveAttribute("data-expanded", "true");
-  await identityBlock.getByRole("button", { name: "Identity" }).click();
-  await expect(identityBlock).toHaveAttribute("data-expanded", "false");
-  await expect(identityBlock.getByTestId("inspector-block-summary")).toContainText("Worker bash");
-  await identityBlock.getByRole("button", { name: "Identity" }).click();
-  await expect(identityBlock).toHaveAttribute("data-expanded", "true");
+    // AC 1 + AC 3: Trigger rule lives inside Identity with a collapsed summary, and dropdown stays inside viewport with full text.
+    await page.getByTestId("operator-node-worker").click();
+    const inspector = page.locator("#design-inspector");
+    const identityBlock = inspector
+      .locator("section.inspector-block")
+      .filter({ hasText: "Identity" });
+    await expect(identityBlock).toHaveAttribute("data-expanded", "true");
+    await identityBlock.getByRole("button", { name: "Identity" }).click();
+    await expect(identityBlock).toHaveAttribute("data-expanded", "false");
+    await expect(identityBlock.getByTestId("inspector-block-summary")).toContainText("Worker bash");
+    await identityBlock.getByRole("button", { name: "Identity" }).click();
+    await expect(identityBlock).toHaveAttribute("data-expanded", "true");
 
-  const triggerSelect = inspector.getByRole("combobox", { name: "Trigger rule" });
-  await triggerSelect.click();
-  const listbox = page.getByRole("listbox");
-  await expect(listbox).toBeVisible();
-  const joinOption = page.getByRole("option", {
-    name: "None failed, at least one succeeded (branch join)",
-    exact: true,
-  });
-  await expect(joinOption).toBeVisible();
-  await expect(joinOption).toHaveAttribute(
-    "title",
-    "None failed, at least one succeeded (branch join)",
-  );
-  const listboxBox = await listbox.boundingBox();
-  expect(listboxBox).not.toBeNull();
-  if (listboxBox) {
-    expect(listboxBox.x).toBeGreaterThanOrEqual(8);
-    expect(listboxBox.x + listboxBox.width).toBeLessThanOrEqual(1440 - 7);
+    const triggerSelect = inspector.getByRole("combobox", { name: "Trigger rule" });
+    await triggerSelect.click();
+    const listbox = page.getByRole("listbox");
+    await expect(listbox).toBeVisible();
+    const joinOption = page.getByRole("option", {
+      name: "None failed, at least one succeeded (branch join)",
+      exact: true,
+    });
+    await expect(joinOption).toBeVisible();
+    await expect(joinOption).toHaveAttribute(
+      "title",
+      "None failed, at least one succeeded (branch join)",
+    );
+    const listboxBox = await listbox.boundingBox();
+    expect(listboxBox).not.toBeNull();
+    if (listboxBox) {
+      expect(listboxBox.x).toBeGreaterThanOrEqual(8);
+      expect(listboxBox.x + listboxBox.width).toBeLessThanOrEqual(1440 - 7);
+    }
+    await joinOption.click();
+    await expect(triggerSelect).toHaveAttribute(
+      "title",
+      "None failed, at least one succeeded (branch join)",
+    );
+
+    // AC 2 + AC 3: Empty Environment starts collapsed, expands, supports KV add/edit/delete, and persists identical config.env JSON.
+    await inspector.getByRole("tab", { name: "Advanced" }).click();
+    const envBlock = inspector
+      .locator("section.inspector-block")
+      .filter({ hasText: "Environment" });
+    await expect(envBlock).toHaveAttribute("data-expanded", "false");
+    await envBlock.getByRole("button", { name: "Environment" }).click();
+    await expect(envBlock).toHaveAttribute("data-expanded", "true");
+
+    await envBlock.getByTestId("env-kv-add").click();
+    await envBlock.getByLabel("Environment key 1").fill("API_MODE");
+    await envBlock.getByLabel("Environment value 1").fill("sandbox");
+    await envBlock.getByTestId("env-kv-add").click();
+    await envBlock.getByLabel("Environment key 2").fill("SECRET_REF");
+    await envBlock.getByLabel("Environment value 2").fill("{{ var.api_token }}");
+
+    // Save draft and verify serialized config.env format via API.
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible();
+    const savedDraft = await (await page.request.get(`/api/dags/${dagId}/draft`)).json();
+    const savedWorker = (
+      savedDraft.definition.nodes as Array<{ id: string; config: { env?: Record<string, string> } }>
+    ).find((item) => item.id === "worker");
+    expect(savedWorker?.config.env).toEqual({
+      API_MODE: "sandbox",
+      SECRET_REF: "{{ var.api_token }}",
+    });
+
+    // Reload: Identity keeps non-default trigger rule and Environment auto-expands because it holds values.
+    await page.reload();
+    await expect(page.locator(".react-flow__node")).toHaveCount(3);
+    await page.getByTestId("operator-node-worker").click();
+    await expect(
+      inspector.locator("section.inspector-block").filter({ hasText: "Identity" }),
+    ).toHaveAttribute("data-expanded", "true");
+    await expect(inspector.getByRole("combobox", { name: "Trigger rule" })).toHaveAttribute(
+      "title",
+      "None failed, at least one succeeded (branch join)",
+    );
+    await inspector.getByRole("tab", { name: "Advanced" }).click();
+    const reloadedEnvBlock = inspector
+      .locator("section.inspector-block")
+      .filter({ hasText: "Environment" });
+    await expect(reloadedEnvBlock).toHaveAttribute("data-expanded", "true");
+    await expect(reloadedEnvBlock.getByLabel("Environment key 1")).toHaveValue("API_MODE");
+    await expect(reloadedEnvBlock.getByLabel("Environment value 1")).toHaveValue("sandbox");
+    await expect(reloadedEnvBlock.getByLabel("Environment key 2")).toHaveValue("SECRET_REF");
+    await expect(reloadedEnvBlock.getByLabel("Environment value 2")).toHaveValue(
+      "{{ var.api_token }}",
+    );
+
+    // Validation error dot + auto-expand on collapsed Run limits when Publish focuses timeout_seconds.
+    const runLimitsBlock = inspector
+      .locator("section.inspector-block")
+      .filter({ hasText: "Run limits" });
+    await runLimitsBlock.getByLabel("Timeout (seconds)", { exact: true }).fill("bad");
+    await runLimitsBlock.getByRole("button", { name: "Run limits" }).click();
+    await expect(runLimitsBlock).toHaveAttribute("data-expanded", "false");
+    await expect(runLimitsBlock.getByTestId("inspector-block-error-dot")).toBeVisible();
+    await page.getByRole("button", { name: "Publish version" }).click();
+    await expect(runLimitsBlock).toHaveAttribute("data-expanded", "true");
+    await expect(runLimitsBlock.getByLabel("Timeout (seconds)", { exact: true })).toBeFocused();
+  } finally {
+    await deleteDagBestEffort(page, dagId);
+    await deleteDagBestEffort(page, targetDagId);
   }
-  await joinOption.click();
-  await expect(triggerSelect).toHaveAttribute(
-    "title",
-    "None failed, at least one succeeded (branch join)",
-  );
-
-  // AC 2 + AC 3: Empty Environment starts collapsed, expands, supports KV add/edit/delete, and persists identical config.env JSON.
-  await inspector.getByRole("tab", { name: "Advanced" }).click();
-  const envBlock = inspector
-    .locator("section.inspector-block")
-    .filter({ hasText: "Environment" });
-  await expect(envBlock).toHaveAttribute("data-expanded", "false");
-  await envBlock.getByRole("button", { name: "Environment" }).click();
-  await expect(envBlock).toHaveAttribute("data-expanded", "true");
-
-  await envBlock.getByTestId("env-kv-add").click();
-  await envBlock.getByLabel("Environment key 1").fill("API_MODE");
-  await envBlock.getByLabel("Environment value 1").fill("sandbox");
-  await envBlock.getByTestId("env-kv-add").click();
-  await envBlock.getByLabel("Environment key 2").fill("SECRET_REF");
-  await envBlock.getByLabel("Environment value 2").fill("{{ var.api_token }}");
-
-  // Save draft and verify serialized config.env format via API.
-  await page.getByRole("button", { name: "Save draft" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible();
-  const savedDraft = await (await page.request.get(`/api/dags/${dagId}/draft`)).json();
-  const savedWorker = (
-    savedDraft.definition.nodes as Array<{ id: string; config: { env?: Record<string, string> } }>
-  ).find((item) => item.id === "worker");
-  expect(savedWorker?.config.env).toEqual({
-    API_MODE: "sandbox",
-    SECRET_REF: "{{ var.api_token }}",
-  });
-
-  // Reload: Identity keeps non-default trigger rule and Environment auto-expands because it holds values.
-  await page.reload();
-  await expect(page.locator(".react-flow__node")).toHaveCount(3);
-  await page.getByTestId("operator-node-worker").click();
-  await expect(
-    inspector.locator("section.inspector-block").filter({ hasText: "Identity" }),
-  ).toHaveAttribute("data-expanded", "true");
-  await expect(inspector.getByRole("combobox", { name: "Trigger rule" })).toHaveAttribute(
-    "title",
-    "None failed, at least one succeeded (branch join)",
-  );
-  await inspector.getByRole("tab", { name: "Advanced" }).click();
-  const reloadedEnvBlock = inspector
-    .locator("section.inspector-block")
-    .filter({ hasText: "Environment" });
-  await expect(reloadedEnvBlock).toHaveAttribute("data-expanded", "true");
-  await expect(reloadedEnvBlock.getByLabel("Environment key 1")).toHaveValue("API_MODE");
-  await expect(reloadedEnvBlock.getByLabel("Environment value 1")).toHaveValue("sandbox");
-  await expect(reloadedEnvBlock.getByLabel("Environment key 2")).toHaveValue("SECRET_REF");
-  await expect(reloadedEnvBlock.getByLabel("Environment value 2")).toHaveValue(
-    "{{ var.api_token }}",
-  );
-
-  // Validation error dot + auto-expand on collapsed Run limits when Publish focuses timeout_seconds.
-  const runLimitsBlock = inspector
-    .locator("section.inspector-block")
-    .filter({ hasText: "Run limits" });
-  await runLimitsBlock.getByLabel("Timeout (seconds)", { exact: true }).fill("bad");
-  await runLimitsBlock.getByRole("button", { name: "Run limits" }).click();
-  await expect(runLimitsBlock).toHaveAttribute("data-expanded", "false");
-  await expect(runLimitsBlock.getByTestId("inspector-block-error-dot")).toBeVisible();
-  await page.getByRole("button", { name: "Publish version" }).click();
-  await expect(runLimitsBlock).toHaveAttribute("data-expanded", "true");
-  await expect(runLimitsBlock.getByLabel("Timeout (seconds)", { exact: true })).toBeFocused();
 });

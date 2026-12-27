@@ -1,3 +1,5 @@
+import { deflateSync } from "node:zlib";
+
 import {
   expect,
   request as playwrightRequest,
@@ -13,6 +15,68 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGNUTX79n4ECwESJ5lEDRg0YNWAwGQAALR4CkptD1kgAAAAASUVORK5CYII=",
   "base64",
 );
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const typeBytes = Buffer.from(type, "ascii");
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBytes, data])), 0);
+  return Buffer.concat([length, typeBytes, data, crc]);
+}
+
+function buildLargePng(width: number, height: number): Buffer {
+  const stride = 1 + width * 4;
+  const raw = Buffer.alloc(stride * height);
+  let seed = 0x12345678;
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0; // filter type None
+    for (let x = 0; x < width; x += 1) {
+      const offset = rowStart + 1 + x * 4;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      raw[offset] = seed & 0xff;
+      raw[offset + 1] = (seed >>> 8) & 0xff;
+      raw[offset + 2] = (seed >>> 16) & 0xff;
+      raw[offset + 3] = 0xff;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    signature,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(raw, { level: 0 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
 
 async function ok(response: APIResponse): Promise<APIResponse> {
   expect(
@@ -201,6 +265,44 @@ test("admin uploads and resets a custom brand icon across header, login and favi
         return href === "/favicon.ico" || href?.startsWith("/favicon.ico?") || false;
       })
       .toBe(true);
+
+    // Upload a >1 MB PNG and verify the server automatically resizes and optimizes it.
+    const largePng = buildLargePng(600, 600);
+    expect(largePng.byteLength).toBeGreaterThan(1024 * 1024);
+    expect(largePng.byteLength).toBeLessThan(5 * 1024 * 1024);
+    await fileInput.setInputFiles({
+      name: "large-brand-icon.png",
+      mimeType: "image/png",
+      buffer: largePng,
+    });
+    await expect(card.getByTestId("brand-icon-selected-file")).toContainText(
+      "large-brand-icon.png",
+    );
+    await card.getByTestId("brand-icon-upload").click();
+    await expect(card.getByTestId("brand-icon-status")).toHaveText("Custom icon active");
+    const largePreview = card.getByTestId("brand-icon-preview-mark");
+    await expect(largePreview).toHaveAttribute(
+      "src",
+      /^\/api\/system\/brand-icon\?v=[a-f0-9]{12}$/,
+    );
+    await expect
+      .poll(() =>
+        largePreview.evaluate((element) => ({
+          naturalWidth: (element as HTMLImageElement).naturalWidth,
+          naturalHeight: (element as HTMLImageElement).naturalHeight,
+        })),
+      )
+      .toEqual({ naturalWidth: 256, naturalHeight: 256 });
+    const largeServed = await ok(await api.get("/api/system/brand-icon"));
+    const largeServedBytes = await largeServed.body();
+    expect(largeServedBytes.byteLength).toBeGreaterThan(0);
+    expect(largeServedBytes.byteLength).toBeLessThanOrEqual(256 * 1024);
+
+    // Reset again so the post-reset anonymous /login check verifies clean default state.
+    await card.getByTestId("brand-icon-reset").click();
+    await expect(card.getByTestId("brand-icon-status")).toHaveText(
+      "Default TO mark active",
+    );
 
     const resetEnvResponse = await ok(await api.get("/api/system/env"));
     const resetEnv = await resetEnvResponse.json();

@@ -298,7 +298,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
       example: {
         title: "Read date macros in SQL and Python",
         language: "sql",
-        code: "SELECT * FROM events WHERE event_date = '{{ ds }}'",
+        code: "SELECT *\nFROM events\nWHERE event_date = '{{ ds }}'",
       },
     },
   ],
@@ -480,7 +480,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("mode", "Mode", "select", "Condition source: xcom (upstream key), template (expression), or sql (read-only query).", true),
       param("upstream_node_id", "Upstream node", "string", "xcom mode: direct upstream node ID that published the key."),
       param("key", "XCom key", "string", "xcom mode: key name to inspect (enable Share output on that upstream node)."),
-      param("comparator", "Comparator", "select", "Check rule: truthy, equals, not_equals, gt, gte, lt, lte, contains, or non_empty."),
+      param("comparator", "Comparator", "select", "Shared: truthy, equals, not_equals. xcom mode only: gt, gte, lt, lte, contains. template mode only: non_empty."),
       param("template", "Value template", "string", "template mode: placeholder expression to evaluate (e.g. {{ input.env }})."),
       param("value", "Compare value", "string", "Target value used by equals, not_equals, gt, gte, lt, lte, and contains."),
       param("data_source", "Data source", "connection", "sql mode: saved Data Source connection (respects Team Scope)."),
@@ -494,7 +494,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         language: "json",
         code: '{\n  "mode": "xcom",\n  "upstream_node_id": "load",\n  "key": "rows",\n  "comparator": "gt",\n  "value": "0"\n}',
       },
-      { title: "Run only when pending orders exist (sql mode)", language: "sql", code: "SELECT COUNT(*) > 0 FROM orders WHERE status = 'pending'" },
+      {
+        title: "Run only when pending orders exist (sql mode)",
+        language: "sql",
+        code: "SELECT COUNT(*) > 0\nFROM orders\nWHERE status = 'pending'",
+      },
     ],
     rules: [
       {
@@ -710,14 +714,18 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     params: [
       param("data_source", "Data source", "connection", "Saved database connection to execute against.", true),
       param("sql", "SQL", "text", "SQL query or DML statement; supports {{ ... }} placeholders.", true),
-      param("fetch_mode", "Publish result", "select", "none (Do not publish, default), scalar (row 1 col 1), or first_row (row 1 as JSON object). Automatically toggles Share output (XCom) when switching between Do not publish and Scalar/First row."),
+      param("fetch_mode", "Publish result", "select", "none (Do not publish, default), scalar (row 1 col 1; last result set in multi-statement mode), or first_row (row 1 as JSON object; last result set in multi-statement mode). Automatically toggles Share output (XCom) when switching between Do not publish and Scalar/First row."),
       param("transaction_mode", "Transaction mode", "select", "Single control in Design: Single statement (commit on success, default), Multiple statements (one transaction), or No transaction / DDL (autocommit)."),
       param("allow_multi_statement", "Multiple statements", "boolean", "Set automatically by Transaction mode = Multiple statements (one transaction). Mutually exclusive with autocommit."),
       param("autocommit", "Autocommit", "boolean", "Set automatically by Transaction mode = No transaction / DDL (autocommit), e.g. VACUUM or CREATE INDEX CONCURRENTLY."),
     ],
     templateFields: ["sql"],
     examples: [
-      { title: "Fetch a single count to pass downstream", language: "sql", code: "SELECT COUNT(*) FROM orders WHERE order_date = '{{ ds }}'" },
+      {
+        title: "Fetch a single count to pass downstream",
+        language: "sql",
+        code: "SELECT COUNT(*)\nFROM orders\nWHERE order_date = '{{ ds }}'",
+      },
     ],
     rules: [
       {
@@ -741,8 +749,8 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       note: "Published only when Fetch mode is scalar or first_row and Share output (XCom) is on.",
       keys: ["scalar", "first_row"],
       outputs: [
-        out("scalar", "Single value from row 1, col 1"),
-        out("first_row", "First row as JSON object text"),
+        out("scalar", "Single value from row 1, col 1 (last result set in multi-statement mode)"),
+        out("first_row", "First row as JSON object text (last result set in multi-statement mode)"),
       ],
     },
   },
@@ -761,7 +769,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     templateFields: ["sql"],
     examples: [
-      { title: "Ensure today's batch has rows", language: "sql", code: "SELECT COUNT(*) > 0 FROM orders WHERE order_date = '{{ ds }}'" },
+      {
+        title: "Ensure today's batch has rows",
+        language: "sql",
+        code: "SELECT COUNT(*) > 0\nFROM orders\nWHERE order_date = '{{ ds }}'",
+      },
     ],
     rules: [
       {
@@ -803,7 +815,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     templateFields: ["sql"],
     examples: [
-      { title: "Route true/false based on row count", language: "sql", code: "SELECT COUNT(*) > 0 FROM staging_events WHERE day = '{{ ds }}'" },
+      {
+        title: "Route true/false based on row count",
+        language: "sql",
+        code: "SELECT COUNT(*) > 0\nFROM staging_events\nWHERE day = '{{ ds }}'",
+      },
     ],
     rules: [
       {
@@ -850,6 +866,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         body: "Turn on Share output (XCom) and pass {{ xcom.<node>.output_path }} to SFTP, HTTP body_file, File Import, or Send Email attachments.",
         bullets: [
           "Files are saved inside the run folder and downloadable from the /runs/:id Artifacts tab.",
+          "If multiple parallel sql_export nodes run in the same run, give each a distinct filename so they do not overwrite export.csv.",
           "If zero rows match, row_count is 0 and no file or output_path is created.",
           "XLSX sheet names: 1–31 chars, cannot start/end with apostrophe or contain : \\ / ? * [ ].",
         ],
@@ -1180,7 +1197,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between polls (integer 5–3,600, default 30)."),
       param("request_timeout_seconds", "Request timeout (s)", "number", "Per-request HTTP timeout in seconds (default 15)."),
     ],
-    templateFields: ["path", "headers", "body", "expected_value"],
+    templateFields: ["path", "headers[]", "body", "expected_value"],
     examples: [
       {
         title: "Wait for an API job status to equal ready",
@@ -1191,7 +1208,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     rules: [
       {
         title: "Security, regex & timeout limits",
-        body: "Redirects are never followed, and private, loopback, link-local, and reserved IPs are blocked.",
+        body: "Redirects are never followed, and private, loopback, link-local, and reserved IPs are blocked by default (override with HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS or HTTP_OPERATOR_ALLOWED_HOSTS).",
         bullets: [
           "Responses are capped at 64 KiB; body XCom is capped at 4,096 chars.",
           "Regex uses linear-time RE2 (max 512 chars) — no lookahead, lookbehind, or backreferences.",
@@ -1280,7 +1297,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     templateFields: ["sql"],
     examples: [
-      { title: "Wait until today's partition is loaded", language: "sql", code: "SELECT COUNT(*) > 0 FROM warehouse.load_status WHERE day = '{{ ds }}' AND state = 'ready'" },
+      {
+        title: "Wait until today's partition is loaded",
+        language: "sql",
+        code: "SELECT COUNT(*) > 0\nFROM warehouse.load_status\nWHERE day = '{{ ds }}'\n  AND state = 'ready'",
+      },
     ],
     rules: [
       {

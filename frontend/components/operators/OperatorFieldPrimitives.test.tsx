@@ -76,7 +76,7 @@ describe("InspectorHeader", () => {
     expect(element.style.background).toBe(probe.style.background);
   }
 
-  it("shows the matching left colour stripe for all 24 built-in operators", () => {
+  it("shows the matching left colour stripe for all 23 built-in operators plus start", () => {
     const all = ["start", ...OPERATORS];
     expect(all).toHaveLength(24);
     for (const operator of all) {

@@ -162,7 +162,7 @@ Precondition: signed in with task edit/publish permission.
 | # | Action | Expected |
 |---|---|---|
 | 1 | Run the B4 constant self-check | `RoleName` has exactly four values `admin` `developer` `operator` `viewer`; no `editor` |
-| 2 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin` and `LOCAL_ADMIN_PASSWORD`; the password hashes the single local emergency admin on first boot and is not a role-mapping row |
+| 2 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin` and `LOCAL_ADMIN_PASSWORD`; the password hashes the single local emergency admin (`user_identities.is_global_admin = true`) on first boot |
 | 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles are protected in Roles and eight atomic permissions exist |
 | 4 | Sign in as viewer / operator / developer / admin in turn | Capabilities match the role matrix: viewer cannot trigger a Run; non-admin cannot change `/admin` settings (403); only Global Admin can manage Global variables |
 | 5 | Try to create a second local emergency admin through the UI or API | No such entry exists; the local emergency admin stays single |
@@ -751,7 +751,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 
 | Point | Case rule (agreed by Lucas) | Repo-status note |
 |---|---|---|
-| Roles | `viewer` / `operator` / `developer` / `admin` + the local emergency admin | Enforced by the RBAC layer and role mapping |
+| Roles | `viewer` / `operator` / `developer` / `admin` + the local emergency admin | Enforced by the unified model: `user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs (`role_mappings` dropped in Alembic `0009`) |
 | Clear allowed when | **Not** `running` **and not** `queued` | Enforced by `clear_policy.py` |
 | Clear cascade | The dialog **defaults to cascading downstream, switchable off** | Default checked, can be unchecked in the UI |
 | Clear confirmation text | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` matches |

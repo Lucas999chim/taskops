@@ -435,6 +435,7 @@ describe("kit.UIProvider toasts", () => {
     const toastContainer = document.querySelector("[data-toast-container]");
     expect(toastContainer).not.toBeNull();
     expect(toastContainer?.className).toContain("left-4");
+    expect(toastContainer?.className).not.toContain("right-4");
     expect(toastContainer?.className).toContain("bottom-4");
     expect(toastContainer?.className).toContain("z-[80]");
     expect(toastContainer?.className).not.toContain("top-2");
