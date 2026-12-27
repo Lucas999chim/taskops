@@ -239,6 +239,8 @@ describe("operator guide factual accuracy", () => {
       "lte",
       "contains",
       "non_empty",
+      "xcom mode only",
+      "template mode only",
       "all_done",
       "failure alert",
       "proceed",
@@ -274,12 +276,17 @@ describe("operator guide factual accuracy", () => {
       "RE2",
       "lookahead",
       "Redirects are never followed",
+      "by default",
+      "HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS",
+      "HTTP_OPERATOR_ALLOWED_HOSTS",
       "status_code",
       "body",
       "matched",
     ]) {
       expect(text, expected).toContain(expected);
     }
+    expect(OPERATOR_GUIDE.http_sensor.templateFields).toContain("headers[]");
+    expect(OPERATOR_GUIDE.http_sensor.templateFields).not.toContain("headers");
   });
 
   it("documents trigger_task depth limit, guards, preview, and independent lifecycle", () => {
@@ -325,6 +332,9 @@ describe("operator guide factual accuracy", () => {
     expect(execute).toContain("mutually exclusive");
     expect(execute).toContain("scalar");
     expect(execute).toContain("first_row");
+    expect(execute).toContain("last result set");
+    expect(entryText(OPERATOR_GUIDE.sql_export)).toContain("distinct filename");
+    expect(entryText(OPERATOR_GUIDE.sql_export)).toContain("export.csv");
 
     const fileImport = entryText(OPERATOR_GUIDE.file_import);
     for (const expected of [

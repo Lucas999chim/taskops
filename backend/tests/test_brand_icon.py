@@ -696,21 +696,31 @@ def _jpeg_with_app1(payload: bytes) -> bytes:
     return JPEG[:2] + segment + JPEG[2:]
 
 
-def _ico_from_png(png_data: bytes, *, width: int = 256, height: int = 256) -> bytes:
-    header = struct.pack("<HHH", 0, 1, 1)
-    # In ICO directory entries, 256 px is encoded as 0.
-    entry = struct.pack(
-        "<BBBBHHII",
-        0 if width >= 256 else width,
-        0 if height >= 256 else height,
-        0,
-        0,
-        1,
-        32,
-        len(png_data),
-        22,
-    )
-    return header + entry + png_data
+def _ico_from_pngs(images: list[tuple[bytes, int, int]]) -> bytes:
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries = []
+    payloads = []
+    for png_data, width, height in images:
+        if not (1 <= width <= 256 and 1 <= height <= 256):
+            raise ValueError("ICO directory dimensions must be in 1..256")
+        # In ICO directory entries, 256 px is encoded as 0.
+        entries.append(
+            struct.pack(
+                "<BBBBHHII",
+                0 if width == 256 else width,
+                0 if height == 256 else height,
+                0,
+                0,
+                1,
+                32,
+                len(png_data),
+                offset,
+            )
+        )
+        payloads.append(png_data)
+        offset += len(png_data)
+    return header + b"".join(entries) + b"".join(payloads)
 
 
 def test_accepts_jpeg_with_harmless_xmp_and_strips_it(client) -> None:
@@ -817,12 +827,16 @@ def test_optimizes_oversized_ico_above_512kb(client) -> None:
     import random
 
     rng = random.Random(99)
-    # Build a 512x512 noisy RGBA PNG embedded in an ICO container (>512 KB, <5 MB).
-    pixels = bytes(rng.randint(0, 255) for _ in range(512 * 512 * 4))
-    img = Image.frombytes("RGBA", (512, 512), pixels)
-    png_buf = io.BytesIO()
-    img.save(png_buf, format="PNG")
-    ico_bytes = _ico_from_png(png_buf.getvalue(), width=512, height=512)
+    # Build three valid 256x256 noisy RGBA PNG frames (>512 KB total, <5 MB)
+    # so every ICO directory entry (0 -> 256 px) matches its embedded PNG size.
+    frames: list[tuple[bytes, int, int]] = []
+    for _ in range(3):
+        pixels = bytes(rng.randint(0, 255) for _ in range(256 * 256 * 4))
+        img = Image.frombytes("RGBA", (256, 256), pixels)
+        png_buf = io.BytesIO()
+        img.save(png_buf, format="PNG")
+        frames.append((png_buf.getvalue(), 256, 256))
+    ico_bytes = _ico_from_pngs(frames)
     assert 512 * 1024 < len(ico_bytes) < MAX_BRAND_ICON_BYTES
 
     uploaded = _upload(client, ico_bytes, "huge.ico", "image/x-icon")

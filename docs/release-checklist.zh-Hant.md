@@ -162,7 +162,7 @@ PY
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | 跑 B4 常量自檢 | `RoleName` 恰好四值 `admin` `developer` `operator` `viewer`；無 `editor` |
-| 2 | 讀 `backend/.env.example` | 含 `LOCAL_ADMIN_USERNAME=admin` 同 `LOCAL_ADMIN_PASSWORD`；密碼於首次啟動 hash 成唯一本地應急 admin，唔係角色映射列 |
+| 2 | 讀 `backend/.env.example` | 含 `LOCAL_ADMIN_USERNAME=admin` 同 `LOCAL_ADMIN_PASSWORD`；密碼於首次啟動 hash 成唯一本地應急 admin（`user_identities.is_global_admin = true`） |
 | 3 | 以 Global Admin 打開 `/admin` | 全部 Admin 分頁存在；Roles 入面四個系統角色受保護，另有八個原子權限 |
 | 4 | 分別以 viewer / operator / developer / admin 登入 | 能力符合角色矩陣：viewer 不可觸發 Run；非 admin 不可改 `/admin` 設定（403）；只有 Global Admin 可管理 Global variables |
 | 5 | 嘗試經 UI 或 API 再建本地應急 admin | 無此入口；本地應急 admin 維持單一 |
@@ -751,7 +751,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 
 | 點 | 用例口徑（Lucas 拍板） | 倉現狀注意 |
 |---|---|---|
-| 角色 | `viewer` / `operator` / `developer` / `admin` + 本地應急 admin | 由 RBAC 層與角色映射強制執行 |
+| 角色 | `viewer` / `operator` / `developer` / `admin` + 本地應急 admin | 由統一模型強制執行：`user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs（`role_mappings` 已於 Alembic `0009` 移除） |
 | Clear 可清條件 | **非** `running` **且非** `queued` | 由 `clear_policy.py` 強制執行 |
 | Clear 級聯 | 彈窗**默認級聯下游，可選關閉** | 默認勾選，UI 可取消 |
 | Clear 確認文案 | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` 一致 |
