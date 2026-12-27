@@ -4,10 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  App,
   computeSelectMenuPosition,
   Select,
   Table,
   Tabs,
+  UIProvider,
   type TableColumnsType,
 } from "@/components/ui/kit";
 
@@ -387,5 +389,62 @@ describe("kit.Select anti-truncation", () => {
     expect(labelSpan?.textContent).toBe(longLabel);
     expect(labelSpan?.className).toContain("break-words");
     expect(labelSpan?.className).not.toContain("truncate");
+  });
+});
+
+describe("kit.UIProvider toasts", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+  });
+
+  it("anchors toasts at the bottom-left and caps stacked toasts to 3", () => {
+    function Trigger() {
+      const { message } = App.useApp();
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            message.info("Toast 1");
+            message.info("Toast 2");
+            message.info("Toast 3");
+            message.info("Toast 4");
+          }}
+        >
+          Fire
+        </button>
+      );
+    }
+
+    act(() => {
+      root.render(
+        <UIProvider>
+          <Trigger />
+        </UIProvider>,
+      );
+    });
+    const toastContainer = document.querySelector("[data-toast-container]");
+    expect(toastContainer).not.toBeNull();
+    expect(toastContainer?.className).toContain("left-4");
+    expect(toastContainer?.className).toContain("bottom-4");
+    expect(toastContainer?.className).toContain("z-[80]");
+    expect(toastContainer?.className).not.toContain("top-2");
+
+    act(() => {
+      container.querySelector("button")!.click();
+    });
+    const statuses = Array.from(toastContainer!.querySelectorAll('[role="status"]')).map(
+      (el) => el.textContent,
+    );
+    expect(statuses).toEqual(["Toast 2", "Toast 3", "Toast 4"]);
   });
 });

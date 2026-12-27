@@ -756,6 +756,24 @@
   min-height: 0;
 }
 
+/* Keep Design Studio toasts clear of the canvas toolbar on narrow desktops
+   and clear of the bottom-sheet inspector below 1024px. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  body:has(#design-inspector) [data-toast-container] {
+    width: 16.5rem;
+  }
+}
+
+@media (max-width: 1023px) {
+  body:has(#design-inspector) [data-toast-container] {
+    top: 4rem;
+    right: auto;
+    bottom: auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
 .design-inspector__mobile-header {
   display: none;
 }

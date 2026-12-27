@@ -76,7 +76,7 @@ describe("scheduler maintenance helpers", () => {
   });
 
   it("names the maintenance state in user-facing messages", () => {
-    expect(schedulerMaintenanceMessage(true)).toBe("Schedules paused for maintenance");
+    expect(schedulerMaintenanceMessage(true)).toBe("Scheduled runs paused");
     expect(schedulerMaintenanceMessage(false)).toBe("Schedules resumed");
   });
 

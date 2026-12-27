@@ -216,9 +216,10 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
       "Scheduled runs paused · Manual triggers blocked",
     );
     await page.goto(`/tasks/${scheduledTask.id}`);
-    await expect(page.getByRole("button", { name: "Run task" })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Run task" })).toHaveAttribute(
-      "title",
+    const runButton = page.getByRole("button", { name: "Run task" });
+    await expect(runButton).toBeDisabled();
+    await runButton.locator("..").hover();
+    await expect(page.getByRole("tooltip")).toContainText(
       "Maintenance mode is active: manual triggers are temporarily disabled.",
     );
 

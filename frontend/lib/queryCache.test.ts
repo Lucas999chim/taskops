@@ -5,6 +5,7 @@ import {
   MAX_CACHE_APPROX_BYTES,
   MAX_TASK_DETAIL_ENTRIES,
   clearQueryCache,
+  evictQueryCache,
   getQueryCache,
   getQueryCacheEpoch,
   getQueryCacheStats,
@@ -62,6 +63,22 @@ describe("queryCache", () => {
     // An in-flight response started under Alice's epoch must never write into Bob's cache.
     expect(setQueryCache("dags:list", [{ id: 99 }], { epoch: staleEpoch })).toBe(false);
     expect(getQueryCache("dags:list")).toBeUndefined();
+  });
+
+  it("evicts exact keys without touching prefix-adjacent task IDs", () => {
+    setQueryCacheOwner("alice");
+    setQueryCache("task-detail:1", { id: 1 });
+    setQueryCache("task-detail:10", { id: 10 });
+    setQueryCache("task-schedule:1", { enabled: true });
+    setQueryCache("task-schedule:10", { enabled: false });
+
+    evictQueryCache("task-detail:1");
+    evictQueryCache("task-schedule:1");
+
+    expect(getQueryCache("task-detail:1")).toBeUndefined();
+    expect(getQueryCache("task-schedule:1")).toBeUndefined();
+    expect(getQueryCache("task-detail:10")).toEqual({ id: 10 });
+    expect(getQueryCache("task-schedule:10")).toEqual({ enabled: false });
   });
 
   it("evicts on 403/404 and clears completely on 401", () => {

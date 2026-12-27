@@ -249,7 +249,7 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
     await expect(rConsole).not.toContainText("[USER]");
     await expect(
       rConsole.getByTestId("log-node-failed-notice-py_fail"),
-    ).toContainText("Node failed. Contact the task editor or an administrator for technical logs.");
+    ).toContainText("Node failed. Contact the task editor or an administrator for technical details.");
 
     // UI check: /runs/{id}
     await runnerPage.goto(`/runs/${runId}?node=py_fail&attempt=${pyFailAttemptId}`);

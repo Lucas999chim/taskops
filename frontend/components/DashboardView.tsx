@@ -951,10 +951,12 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
           }
         />
         {health.oracle_driver_mode ? (
-          <Metric
-            label="Oracle driver"
-            value={health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
-          />
+          <div className="col-span-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
+            <dt className="text-[10px] uppercase tracking-wide text-fg-muted">Oracle driver</dt>
+            <dd className="text-sm font-semibold tabular-nums text-foreground">
+              {health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
+            </dd>
+          </div>
         ) : null}
       </dl>
       <div className="border-t border-border px-4 py-2.5 text-[11px] text-fg-muted">

@@ -188,7 +188,12 @@ export function RunDetailView({
   const [logNodeId, setLogNodeId] = useState<string | null>(initialNode);
   const [logRequestToken, setLogRequestToken] = useState(0);
   const [logView, setLogView] = useState<LogViewMode>("all");
-  const [logCanViewTechnical, setLogCanViewTechnical] = useState<boolean | null>(null);
+  const [logTechState, setLogTechState] = useState<{
+    runId: string;
+    allowed: boolean;
+  } | null>(null);
+  const logCanViewTechnical =
+    logTechState?.runId === runId ? logTechState.allowed : null;
   const [copiedLog, setCopiedLog] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
@@ -420,7 +425,7 @@ export function RunDetailView({
           return;
         }
         if (typeof chunk.canViewTechnicalLogs === "boolean") {
-          setLogCanViewTechnical(chunk.canViewTechnicalLogs);
+          setLogTechState({ runId, allowed: chunk.canViewTechnicalLogs });
         }
         const advanced = chunk.nextOffset > offset;
         text += chunk.content;
@@ -1276,7 +1281,7 @@ export function RunDetailView({
                               hint={
                                 canViewTechnicalLogs
                                   ? "Switch to All logs to view technical details."
-                                  : "Contact the task editor or an administrator for technical logs."
+                                  : "Contact the task editor or an administrator for technical details."
                               }
                             />
                           ) : activeLogView === "output" && openAttempt?.status === "success" ? (

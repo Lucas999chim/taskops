@@ -267,6 +267,50 @@ describe("SchedulerMaintenanceCard", () => {
     });
   });
 
+  it("toggles block_manual_triggers directly while paused without resuming", async () => {
+    apiFetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          paused: true,
+          reason: "DR cutover",
+          paused_by: "local-admin",
+          paused_at: "2026-10-15T08:00:00",
+          block_manual_triggers: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          paused: true,
+          reason: "DR cutover",
+          paused_by: "local-admin",
+          paused_at: "2026-10-15T08:00:00",
+          block_manual_triggers: true,
+        }),
+      );
+    render();
+    await settle();
+
+    expect(statusText()).toBe("Paused");
+    expect(blockManualCheckbox()?.checked).toBe(false);
+    act(() => blockManualCheckbox()!.click());
+    await settle();
+
+    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+    const [path, init] = apiFetchMock.mock.calls[1];
+    expect(path).toBe("/admin/settings/scheduler");
+    expect(init?.method).toBe("PUT");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      paused: true,
+      reason: "DR cutover",
+      block_manual_triggers: true,
+    });
+    expect(blockManualCheckbox()?.checked).toBe(true);
+    expect(document.querySelector('[data-testid="scheduler-maintenance-details"]')?.textContent).toContain(
+      "Manual triggers: Blocked",
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the card actionable-free and shows an error when loading fails", async () => {
     apiFetchMock.mockResolvedValueOnce(jsonResponse({ detail: "forbidden" }, 403));
     render();

@@ -1579,7 +1579,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
             ))}
           </div>
           <div className="border-t border-border pt-3">
-            <Space wrap>
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
               <Select<"user" | "team">
                 value={draft.subject_type}
                 options={[
@@ -1587,7 +1587,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                   { value: "team", label: "Team" },
                 ]}
                 onChange={(value) => setDraft((current) => ({ ...current, subject_type: value }))}
-                style={{ width: 100 }}
+                style={{ width: 88 }}
               />
               {draft.subject_type === "team" ? (
                 <Select<number>
@@ -1598,7 +1598,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                   showSearch
                   options={teams.map((team) => ({ value: team.id, label: team.name }))}
                   onChange={(value) => setDraft((current) => ({ ...current, subject_id: String(value) }))}
-                  style={{ width: 180 }}
+                  style={{ width: 164 }}
                 />
               ) : (
                 <Select<string>
@@ -1612,7 +1612,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                     label: user.username,
                   }))}
                   onChange={(value) => setDraft((current) => ({ ...current, subject_id: value ?? "" }))}
-                  style={{ width: 180 }}
+                  style={{ width: 164 }}
                 />
               )}
               <Select<number>
@@ -1620,7 +1620,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                 value={draft.role_id}
                 options={roles.map((role) => ({ value: role.id, label: role.name }))}
                 onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}
-                style={{ width: 150 }}
+                style={{ width: 132 }}
               />
               <Select<"allow" | "deny">
                 value={draft.effect}
@@ -1629,12 +1629,12 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                   { value: "deny", label: "Deny" },
                 ]}
                 onChange={(value) => setDraft((current) => ({ ...current, effect: value }))}
-                style={{ width: 110 }}
+                style={{ width: 92 }}
               />
-              <Button size="small" onClick={addDraft}>
+              <Button size="small" className="shrink-0 whitespace-nowrap" onClick={addDraft}>
                 Add entry
               </Button>
-            </Space>
+            </div>
           </div>
         </div>
       </Modal>

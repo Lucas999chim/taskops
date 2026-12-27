@@ -34,6 +34,7 @@ import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { clampPage, pageSlice } from "@/lib/pagination";
+import { formatInMacau } from "@/lib/runDisplay";
 import {
   getQueryCache,
   getQueryCacheEpoch,
@@ -612,7 +613,7 @@ function ServiceAccounts() {
       }
       const secret = readRevealed(body, row.name);
       if (secret) setRevealed(secret);
-      message.success("Secret rotated. Copy it before closing the card.");
+      message.success("Secret rotated. Copy it before closing the dialog.");
       await load();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -937,7 +938,7 @@ function ServiceAccounts() {
                       <div className="flex items-center gap-2">
                         <Tag color="green">Active</Tag>
                         <span className="tabular-nums text-foreground">
-                          Created {formatTime(secret.created_at)}
+                          Created {formatInMacau(secret.created_at)}
                         </span>
                       </div>
                       <Popconfirm
@@ -976,10 +977,10 @@ function ServiceAccounts() {
                       >
                         <div className="flex items-center gap-2">
                           <Tag>Revoked</Tag>
-                          <span className="tabular-nums">Created {formatTime(secret.created_at)}</span>
+                          <span className="tabular-nums">Created {formatInMacau(secret.created_at)}</span>
                         </div>
                         {secret.revoked_at ? (
-                          <span className="tabular-nums">Revoked {formatTime(secret.revoked_at)}</span>
+                          <span className="tabular-nums">Revoked {formatInMacau(secret.revoked_at)}</span>
                         ) : null}
                       </div>
                     ))}
@@ -1124,12 +1125,6 @@ function readRevealed(body: unknown, account: string): RevealedSecret | null {
   const record = body as Record<string, unknown>;
   if (typeof record.client_id !== "string" || typeof record.client_secret !== "string") return null;
   return { clientId: record.client_id, clientSecret: record.client_secret, account: String(record.name ?? account) };
-}
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("en-US", { hour12: false });
 }
 
 function Section({

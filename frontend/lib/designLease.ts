@@ -46,7 +46,9 @@ export function leaseStep(phase: LeasePhase, event: LeaseEvent): LeaseStep {
       return onRejected(phase, event.rejection);
     case "leave":
       if (phase.kind === "closed") return stay(phase);
-      if (phase.kind === "paused") return { phase: { kind: "closed" }, effect: "none" };
+      if (phase.kind === "paused" || phase.kind === "loading" || phase.kind === "archive") {
+        return { phase: { kind: "closed" }, effect: "none" };
+      }
       return { phase: { kind: "closed" }, effect: "release" };
     default: {
       const unreachable: never = event;
