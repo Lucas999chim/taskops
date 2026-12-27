@@ -417,3 +417,41 @@ def test_system_role_edit_persist_and_reset_audited(client) -> None:
     assert after.status_code == 200
     assert after.json()["can_view_technical_logs"] is False
     assert "TECH_SECRET_TRACEBACK" not in after.json()["content"]
+
+
+def test_list_dags_can_select_version_uses_atomic_permission(client) -> None:
+    dag_id, _v1_id, _v2_id = _two_version_task(client, "list-dags-select-version")
+
+    cases = [
+        (
+            "qa_sel_only",
+            ["task.view", "task.trigger", "task.select_version"],
+            True,
+        ),
+        (
+            "qa_edit_no_sel",
+            ["task.view", "task.trigger", "task.edit"],
+            False,
+        ),
+        (
+            "qa_pub_no_sel",
+            ["task.view", "task.trigger", "task.publish"],
+            False,
+        ),
+    ]
+    for name, perms, expected in cases:
+        role_res = client.post("/roles", json={"name": name, "permissions": perms})
+        assert role_res.status_code == 201, role_res.text
+        create_local_user(client, name)
+        grant_task_acl(client, dag_id, name, name)
+        headers = login(client, name)
+
+        listed = client.get("/dags", headers=headers)
+        assert listed.status_code == 200, listed.text
+        by_id = {row["id"]: row for row in listed.json()}
+        assert dag_id in by_id, f"{name} missing dag {dag_id} in GET /dags"
+        assert by_id[dag_id]["can_select_version"] is expected, (name, by_id[dag_id])
+
+        detail = client.get(f"/dags/{dag_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["can_select_version"] is expected, (name, detail.json())
