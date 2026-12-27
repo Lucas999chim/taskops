@@ -655,9 +655,28 @@ def _assert_sanitized_run_payload(body: dict) -> None:
 def test_operator_mutation_endpoints_sanitize_run_payload(client):
     dag_id, version_id = _seed_operator_mutation_dag(client, "op-mutate-iso")
 
+    # Custom role with clear + mark_success but WITHOUT task.view_logs stays sanitized.
+    no_logs_role = client.post(
+        "/roles",
+        json={
+            "name": "Recovery No Logs",
+            "permissions": [
+                "task.view",
+                "task.trigger",
+                "task.cancel",
+                "task.clear",
+                "task.mark_success",
+            ],
+        },
+    )
+    assert no_logs_role.status_code == 201, no_logs_role.text
+    create_local_user(client, "recovery-no-logs")
+    grant_task_acl(client, dag_id, "recovery-no-logs", "Recovery No Logs")
+    op_headers = login(client, "recovery-no-logs")
+
     create_local_user(client, "operator-iso")
     grant_task_acl(client, dag_id, "operator-iso", "Operator")
-    op_headers = login(client, "operator-iso")
+    full_operator_headers = login(client, "operator-iso")
 
     create_local_user(client, "editor-iso")
     grant_task_acl(client, dag_id, "editor-iso", "Editor")
@@ -704,8 +723,8 @@ def test_operator_mutation_endpoints_sanitize_run_payload(client):
     _assert_sanitized_run_payload(run_ms_body)
     assert run_ms_body["status"] == "success"
 
-    # 4. Editor and Global Admin still receive full technical details on all 3 endpoints
-    for headers in (editor_headers, {}):
+    # 4. Operator (has task.view_logs), Editor, and Global Admin receive full technical details on all 3 endpoints
+    for headers in (full_operator_headers, editor_headers, {}):
         ed_clear_id = _seed_failed_formal_run(dag_id, version_id)
         ed_clear = client.post(
             f"/runs/{ed_clear_id}/clear",

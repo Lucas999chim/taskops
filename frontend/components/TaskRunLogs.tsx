@@ -69,6 +69,7 @@ export function TaskRunLogs({
   onRetry,
   artifacts = [],
   artifactsTruncated = false,
+  canDownloadArtifacts = true,
   logView,
   onLogViewChange,
 }: {
@@ -79,6 +80,7 @@ export function TaskRunLogs({
   onRetry: () => void;
   artifacts?: RunArtifact[];
   artifactsTruncated?: boolean;
+  canDownloadArtifacts?: boolean;
   logView?: LogViewMode;
   onLogViewChange?: (view: LogViewMode) => void;
 }) {
@@ -443,7 +445,7 @@ export function TaskRunLogs({
           </div>
         )}
       </div>
-      {runId !== null && artifacts.length > 0 ? (
+      {canDownloadArtifacts && runId !== null && artifacts.length > 0 ? (
         <div
           data-testid="console-artifacts-bar"
           className="flex flex-wrap items-center gap-2 border-t border-border bg-surface-2/40 px-3 py-2"

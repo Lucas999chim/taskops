@@ -11,7 +11,7 @@ function canOverrideRun(access: MarkSuccessAccess): boolean {
   if (access.inProgress) return false;
   if (access.debug === true || access.dryRun === true) return false;
   if (access.legacyMutate === true) return true;
-  return (access.permissions ?? []).includes("task.clear");
+  return (access.permissions ?? []).includes("task.mark_success");
 }
 
 /** Node-level Mark Success applies to finished formal runs only. */

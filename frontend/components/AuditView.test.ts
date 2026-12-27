@@ -29,6 +29,7 @@ const BACKEND_ACTIONS = [
   "team_member_removed",
   "role_created",
   "role_updated",
+  "role_reset",
   "role_deleted",
   "user_enabled",
   "user_disabled",
@@ -63,6 +64,11 @@ describe("audit action labels", () => {
   it("labels version_activated as Version activated", () => {
     expect(ACTION_LABEL.version_activated).toBe("Version activated");
     expect(actionLabel("version_activated")).toBe("Version activated");
+  });
+
+  it("labels role_reset as Role reset", () => {
+    expect(ACTION_LABEL.role_reset).toBe("Role reset");
+    expect(actionLabel("role_reset")).toBe("Role reset");
   });
 
   it("labels password_changed as Password changed", () => {

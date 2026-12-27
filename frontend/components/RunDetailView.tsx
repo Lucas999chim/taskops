@@ -214,8 +214,21 @@ export function RunDetailView({
   const logBodyRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
+  const permissions = useMemo(() => run?.permissions ?? [], [run?.permissions]);
+  const runLoaded = run !== null;
+  const runStatus = run?.status ?? null;
+  const canDownloadArtifacts = permissions.includes("task.download_artifacts");
+  const canViewXcom = permissions.includes("task.view_xcom");
+  const effectiveConsoleTab: ConsoleTab =
+    consoleTab === "xcom" && runLoaded && !canViewXcom
+      ? "logs"
+      : consoleTab === "artifacts" && runLoaded && !canDownloadArtifacts
+        ? "logs"
+        : consoleTab;
   const canViewTechnicalLogs =
-    run?.can_view_technical_logs === true || logCanViewTechnical === true;
+    typeof run?.can_view_technical_logs === "boolean"
+      ? run.can_view_technical_logs
+      : logCanViewTechnical === true;
   const activeLogView: LogViewMode = canViewTechnicalLogs ? logView : "output";
   const displayedLogText = useMemo(
     () => (activeLogView === "output" ? filterUserLogLines(logText) : logText),
@@ -331,11 +344,8 @@ export function RunDetailView({
     };
   }, [run?.dag_id]);
 
-  const runLoaded = run !== null;
-  const runStatus = run?.status ?? null;
-
   useEffect(() => {
-    if (!runLoaded || !visible) return;
+    if (!runLoaded || !visible || !canDownloadArtifacts) return;
     let stopped = false;
     let timer = 0;
     const controller = new AbortController();
@@ -390,7 +400,7 @@ export function RunDetailView({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [runId, runLoaded, runStatus, artifactsReloadToken, visible]);
+  }, [runId, runLoaded, runStatus, canDownloadArtifacts, artifactsReloadToken, visible]);
 
   useEffect(() => {
     if (logAttemptId === null) return;
@@ -600,7 +610,7 @@ export function RunDetailView({
   }
 
   const inProgress = run?.status === "queued" || run?.status === "running";
-  const permissions = run?.permissions ?? [];
+  const visibleArtifacts = canDownloadArtifacts ? artifacts : [];
   const legacyMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
   );
@@ -1072,48 +1082,52 @@ export function RunDetailView({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={consoleTab === "logs"}
-                  className={`run-console__tab${consoleTab === "logs" ? " is-active" : ""}`}
+                  aria-selected={effectiveConsoleTab === "logs"}
+                  className={`run-console__tab${effectiveConsoleTab === "logs" ? " is-active" : ""}`}
                   onClick={() => switchConsoleTab("logs")}
                 >
                   Attempt Logs
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={consoleTab === "xcom"}
-                  className={`run-console__tab${consoleTab === "xcom" ? " is-active" : ""}`}
-                  onClick={() => switchConsoleTab("xcom")}
-                >
-                  XCom Output
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={consoleTab === "artifacts"}
-                  className={`run-console__tab${consoleTab === "artifacts" ? " is-active" : ""}`}
-                  onClick={() => switchConsoleTab("artifacts")}
-                  title={artifacts.length > 0 ? `${artifacts.length} artifacts` : "Artifacts"}
-                >
-                  Artifacts
-                  {artifacts.length > 0 ? (
-                    <span
-                      className="run-console__tab-badge"
-                      data-testid="artifacts-badge"
-                      aria-hidden="true"
-                    >
-                      {artifacts.length}
-                    </span>
-                  ) : null}
-                </button>
+                {canViewXcom ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveConsoleTab === "xcom"}
+                    className={`run-console__tab${effectiveConsoleTab === "xcom" ? " is-active" : ""}`}
+                    onClick={() => switchConsoleTab("xcom")}
+                  >
+                    XCom Output
+                  </button>
+                ) : null}
+                {canDownloadArtifacts ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveConsoleTab === "artifacts"}
+                    className={`run-console__tab${effectiveConsoleTab === "artifacts" ? " is-active" : ""}`}
+                    onClick={() => switchConsoleTab("artifacts")}
+                    title={visibleArtifacts.length > 0 ? `${visibleArtifacts.length} artifacts` : "Artifacts"}
+                  >
+                    Artifacts
+                    {visibleArtifacts.length > 0 ? (
+                      <span
+                        className="run-console__tab-badge"
+                        data-testid="artifacts-badge"
+                        aria-hidden="true"
+                      >
+                        {visibleArtifacts.length}
+                      </span>
+                    ) : null}
+                  </button>
+                ) : null}
               </div>
               <div className="run-console__title">
-                {consoleTab === "artifacts" ? (
+                {effectiveConsoleTab === "artifacts" ? (
                   <>
                     <span>Run artifacts</span>
                     <span className="run-console__attempt">
-                      {artifacts.length > 0
-                        ? `${artifacts.length} file${artifacts.length === 1 ? "" : "s"}`
+                      {visibleArtifacts.length > 0
+                        ? `${visibleArtifacts.length} file${visibleArtifacts.length === 1 ? "" : "s"}`
                         : "No files"}
                     </span>
                   </>
@@ -1133,9 +1147,9 @@ export function RunDetailView({
                 )}
               </div>
               <div className="run-console__actions">
-                {consoleTab !== "artifacts" ? (
+                {effectiveConsoleTab !== "artifacts" ? (
                   <>
-                    {consoleTab === "logs" && canViewTechnicalLogs ? (
+                    {effectiveConsoleTab === "logs" && canViewTechnicalLogs ? (
                       <div
                         role="group"
                         aria-label="Log view"
@@ -1232,14 +1246,14 @@ export function RunDetailView({
             {consoleOpen ? (
               <div
                 className={
-                  consoleTab === "logs"
+                  effectiveConsoleTab === "logs"
                     ? "run-console__body run-console__body--logs"
-                    : consoleTab === "artifacts"
+                    : effectiveConsoleTab === "artifacts"
                       ? "run-console__body run-console__body--artifacts"
                       : "run-console__body"
                 }
               >
-                {consoleTab === "logs" ? (
+                {effectiveConsoleTab === "logs" ? (
                   <>
                     {logError ? (
                       <Alert type="error" showIcon style={{ marginBottom: 8 }} title={logError} />
@@ -1326,10 +1340,10 @@ export function RunDetailView({
                       </Typography.Paragraph>
                     ) : null}
                   </>
-                ) : consoleTab === "artifacts" ? (
+                ) : effectiveConsoleTab === "artifacts" && canDownloadArtifacts ? (
                   <RunArtifactsPanel
                     runId={runId}
-                    artifacts={artifacts}
+                    artifacts={visibleArtifacts}
                     loading={artifactsLoading}
                     error={artifactsError}
                     truncated={artifactsTruncated}
@@ -1351,7 +1365,8 @@ export function RunDetailView({
                       runId={runId}
                       attemptId={logAttemptId}
                       attemptStatus={openAttempt?.status ?? null}
-                      open={consoleOpen && consoleTab === "xcom"}
+                      open={consoleOpen && effectiveConsoleTab === "xcom" && canViewXcom}
+                      canView={canViewXcom}
                     />
                   </div>
                 )}

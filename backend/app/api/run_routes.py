@@ -402,7 +402,7 @@ def list_run_artifacts_route(
 ) -> dict:
     """List regular files in the run's shared artifact directory.
 
-    Requires ``task.view`` on the run's task. A missing or already-cleaned run
+    Requires ``task.download_artifacts`` on the run's task. A missing or already-cleaned run
     directory returns an empty list with ``truncated: false``. Hidden files,
     internal metadata directories, symlinks, and in-progress ``.partial`` files
     are omitted; at most 200 files are returned in path order.
@@ -414,7 +414,7 @@ def list_run_artifacts_route(
     if actor.service_account_id is not None:
         forbid_run_read(actor, run)
     else:
-        require_task_perm(session, actor, run.dag_id, "task.view")
+        require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
     return list_run_artifacts(run.dag_id, run.id)
 
 
@@ -432,6 +432,7 @@ def download_run_artifact(
 ) -> FileResponse:
     """Download one artifact below the run's shared directory.
 
+    Requires ``task.download_artifacts`` on the run's task.
     Path traversal, absolute paths, backslashes, null bytes, hidden names, and
     symlinks at any component are refused with 400; missing files return 404.
     The response always carries an attachment disposition and ``nosniff``.
@@ -443,7 +444,7 @@ def download_run_artifact(
     if actor.service_account_id is not None:
         forbid_run_read(actor, run)
     else:
-        require_task_perm(session, actor, run.dag_id, "task.view")
+        require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
     try:
         path = resolve_run_artifact(run.dag_id, run.id, artifact_path)
     except RunFileError as exc:
@@ -479,7 +480,7 @@ def get_run_logs(
     ``task.view`` applies, so an unreadable run is 403 and a missing one 404.
     A service account sees only a run it started.
 
-    Callers without ``task.edit`` (and not global admins) are strictly forced
+    Callers without ``task.view_logs`` (and not global admins) are strictly forced
     to ``view="output"`` server-side, returning only ``[USER]`` lines and safe
     generic error notices.
     """
@@ -508,7 +509,8 @@ def get_run_logs(
 def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
     """Each attempt's XCom as stored in ``attempt_xcom``.
 
-    The attempt log is not parsed here. An attempt whose rows are gone — a
+    Requires ``task.view_xcom`` on the run's task. The attempt log is not parsed
+    here. An attempt whose rows are gone — a
     run from before the table existed, or one the retention sweep cleaned —
     reports empty values instead of an error. A stored value that is not
     finite JSON keeps the behavior the log parser had and reports invalid.
@@ -520,7 +522,7 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
     if actor.service_account_id is not None:
         forbid_run_read(actor, run)
     else:
-        require_task_perm(session, actor, run.dag_id, "task.view")
+        require_task_perm(session, actor, run.dag_id, "task.view_xcom")
     return {
         "run_id": run.id,
         "attempts": [
@@ -625,8 +627,8 @@ def mark_run_success_route(
 ) -> dict:
     """Override a finished formal run and every node in it to succeeded.
 
-    The permission is ``task.clear``: the same recovery role that may reopen a
-    run. No operator runs and no downstream node is queued; the run-level
+    Requires ``task.mark_success`` on the run's task. No operator runs and no
+    downstream node is queued; the run-level
     placeholder attempt is synced so it cannot keep a failed status. The audit
     row records the previous status, the marked nodes, and the frozen attempts.
     """
@@ -637,7 +639,7 @@ def mark_run_success_route(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.clear")
+    require_task_perm(session, actor, run.dag_id, "task.mark_success")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     # The request session must not hold a read lock across the override write.
     session.rollback()
@@ -665,8 +667,8 @@ def mark_success(
 ) -> dict:
     """Override one non-succeeded node in a finished formal run.
 
-    The permission is ``task.clear``: the same recovery role that may reopen a
-    run. Only the selected node changes; downstream nodes are not queued. The
+    Requires ``task.mark_success`` on the run's task. Only the selected node
+    changes; downstream nodes are not queued. The
     audit row records the previous status and the attempts that were frozen.
     """
     actor = current_actor(request)
@@ -676,7 +678,7 @@ def mark_success(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.clear")
+    require_task_perm(session, actor, run.dag_id, "task.mark_success")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     # The request session must not hold a read lock across the override write.
     session.rollback()
@@ -733,10 +735,10 @@ def read_attempt_log(
     ``offset`` is a byte index into ``logs/{dag_id}/{run_id}/{attempt_id}.log``,
     not a line index. The JSON body has ``content``, ``next_offset``, and
     ``eof``. Pass ``next_offset`` as the next ``offset`` to append only the
-    new bytes. ``download=true`` returns the file as written for editors and
-    global admins; callers without ``task.edit`` are strictly forced to
-    ``view="output"`` server-side and receive only ``[USER]`` lines on both
-    JSON and ``download=true`` responses.
+    new bytes. ``download=true`` returns the file as written for callers with
+    ``task.view_logs`` and global admins; callers without ``task.view_logs``
+    are strictly forced to ``view="output"`` server-side and receive only
+    ``[USER]`` lines on both JSON and ``download=true`` responses.
     """
     actor = _run_reader(request)
     run = session.get(Run, run_id)

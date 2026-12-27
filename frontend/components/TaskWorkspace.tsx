@@ -658,6 +658,8 @@ export function TaskWorkspace() {
   const canDesign = admin || hasTaskPermission(displayedDetail?.permissions, "task.edit");
   const canTrigger = admin || hasTaskPermission(displayedDetail?.permissions, "task.trigger");
   const canCancel = admin || hasTaskPermission(displayedDetail?.permissions, "task.cancel");
+  const canDownloadArtifacts =
+    admin || hasTaskPermission(displayedDetail?.permissions, "task.download_artifacts");
   const canAccess = admin || hasTaskPermission(displayedDetail?.permissions, "task.manage_access");
 
   const detailIsCurrent =
@@ -1707,6 +1709,7 @@ export function TaskWorkspace() {
                   taskEnabled={displayedDetail.is_enabled}
                   canTrigger={canTrigger}
                   canCancel={canCancel}
+                  canDownloadArtifacts={canDownloadArtifacts}
                   viewRunId={viewRunId}
                   refreshToken={detailToken}
                   onViewRun={setViewRunId}

@@ -315,6 +315,7 @@ describe("TaskRunPanel retry and cache behavior", () => {
           published
           canTrigger
           canCancel
+          canDownloadArtifacts
           viewRunId={99}
           refreshToken={0}
           onViewRun={() => {}}
@@ -339,6 +340,7 @@ describe("TaskRunPanel retry and cache behavior", () => {
           published
           canTrigger
           canCancel
+          canDownloadArtifacts
           viewRunId={99}
           refreshToken={1}
           onViewRun={() => {}}
@@ -346,6 +348,58 @@ describe("TaskRunPanel retry and cache behavior", () => {
       );
     });
     await flush(10);
+    expect(container?.querySelector('[data-testid="console-artifacts-bar"]')).toBeNull();
+  });
+
+  it("skips fetching artifacts when canDownloadArtifacts is false", async () => {
+    const requested: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/dags/42/versions")) {
+        return jsonResponse(200, [{ id: 1, version: 1, is_active: true, archived: false }]);
+      }
+      if (url.endsWith("/dags/42")) {
+        return jsonResponse(200, { id: 42, can_select_version: false });
+      }
+      if (url.includes("/input-schema")) {
+        return jsonResponse(200, { fields: [] });
+      }
+      if (url.includes("/runs/99/logs")) {
+        return jsonResponse(200, {
+          run_id: 99,
+          dag_id: 42,
+          version: 1,
+          status: "success",
+          started_at: null,
+          finished_at: null,
+          updated_at: null,
+          total_bytes: 0,
+          omitted_nodes: 0,
+          can_view_technical_logs: false,
+          nodes: [],
+        });
+      }
+      return jsonResponse(403, { detail: "forbidden" });
+    });
+
+    await act(async () => {
+      root?.render(
+        <TaskRunPanel
+          taskId={42}
+          published
+          canTrigger
+          canCancel
+          canDownloadArtifacts={false}
+          viewRunId={99}
+          refreshToken={0}
+          onViewRun={() => {}}
+        />,
+      );
+    });
+    await flush(10);
+
+    expect(requested.some((url) => url.includes("/artifacts"))).toBe(false);
     expect(container?.querySelector('[data-testid="console-artifacts-bar"]')).toBeNull();
   });
 });

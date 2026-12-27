@@ -49,6 +49,7 @@ LOGIN_WHITELIST_REMOVED = "login_whitelist_removed"
 PLUGINS_RELOADED = "plugins_reloaded"
 RUN_CANCELLED = "run_cancelled"
 RUN_COMPLETED = "run_completed"
+ROLE_RESET = "role_reset"
 
 
 def append_audit(

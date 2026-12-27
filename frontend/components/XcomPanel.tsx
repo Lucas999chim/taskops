@@ -24,11 +24,13 @@ export function XcomPanel({
   attemptId,
   attemptStatus,
   open,
+  canView = true,
 }: {
   runId: string | number;
   attemptId: number | null;
   attemptStatus: string | null;
   open: boolean;
+  canView?: boolean;
 }) {
   const { message } = App.useApp();
   const { token } = theme.useToken();
@@ -39,7 +41,7 @@ export function XcomPanel({
   const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !canView) return;
     let stopped = false;
     const controller = new AbortController();
 
@@ -76,9 +78,20 @@ export function XcomPanel({
       stopped = true;
       controller.abort();
     };
-  }, [open, runId, attemptId, attemptStatus]);
+  }, [open, canView, runId, attemptId, attemptStatus]);
 
   if (!open) return null;
+
+  if (!canView) {
+    return (
+      <section style={{ marginBottom: 16 }}>
+        <Typography.Text strong>XCom</Typography.Text>
+        <Typography.Paragraph type="secondary" style={{ margin: "8px 0 0" }}>
+          You do not have permission to view XCom outputs for this task.
+        </Typography.Paragraph>
+      </section>
+    );
+  }
 
   const selected = attempts?.find((row) => row.attemptId === attemptId) ?? null;
   const notice = attempts === null ? null : noticeFor(selected?.xcom ?? null, attempts);

@@ -18,9 +18,14 @@ export function isSessionEnding() {
 
 export type TaskPermission =
   | "task.view"
+  | "task.download_artifacts"
+  | "task.view_xcom"
+  | "task.view_logs"
   | "task.trigger"
+  | "task.select_version"
   | "task.cancel"
   | "task.clear"
+  | "task.mark_success"
   | "task.edit"
   | "task.publish"
   | "task.delete"
