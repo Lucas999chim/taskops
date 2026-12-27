@@ -29,13 +29,22 @@ from app.models.access import (
 )
 from app.models.dag import Dag
 from app.services.rbac import Actor
-from app.services.system_settings import show_builtin_examples
+from app.services.system_settings import (
+    get_setting,
+    set_setting,
+    show_builtin_examples,
+)
 
 Permission = Literal[
     "task.view",
+    "task.download_artifacts",
+    "task.view_xcom",
+    "task.view_logs",
     "task.trigger",
+    "task.select_version",
     "task.cancel",
     "task.clear",
+    "task.mark_success",
     "task.edit",
     "task.publish",
     "task.delete",
@@ -43,10 +52,18 @@ Permission = Literal[
 ]
 
 ATOMIC_PERMISSIONS: tuple[Permission, ...] = (
+    # View & Outputs (4)
     "task.view",
+    "task.download_artifacts",
+    "task.view_xcom",
+    "task.view_logs",
+    # Execution & Operations (5)
     "task.trigger",
+    "task.select_version",
     "task.cancel",
     "task.clear",
+    "task.mark_success",
+    # Authoring & Admin (4)
     "task.edit",
     "task.publish",
     "task.delete",
@@ -54,23 +71,50 @@ ATOMIC_PERMISSIONS: tuple[Permission, ...] = (
 )
 ALL_PERMISSIONS: frozenset[str] = frozenset(ATOMIC_PERMISSIONS)
 
-ViewerPermissions: frozenset[str] = frozenset({"task.view"})
-RunnerPermissions: frozenset[str] = frozenset({"task.view", "task.trigger"})
+ViewerPermissions: frozenset[str] = frozenset(
+    {
+        "task.view",
+        "task.download_artifacts",
+    }
+)
+RunnerPermissions: frozenset[str] = frozenset(
+    {
+        "task.view",
+        "task.download_artifacts",
+        "task.trigger",
+    }
+)
 OperatorPermissions: frozenset[str] = frozenset(
-    {"task.view", "task.trigger", "task.cancel", "task.clear"}
+    {
+        "task.view",
+        "task.download_artifacts",
+        "task.view_xcom",
+        "task.view_logs",
+        "task.trigger",
+        "task.cancel",
+        "task.clear",
+        "task.mark_success",
+    }
 )
 EditorPermissions: frozenset[str] = frozenset(
     {
         "task.view",
+        "task.download_artifacts",
+        "task.view_xcom",
+        "task.view_logs",
         "task.trigger",
+        "task.select_version",
         "task.cancel",
         "task.clear",
+        "task.mark_success",
         "task.edit",
         "task.publish",
     }
 )
 
-# Four protected system roles. Their permission sets never change.
+# Default permission sets for the four protected system roles. Global Admins
+# may customize permissions on these roles in Admin -> Roles; Reset restores
+# the defaults defined here.
 SYSTEM_ROLES: dict[str, frozenset[str]] = {
     "Viewer": ViewerPermissions,
     "Runner": RunnerPermissions,
@@ -78,6 +122,17 @@ SYSTEM_ROLES: dict[str, frozenset[str]] = {
     "Editor": EditorPermissions,
 }
 SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
+
+# Zero-migration one-time upgrade marker stored in ``system_settings``.
+RBAC_ATOMIC_PERMISSIONS_VERSION_KEY = "rbac_atomic_permissions_version"
+RBAC_ATOMIC_PERMISSIONS_VERSION = 2
+
+_CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
+    "task.view": ("task.download_artifacts",),
+    "task.clear": ("task.mark_success",),
+    "task.edit": ("task.view_logs", "task.view_xcom", "task.select_version"),
+    "task.publish": ("task.select_version",),
+}
 
 SubjectType = Literal["user", "team"]
 Effect = Literal["allow", "deny"]
@@ -127,8 +182,39 @@ def is_service_account(actor: Actor) -> bool:
     return actor.service_account_id is not None
 
 
+def _current_rbac_atomic_version(session: Session) -> int:
+    raw = get_setting(session, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY, 0)
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    return 0
+
+
+def _backfill_custom_role_permissions(permissions: Iterable[str]) -> list[str]:
+    expanded = {perm for perm in permissions if perm in ALL_PERMISSIONS}
+    for source_perm, additions in _CUSTOM_ROLE_BACKFILL_RULES.items():
+        if source_perm in expanded:
+            expanded.update(additions)
+    return sorted(expanded)
+
+
+def is_system_role_customized(role: RbacRole) -> bool:
+    """True when a built-in system role differs from its default permission set."""
+    if not role.is_system or role.name not in SYSTEM_ROLES:
+        return False
+    return role_permission_set(role) != SYSTEM_ROLES[role.name]
+
+
 def ensure_system_roles(session: Session) -> None:
-    """Seed or repair the four protected roles. Idempotent."""
+    """Seed missing system roles and run the one-time 8 -> 13 permission upgrade.
+
+    After ``rbac_atomic_permissions_version`` reaches ``2``, existing system
+    role permissions are never overwritten, so Global Admin customizations
+    persist across restarts and ``GET /roles`` calls.
+    """
     existing = {
         row.name: row
         for row in session.scalars(
@@ -140,12 +226,46 @@ def ensure_system_roles(session: Session) -> None:
         wanted = sorted(SYSTEM_ROLES[name])
         row = existing.get(name)
         if row is None:
-            session.add(RbacRole(name=name, permissions=wanted, is_system=True))
+            row = RbacRole(name=name, permissions=wanted, is_system=True)
+            session.add(row)
+            existing[name] = row
             changed = True
-        elif not row.is_system or list(row.permissions or []) != wanted:
+        elif not row.is_system:
             row.is_system = True
-            row.permissions = wanted
             changed = True
+
+    if _current_rbac_atomic_version(session) < RBAC_ATOMIC_PERMISSIONS_VERSION:
+        # One-time idempotent upgrade from the 8-permission model to 13 atomic
+        # permissions without any Alembic migration.
+        for name in SYSTEM_ROLE_ORDER:
+            wanted = sorted(SYSTEM_ROLES[name])
+            row = existing[name]
+            if sorted(perm for perm in (row.permissions or []) if perm in ALL_PERMISSIONS) != wanted:
+                row.permissions = wanted
+                changed = True
+            if not row.is_system:
+                row.is_system = True
+                changed = True
+
+        custom_roles = session.scalars(
+            select(RbacRole).where(RbacRole.name.notin_(SYSTEM_ROLE_ORDER))
+        ).all()
+        for custom in custom_roles:
+            upgraded = _backfill_custom_role_permissions(custom.permissions or [])
+            current = sorted(
+                perm for perm in (custom.permissions or []) if perm in ALL_PERMISSIONS
+            )
+            if upgraded != current:
+                custom.permissions = upgraded
+                changed = True
+
+        set_setting(
+            session,
+            RBAC_ATOMIC_PERMISSIONS_VERSION_KEY,
+            RBAC_ATOMIC_PERMISSIONS_VERSION,
+        )
+        changed = True
+
     if changed:
         session.flush()
 
@@ -581,10 +701,10 @@ def can_select_run_version(
 ) -> bool:
     """True when the actor may run a published version other than active.
 
-    Runners, operators, viewers, custom roles holding only ``task.trigger``,
+    Runners, operators, viewers, custom roles without ``task.select_version``,
     and service accounts are locked to the active version. Global admins,
-    legacy developers, and holders of an effective ``task.edit`` or
-    ``task.publish`` on this task may pick any published non-archived version.
+    legacy developers, and holders of an effective ``task.select_version`` on
+    this task may pick any published non-archived version.
     ``actor is None`` is the scheduler/system path, which always uses active.
     """
     if actor is None:
@@ -596,17 +716,16 @@ def can_select_run_version(
     dag = session.get(Dag, dag_id)
     if dag is None:
         return False
-    permissions = task_permissions(session, actor, dag)
-    return bool(permissions & {"task.edit", "task.publish"})
+    return "task.select_version" in task_permissions(session, actor, dag)
 
 
 def can_view_technical_logs(
     session: Session, actor: Actor | None, dag_id: int
 ) -> bool:
-    """True only for global admins or holders of effective ``task.edit``.
+    """True only for global admins or holders of effective ``task.view_logs``.
 
-    Runners, Viewers, Operators without ``task.edit``, and service accounts
-    cannot view or download technical logs or internal error details.
+    Callers without ``task.view_logs`` and service accounts cannot view or
+    download technical logs or internal error details.
     """
     if actor is None:
         return False
@@ -617,7 +736,7 @@ def can_view_technical_logs(
     dag = session.get(Dag, dag_id)
     if dag is None:
         return False
-    return "task.edit" in task_permissions(session, actor, dag)
+    return "task.view_logs" in task_permissions(session, actor, dag)
 
 
 def can_view_technical_logs_many(
@@ -638,7 +757,7 @@ def can_view_technical_logs_many(
         dags.extend(session.scalars(select(Dag).where(Dag.id.in_(batch))).all())
     permissions = task_permissions_many(session, actor, dags)
     return {
-        dag_id: "task.edit" in permissions.get(dag_id, frozenset())
+        dag_id: "task.view_logs" in permissions.get(dag_id, frozenset())
         for dag_id in ids
     }
 

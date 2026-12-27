@@ -32,15 +32,35 @@ import {
 
 const LIST_PAGE_SIZE = 10;
 
-const PERMISSIONS = [
-  ["task.view", "View"],
-  ["task.trigger", "Trigger"],
-  ["task.cancel", "Cancel"],
-  ["task.clear", "Clear"],
-  ["task.edit", "Edit"],
-  ["task.publish", "Publish"],
-  ["task.delete", "Delete"],
-  ["task.manage_access", "Manage access"],
+const PERMISSION_GROUPS = [
+  {
+    label: "View & Outputs",
+    permissions: [
+      ["task.view", "View"],
+      ["task.download_artifacts", "Download artifacts"],
+      ["task.view_xcom", "View XCom"],
+      ["task.view_logs", "View logs"],
+    ],
+  },
+  {
+    label: "Execution & Operations",
+    permissions: [
+      ["task.trigger", "Trigger"],
+      ["task.select_version", "Select version"],
+      ["task.cancel", "Cancel"],
+      ["task.clear", "Clear"],
+      ["task.mark_success", "Mark success"],
+    ],
+  },
+  {
+    label: "Authoring & Admin",
+    permissions: [
+      ["task.edit", "Edit"],
+      ["task.publish", "Publish"],
+      ["task.delete", "Delete"],
+      ["task.manage_access", "Manage access"],
+    ],
+  },
 ] as const;
 
 type RoleRow = {
@@ -48,6 +68,8 @@ type RoleRow = {
   name: string;
   permissions: string[];
   is_system: boolean;
+  default_permissions?: string[] | null;
+  is_customized?: boolean;
   in_use: number;
 };
 
@@ -1066,6 +1088,17 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       message.error(explain(await readJson(response), response.status));
       return;
     }
+    message.success("Role updated");
+    await load();
+  }
+
+  async function resetRole(row: RoleRow) {
+    const response = await apiFetch(`/roles/${row.id}/reset`, { method: "POST" });
+    if (!response.ok) {
+      message.error(explain(await readJson(response), response.status));
+      return;
+    }
+    message.success(`${row.name} reset to defaults`);
     await load();
   }
 
@@ -1082,11 +1115,15 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     {
       title: "Role",
       key: "role",
+      width: 210,
       render: (_value, row) => (
         <div>
-          <div className="flex items-center gap-2 font-medium">
-            {row.name}
+          <div className="flex flex-wrap items-center gap-1.5 font-medium">
+            <span>{row.name}</span>
             {row.is_system ? <Tag color="gold">System</Tag> : null}
+            {row.is_system && row.is_customized ? (
+              <Tag color="blue">Customized</Tag>
+            ) : null}
           </div>
           <div className="text-xs text-fg-muted">Used by {row.in_use} ACL entr{row.in_use === 1 ? "y" : "ies"}</div>
         </div>
@@ -1096,56 +1133,90 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       title: "Permissions",
       key: "permissions",
       render: (_value, row) => (
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-          {PERMISSIONS.map(([key, label]) => (
-            <Checkbox
-              key={key}
-              checked={row.permissions.includes(key)}
-              disabled={row.is_system}
-              onChange={(event) => {
-                const next = event.target.checked
-                  ? [...row.permissions, key]
-                  : row.permissions.filter((item) => item !== key);
-                setRoles((current) =>
-                  current.map((item) =>
-                    item.id === row.id ? { ...item, permissions: next } : item,
-                  ),
-                );
-              }}
+        <div className="grid gap-2 md:grid-cols-3">
+          {PERMISSION_GROUPS.map((group) => (
+            <div
+              key={group.label}
+              className="rounded-md border border-border/70 bg-surface-2/40 px-2.5 py-2"
             >
-              {label}
-            </Checkbox>
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                {group.label}
+              </div>
+              <div className="flex flex-col gap-1">
+                {group.permissions.map(([key, label]) => (
+                  <Checkbox
+                    key={key}
+                    checked={row.permissions.includes(key)}
+                    disabled={!canManage}
+                    onChange={(event) => {
+                      const next = event.target.checked
+                        ? Array.from(new Set([...row.permissions, key]))
+                        : row.permissions.filter((item) => item !== key);
+                      setRoles((current) =>
+                        current.map((item) =>
+                          item.id === row.id ? { ...item, permissions: next } : item,
+                        ),
+                      );
+                    }}
+                  >
+                    <span className="text-xs">{label}</span>
+                  </Checkbox>
+                ))}
+              </div>
+            </div>
           ))}
-          {!row.is_system ? (
-            <Button
-              size="small"
-              disabled={samePermissions(row.permissions, savedRoles[row.id] ?? [])}
-              onClick={() => void savePermissions(row, row.permissions)}
-            >
-              Save
-            </Button>
-          ) : null}
         </div>
       ),
     },
     {
       title: "Actions",
       key: "actions",
-      width: 100,
-      render: (_value, row) =>
-        !row.is_system ? (
-          <Popconfirm
-            title={`Delete ${row.name}?`}
-            okText="Delete"
-            cancelText="Cancel"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => remove(row)}
-          >
-            <Button type="link" danger size="small" className="px-0">
-              Delete
+      width: 132,
+      render: (_value, row) => (
+        <div className="flex flex-col items-start gap-1.5">
+          {canManage ? (
+            <Button
+              size="small"
+              data-testid={`role-save-${row.name}`}
+              disabled={samePermissions(row.permissions, savedRoles[row.id] ?? [])}
+              onClick={() => void savePermissions(row, row.permissions)}
+            >
+              Save
             </Button>
-          </Popconfirm>
-        ) : null,
+          ) : null}
+          {canManage && row.is_system && row.is_customized ? (
+            <Popconfirm
+              title={`Reset ${row.name} to default permissions?`}
+              description="All ACL holders will immediately revert to the default permissions."
+              okText="Reset"
+              cancelText="Cancel"
+              onConfirm={() => resetRole(row)}
+            >
+              <Button
+                type="link"
+                size="small"
+                className="px-0"
+                data-testid={`role-reset-${row.name}`}
+              >
+                Reset
+              </Button>
+            </Popconfirm>
+          ) : null}
+          {canManage && !row.is_system ? (
+            <Popconfirm
+              title={`Delete ${row.name}?`}
+              okText="Delete"
+              cancelText="Cancel"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => remove(row)}
+            >
+              <Button type="link" danger size="small" className="px-0">
+                Delete
+              </Button>
+            </Popconfirm>
+          ) : null}
+        </div>
+      ),
     },
   ];
 
@@ -1169,7 +1240,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           </Button>
         ) : null}
       </div>
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-x-auto rounded-lg border border-border">
         <Table<RoleRow>
           rowKey="id"
           size="middle"
@@ -1221,21 +1292,33 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           </label>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1 text-xs text-fg-secondary">Permissions</legend>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {PERMISSIONS.map(([key, label]) => (
-                <Checkbox
-                  key={key}
-                  checked={picked.includes(key)}
-                  onChange={(event) =>
-                    setPicked((current) =>
-                      event.target.checked
-                        ? [...current, key]
-                        : current.filter((item) => item !== key),
-                    )
-                  }
+            <div className="grid gap-2 sm:grid-cols-3">
+              {PERMISSION_GROUPS.map((group) => (
+                <div
+                  key={group.label}
+                  className="rounded-md border border-border/70 bg-surface-2/40 px-2.5 py-2"
                 >
-                  {label}
-                </Checkbox>
+                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                    {group.label}
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {group.permissions.map(([key, label]) => (
+                      <Checkbox
+                        key={key}
+                        checked={picked.includes(key)}
+                        onChange={(event) =>
+                          setPicked((current) =>
+                            event.target.checked
+                              ? Array.from(new Set([...current, key]))
+                              : current.filter((item) => item !== key),
+                          )
+                        }
+                      >
+                        <span className="text-xs">{label}</span>
+                      </Checkbox>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </fieldset>

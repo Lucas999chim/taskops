@@ -581,6 +581,7 @@ export const ACTION_LABEL: Record<string, string> = {
   team_member_removed: "Team member removed",
   role_created: "Role created",
   role_updated: "Role updated",
+  role_reset: "Role reset",
   role_deleted: "Role deleted",
   user_enabled: "User enabled",
   user_disabled: "User disabled",

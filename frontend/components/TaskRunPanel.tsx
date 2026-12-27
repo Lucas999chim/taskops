@@ -53,6 +53,7 @@ export function TaskRunPanel({
   taskEnabled = true,
   canTrigger,
   canCancel,
+  canDownloadArtifacts = false,
   viewRunId,
   refreshToken,
   onViewRun,
@@ -62,6 +63,7 @@ export function TaskRunPanel({
   taskEnabled?: boolean;
   canTrigger: boolean;
   canCancel: boolean;
+  canDownloadArtifacts?: boolean;
   viewRunId: number | null;
   refreshToken: number;
   onViewRun: (runId: number | null) => void;
@@ -405,7 +407,7 @@ export function TaskRunPanel({
   const logsStatus = logs?.status ?? null;
 
   useEffect(() => {
-    if (viewRunId === null) return;
+    if (viewRunId === null || !canDownloadArtifacts) return;
     const targetRunId = viewRunId;
     let stopped = false;
     let timer = 0;
@@ -453,14 +455,14 @@ export function TaskRunPanel({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [viewRunId, logsStatus, reloadToken, refreshToken]);
+  }, [viewRunId, canDownloadArtifacts, logsStatus, reloadToken, refreshToken]);
 
   const currentArtifacts =
-    viewRunId !== null && artifactsState?.runId === viewRunId
+    canDownloadArtifacts && viewRunId !== null && artifactsState?.runId === viewRunId
       ? artifactsState.artifacts
       : [];
   const currentArtifactsTruncated =
-    viewRunId !== null && artifactsState?.runId === viewRunId
+    canDownloadArtifacts && viewRunId !== null && artifactsState?.runId === viewRunId
       ? artifactsState.truncated
       : false;
   const runTooltip = manualTriggersBlocked
@@ -628,6 +630,7 @@ export function TaskRunPanel({
         onRetry={() => setReloadToken((value) => value + 1)}
         artifacts={currentArtifacts}
         artifactsTruncated={currentArtifactsTruncated}
+        canDownloadArtifacts={canDownloadArtifacts}
         logView={logView}
         onLogViewChange={setLogView}
       />

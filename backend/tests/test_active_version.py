@@ -378,6 +378,7 @@ def test_custom_roles_with_edit_or_publish_can_select_versions(client):
     assert v1["id"] != v2["id"]
 
     for role_name, permissions in (
+        ("select-only", ["task.view", "task.trigger", "task.select_version"]),
         ("edit-only", ["task.view", "task.trigger", "task.edit"]),
         ("publish-only", ["task.view", "task.trigger", "task.publish"]),
         ("trigger-only", ["task.view", "task.trigger"]),
@@ -398,7 +399,7 @@ def test_custom_roles_with_edit_or_publish_can_select_versions(client):
         headers = login(client, username)
         detail = client.get(f"/dags/{dag_id}", headers=headers)
         assert detail.status_code == 200, detail.text
-        expected = role_name != "trigger-only"
+        expected = role_name == "select-only"
         assert detail.json()["can_select_version"] is expected, detail.text
         response = client.post(
             f"/dags/{dag_id}/trigger", headers=headers, json={"dag_version_id": v1["id"]}

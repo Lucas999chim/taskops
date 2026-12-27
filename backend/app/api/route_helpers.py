@@ -258,7 +258,7 @@ def _can_select_with_permissions(
         return False
     if is_global_admin(actor) or actor.role == "developer":
         return True
-    return bool(permissions & {"task.edit", "task.publish"})
+    return "task.select_version" in permissions
 
 
 def _version_numbers(session: Session, runs: list[Run]) -> dict[int, int]:

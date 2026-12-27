@@ -36,7 +36,7 @@ def test_task_acl_beats_folder_acl_and_deny_beats_allow(client):
 
     headers = login(client, "alice")
     payload = client.get(f"/dags/{task}", headers=headers).json()
-    assert payload["permissions"] == ["task.view"]
+    assert payload["permissions"] == ["task.download_artifacts", "task.view"]
     assert client.post(f"/dags/{task}/trigger", headers=headers, json={}).status_code == 403
 
     # An explicit deny on the same layer removes a permission from the union.
@@ -56,7 +56,11 @@ def test_person_and_team_allow_entries_are_a_union(client):
 
     headers = login(client, "bob")
     payload = client.get(f"/dags/{task}", headers=headers).json()
-    assert payload["permissions"] == ["task.trigger", "task.view"]
+    assert payload["permissions"] == [
+        "task.download_artifacts",
+        "task.trigger",
+        "task.view",
+    ]
     assert client.post(f"/dags/{task}/trigger", headers=headers, json={}).status_code == 201
 
 
@@ -215,8 +219,9 @@ def test_permission_changes_apply_on_the_next_request(client):
 
 def test_delete_protection_returns_409(client):
     admin_only = role_id(client, "Viewer")
+    # System role permissions are editable, but renaming and deleting stay 409.
     assert client.patch(
-        f"/roles/{admin_only}", json={"permissions": ["task.view"]}
+        f"/roles/{admin_only}", json={"name": "ViewerRenamed"}
     ).status_code == 409
     assert client.delete(f"/roles/{admin_only}").status_code == 409
 
@@ -326,8 +331,12 @@ def test_batch_task_permissions_preserve_acl_precedence(client):
     assert listed.status_code == 200, listed.text
     rows = {row["id"]: row for row in listed.json()}
 
-    assert rows[inherited]["permissions"] == ["task.trigger", "task.view"]
-    assert rows[overridden]["permissions"] == ["task.view"]
+    assert rows[inherited]["permissions"] == [
+        "task.download_artifacts",
+        "task.trigger",
+        "task.view",
+    ]
+    assert rows[overridden]["permissions"] == ["task.download_artifacts", "task.view"]
     assert denied not in rows
     assert hidden not in rows
 
@@ -563,7 +572,7 @@ def test_can_select_version_follows_task_edit_and_publish_permissions(client):
     assert client.get(f"/dags/{task}").json()["can_select_version"] is True
 
     # A custom role with only task.trigger stays locked to the active version;
-    # adding task.edit or task.publish opens version selection.
+    # only task.select_version opens version selection.
     role = client.post(
         "/roles",
         json={"name": "Trigger Only", "permissions": ["task.view", "task.trigger"]},
@@ -580,5 +589,13 @@ def test_can_select_version_follows_task_edit_and_publish_permissions(client):
         )
         assert patched.status_code == 200, patched.text
         assert (
-            client.get(f"/dags/{task}", headers=headers).json()["can_select_version"] is True
+            client.get(f"/dags/{task}", headers=headers).json()["can_select_version"] is False
         )
+    patched = client.patch(
+        f"/roles/{role.json()['id']}",
+        json={"permissions": ["task.view", "task.trigger", "task.select_version"]},
+    )
+    assert patched.status_code == 200, patched.text
+    assert (
+        client.get(f"/dags/{task}", headers=headers).json()["can_select_version"] is True
+    )

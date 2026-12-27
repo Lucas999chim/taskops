@@ -33,11 +33,13 @@ from app.schemas import (
 )
 from app.services.access import (
     ALL_PERMISSIONS,
+    SYSTEM_ROLES,
     can_manage_task_access,
     can_manage_team_members,
     ensure_system_roles,
     is_global_admin,
     is_service_account,
+    is_system_role_customized,
     team_admin_team_ids,
 )
 from app.services.api_docs_settings import (
@@ -52,6 +54,7 @@ from app.services.audit_log import (
     APPEARANCE_UPDATED,
     BRAND_ICON_RESET,
     BRAND_ICON_UPDATED,
+    ROLE_RESET,
     SCHEDULER_PAUSED,
     SCHEDULER_RESUMED,
     append_audit,
@@ -369,6 +372,43 @@ def remove_team_member(
     session.commit()
 
 
+def _role_usage_count(session: Session, role_id: int) -> int:
+    folder_count = (
+        session.scalar(
+            select(func.count()).select_from(FolderAcl).where(FolderAcl.role_id == role_id)
+        )
+        or 0
+    )
+    task_count = (
+        session.scalar(
+            select(func.count()).select_from(TaskAcl).where(TaskAcl.role_id == role_id)
+        )
+        or 0
+    )
+    return int(folder_count) + int(task_count)
+
+
+def _role_payload(role: RbacRole, in_use: int) -> dict:
+    is_system = bool(role.is_system)
+    permissions = sorted(
+        perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS
+    )
+    default_permissions = (
+        sorted(SYSTEM_ROLES[role.name])
+        if is_system and role.name in SYSTEM_ROLES
+        else None
+    )
+    return {
+        "id": role.id,
+        "name": role.name,
+        "permissions": permissions,
+        "is_system": is_system,
+        "default_permissions": default_permissions,
+        "is_customized": is_system_role_customized(role),
+        "in_use": in_use,
+    }
+
+
 @router.get("/roles")
 def list_roles(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = current_actor(request)
@@ -389,18 +429,7 @@ def list_roles(request: Request, session: Session = Depends(get_db)) -> list[dic
         select(RbacRole).order_by(RbacRole.is_system.desc(), RbacRole.name.asc())
     ).all()
     session.commit()
-    return [
-        {
-            "id": role.id,
-            "name": role.name,
-            "permissions": sorted(
-                perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS
-            ),
-            "is_system": bool(role.is_system),
-            "in_use": usage.get(role.id, 0),
-        }
-        for role in roles
-    ]
+    return [_role_payload(role, usage.get(role.id, 0)) for role in roles]
 
 
 @router.post("/roles", status_code=201)
@@ -425,13 +454,7 @@ def create_role(
         detail={"name": row.name, "permissions": permissions},
     )
     session.commit()
-    return {
-        "id": row.id,
-        "name": row.name,
-        "permissions": permissions,
-        "is_system": False,
-        "in_use": 0,
-    }
+    return _role_payload(row, 0)
 
 
 @router.patch("/roles/{role_id}")
@@ -447,8 +470,11 @@ def update_role(
     if row is None:
         raise HTTPException(status_code=404, detail="role not found")
     if row.is_system:
-        raise HTTPException(status_code=409, detail="system role is protected")
-    if body.name is not None:
+        if body.name is not None and body.name.strip() != row.name:
+            raise HTTPException(
+                status_code=409, detail="system role name cannot be changed"
+            )
+    elif body.name is not None:
         row.name = body.name.strip()
     if body.permissions is not None:
         row.permissions = _clean_permissions(body.permissions)
@@ -462,15 +488,50 @@ def update_role(
         action="role_updated",
         resource_type="role",
         resource_id=str(row.id),
-        detail={"name": row.name, "permissions": row.permissions},
+        detail={
+            "name": row.name,
+            "permissions": sorted(row.permissions or []),
+            "is_system": bool(row.is_system),
+        },
     )
+    in_use = _role_usage_count(session, row.id)
     session.commit()
-    return {
-        "id": row.id,
-        "name": row.name,
-        "permissions": sorted(row.permissions or []),
-        "is_system": False,
-    }
+    return _role_payload(row, in_use)
+
+
+@router.post("/roles/{role_id}/reset")
+def reset_role(
+    role_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(RbacRole, role_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="role not found")
+    if not row.is_system or row.name not in SYSTEM_ROLES:
+        raise HTTPException(status_code=400, detail="only system roles can be reset")
+    previous_permissions = sorted(
+        perm for perm in (row.permissions or []) if perm in ALL_PERMISSIONS
+    )
+    defaults = sorted(SYSTEM_ROLES[row.name])
+    row.permissions = defaults
+    session.flush()
+    append_audit(
+        session,
+        actor=actor.username,
+        action=ROLE_RESET,
+        resource_type="role",
+        resource_id=str(row.id),
+        detail={
+            "name": row.name,
+            "previous_permissions": previous_permissions,
+            "permissions": defaults,
+            "is_system": True,
+        },
+    )
+    in_use = _role_usage_count(session, row.id)
+    session.commit()
+    return _role_payload(row, in_use)
 
 
 @router.delete("/roles/{role_id}", status_code=204)
