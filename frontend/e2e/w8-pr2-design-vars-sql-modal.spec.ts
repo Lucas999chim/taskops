@@ -645,9 +645,7 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
     const zLayers = await page.evaluate(() => {
       const layer = document.querySelector("[data-source-editor-layer]");
       const scrimZ = layer ? Number(getComputedStyle(layer).zIndex) : 0;
-      const toastContainer = Array.from(document.querySelectorAll("div")).find((el) =>
-        el.className.includes("top-2") && el.className.includes("z-[100]"),
-      );
+      const toastContainer = document.querySelector("[data-toast-container]");
       const toastZ = toastContainer ? Number(getComputedStyle(toastContainer).zIndex) : 0;
       return { scrimZ, toastZ };
     });

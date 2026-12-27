@@ -13,6 +13,7 @@ import {
   docsServerUrl,
   type DocsScope,
 } from "@/lib/apiDocs";
+import { useEnvDocumentTitle, useSystemEnv } from "@/lib/envBadge";
 import {
   readStoredReturnPath,
   resolveApiDocsReturnPath,
@@ -25,6 +26,8 @@ const subscribeNoop = () => () => undefined;
 
 export function ApiDocsView() {
   const { resolvedTheme } = useTheme();
+  const env = useSystemEnv();
+  useEnvDocumentTitle(env?.environment_label ?? "", env?.workspace_name);
   const [admin, setAdmin] = useState(false);
   const [viewer, setViewer] = useState<SessionUser | null>(null);
   const [scope, setScope] = useState<DocsScope>("integration");

@@ -7,7 +7,7 @@ import { useSession } from "@/components/SessionGate";
 import { parseRunArtifacts, type RunArtifact } from "@/components/RunArtifactsPanel";
 import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { RunInputsForm } from "@/components/RunInputsForm";
-import { App, Alert, Button, Select } from "@/components/ui/kit";
+import { App, Alert, Button, Select, Tooltip } from "@/components/ui/kit";
 import {
   defaultRunVersion,
   parseVersionOptions,
@@ -463,6 +463,28 @@ export function TaskRunPanel({
     viewRunId !== null && artifactsState?.runId === viewRunId
       ? artifactsState.truncated
       : false;
+  const runTooltip = manualTriggersBlocked
+    ? "Maintenance mode is active: manual triggers are temporarily disabled."
+    : undefined;
+  const runButton = (
+    <Button
+      type="primary"
+      onClick={() => void triggerRun()}
+      disabled={
+        !canTrigger ||
+        !published ||
+        !taskEnabled ||
+        manualTriggersBlocked ||
+        versionId === null ||
+        submitting ||
+        schemaLoading
+      }
+      loading={submitting}
+    >
+      <Play className="size-4" aria-hidden="true" />
+      Run task
+    </Button>
+  );
 
   return (
     <div className="flex min-h-[calc(100dvh-19rem)] flex-col gap-4">
@@ -512,28 +534,15 @@ export function TaskRunPanel({
                 Cancel
               </Button>
             ) : null}
-            <Button
-              type="primary"
-              onClick={() => void triggerRun()}
-              title={
-                manualTriggersBlocked
-                  ? "Maintenance mode is active: manual triggers are temporarily disabled."
-                  : undefined
-              }
-              disabled={
-                !canTrigger ||
-                !published ||
-                !taskEnabled ||
-                manualTriggersBlocked ||
-                versionId === null ||
-                submitting ||
-                schemaLoading
-              }
-              loading={submitting}
-            >
-              <Play className="size-4" aria-hidden="true" />
-              Run task
-            </Button>
+            {runTooltip ? (
+              <Tooltip title={runTooltip}>
+                <span className="inline-flex" tabIndex={0}>
+                  {runButton}
+                </span>
+              </Tooltip>
+            ) : (
+              runButton
+            )}
           </div>
         </div>
 

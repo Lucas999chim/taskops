@@ -37,6 +37,17 @@ describe("design lease scope", () => {
     });
   });
 
+  it("does not release on leave from loading or archive phases", () => {
+    expect(leaseStep({ kind: "loading" }, { type: "leave" })).toEqual({
+      phase: { kind: "closed" },
+      effect: "none",
+    });
+    expect(leaseStep({ kind: "archive" }, { type: "leave" })).toEqual({
+      phase: { kind: "closed" },
+      effect: "none",
+    });
+  });
+
   it("releases an active lease on page leave", () => {
     expect(leaseStep(editing, { type: "leave" })).toEqual({
       phase: { kind: "closed" },

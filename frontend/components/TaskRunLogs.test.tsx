@@ -421,10 +421,36 @@ describe("TaskRunLogs search", () => {
     expect(container.textContent).toContain("No printed output");
     expect(
       container.querySelector('[data-testid="log-node-failed-notice-sql_fail"]')?.textContent,
-    ).toContain("Node failed. Contact the task editor or an administrator for technical logs.");
+    ).toContain("Node failed. Contact the task editor or an administrator for technical details.");
+    expect(
+      container.querySelector('[data-testid="log-node-sql_fail"] > button')?.textContent,
+    ).not.toContain("technical details.");
+    expect(container.textContent).not.toContain("technical logs.");
   });
 
-  it("allows editors to toggle between All logs and Output only", async () => {
+  it("resets manually collapsed nodes when switching runId", async () => {
+    await render(sampleLogs(), 7);
+    const sayHeader = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("say-hi"),
+    )!;
+    expect(sayHeader.getAttribute("aria-expanded")).toBe("true");
+    act(() => sayHeader.click());
+    await flush();
+    expect(sayHeader.getAttribute("aria-expanded")).toBe("false");
+
+    const run8Logs: RunLogs = {
+      ...sampleLogs(),
+      run_id: 8,
+      updated_at: "2026-12-20T10:01:00Z",
+    };
+    await render(run8Logs, 8);
+    const sayHeaderRun8 = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("say-hi"),
+    )!;
+    expect(sayHeaderRun8.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("allows editors to toggle between All logs and Output only and hides raw header errors in Output only", async () => {
     const editorLogs: RunLogs = {
       ...sampleLogs(),
       can_view_technical_logs: true,
@@ -441,6 +467,15 @@ describe("TaskRunLogs search", () => {
             "[2026-12-20T10:00:01.100Z] INFO [USER] - Report ready",
           ].join("\n") + "\n",
         }),
+        node({
+          node_id: "fail_raw",
+          label: "Failing step",
+          operator_type: "bash",
+          status: "failed",
+          duration_ms: 500,
+          error: "RAW_SECRET_STDERR_LINE",
+          log: "[2026-12-20T10:00:02.000Z] ERROR - RAW_SECRET_STDERR_LINE\n",
+        }),
       ],
     };
     await render(editorLogs, 7);
@@ -449,11 +484,20 @@ describe("TaskRunLogs search", () => {
     expect(allBtn?.getAttribute("aria-pressed")).toBe("true");
     expect(container.textContent).toContain("started python");
     expect(container.textContent).toContain("Report ready");
+    expect(container.querySelector('[data-testid="log-node-fail_raw"] > button')?.textContent).toContain(
+      "RAW_SECRET_STDERR_LINE",
+    );
 
     act(() => outBtn!.click());
     await flush();
     expect(outBtn?.getAttribute("aria-pressed")).toBe("true");
     expect(container.textContent).not.toContain("started python");
     expect(container.textContent).toContain("Report ready");
+    expect(container.querySelector('[data-testid="log-node-fail_raw"] > button')?.textContent).not.toContain(
+      "RAW_SECRET_STDERR_LINE",
+    );
+    expect(container.querySelector('[data-testid="log-node-failed-notice-fail_raw"]')?.textContent).toContain(
+      "Node failed. Switch to All logs to view technical details.",
+    );
   });
 });

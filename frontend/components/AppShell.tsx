@@ -42,6 +42,7 @@ import { clearQueryCache } from "@/lib/queryCache";
 import { useBrandIconVersion } from "@/lib/brandIcon";
 import { useSystemEnv } from "@/lib/envBadge";
 import { saveReturnPath } from "@/lib/returnPath";
+import { TAB_CHANGE_EVENT } from "@/lib/useTabQuery";
 import {
   beginSessionEnd,
   canChangePassword,
@@ -348,9 +349,20 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    saveReturnPath(
-      `${window.location.pathname}${window.location.search}${window.location.hash}`,
-    );
+    const syncReturnPath = () => {
+      saveReturnPath(
+        `${window.location.pathname}${window.location.search}${window.location.hash}`,
+      );
+    };
+    syncReturnPath();
+    window.addEventListener("popstate", syncReturnPath);
+    window.addEventListener("hashchange", syncReturnPath);
+    window.addEventListener(TAB_CHANGE_EVENT, syncReturnPath);
+    return () => {
+      window.removeEventListener("popstate", syncReturnPath);
+      window.removeEventListener("hashchange", syncReturnPath);
+      window.removeEventListener(TAB_CHANGE_EVENT, syncReturnPath);
+    };
   }, [pathname]);
 
   useEffect(() => {

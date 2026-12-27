@@ -48,7 +48,7 @@ export function boundedSchedulerReason(value: string): string {
 }
 
 export function schedulerMaintenanceMessage(paused: boolean): string {
-  return paused ? "Schedules paused for maintenance" : "Schedules resumed";
+  return paused ? "Scheduled runs paused" : "Schedules resumed";
 }
 
 /**

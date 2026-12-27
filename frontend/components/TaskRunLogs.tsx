@@ -85,7 +85,24 @@ export function TaskRunLogs({
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
   const [internalView, setInternalView] = useState<LogViewMode>("all");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapseState, setCollapseState] = useState<{
+    runId: number | null;
+    map: Record<string, boolean>;
+  }>({ runId, map: {} });
+  const collapsed = useMemo(
+    () => (collapseState.runId === runId ? collapseState.map : {}),
+    [collapseState, runId],
+  );
+  const updateCollapsed = useCallback(
+    (updater: (current: Record<string, boolean>) => Record<string, boolean>) => {
+      setCollapseState((prev) => {
+        const base = prev.runId === runId ? prev.map : {};
+        const next = updater(base);
+        return prev.runId === runId && next === prev.map ? prev : { runId, map: next };
+      });
+    },
+    [runId],
+  );
   const [scrollTarget, setScrollTarget] = useState<LogScrollTarget | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const canViewTechnicalLogs = logs?.can_view_technical_logs === true;
@@ -96,11 +113,12 @@ export function TaskRunLogs({
   const nodes = useMemo(() => {
     const raw = logs?.nodes ?? [];
     if (!outputOnly) return raw;
+    const encoder = new TextEncoder();
     return raw.map((node) => {
       const filtered = filterUserLogLines(node.log);
       return filtered === node.log
         ? node
-        : { ...node, log: filtered, log_bytes: filtered.length };
+        : { ...node, log: filtered, log_bytes: encoder.encode(filtered).length };
     });
   }, [logs, outputOnly]);
   function handleViewChange(next: LogViewMode) {
@@ -120,7 +138,7 @@ export function TaskRunLogs({
   const handleSearchNavigate = useCallback((target: LogSearchTarget) => {
     const nodeId =
       target.kind === "match" ? target.match.nodeId : target.line.nodeId;
-    setCollapsed((current) =>
+    updateCollapsed((current) =>
       current[nodeId] === false ? current : { ...current, [nodeId]: false },
     );
     setScrollTarget(
@@ -137,7 +155,7 @@ export function TaskRunLogs({
             lineIndex: target.line.lineIndex,
           },
     );
-  }, []);
+  }, [updateCollapsed]);
   const search = useLogSearch({ lines, onNavigate: handleSearchNavigate });
   const matchesByNode = useMemo(() => {
     const grouped = new Map<string, LogMatch[]>();
@@ -154,11 +172,12 @@ export function TaskRunLogs({
 
   useEffect(() => {
     if (!logs) return;
+    if (runId !== null && logs.run_id !== runId) return;
     const timer = window.setTimeout(() => {
-      setCollapsed((current) => mergeCollapsedState(current, logs.nodes));
+      updateCollapsed((current) => mergeCollapsedState(current, logs.nodes));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [logs]);
+  }, [logs, runId, updateCollapsed]);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -193,7 +212,7 @@ export function TaskRunLogs({
         lines.filter((line) => line.isError).map((line) => line.nodeId),
       );
       if (errorNodes.size > 0) {
-        setCollapsed((current) => {
+        updateCollapsed((current) => {
           let changed = false;
           const next = { ...current };
           for (const nodeId of errorNodes) {
@@ -314,12 +333,12 @@ export function TaskRunLogs({
           />
           <ConsoleButton
             label="Expand all"
-            onClick={() => setCollapsed(Object.fromEntries(nodes.map((node) => [node.node_id, false])))}
+            onClick={() => updateCollapsed(() => Object.fromEntries(nodes.map((node) => [node.node_id, false])))}
             disabled={nodes.length === 0}
           />
           <ConsoleButton
             label="Collapse all"
-            onClick={() => setCollapsed(Object.fromEntries(nodes.map((node) => [node.node_id, true])))}
+            onClick={() => updateCollapsed(() => Object.fromEntries(nodes.map((node) => [node.node_id, true])))}
             disabled={nodes.length === 0}
           />
           <ConsoleButton label="Copy" onClick={() => void copyAll()} disabled={visible.length === 0}>
@@ -405,7 +424,7 @@ export function TaskRunLogs({
                 outputOnly={outputOnly}
                 canViewTechnicalLogs={canViewTechnicalLogs}
                 onToggle={() =>
-                  setCollapsed((current) => ({
+                  updateCollapsed((current) => ({
                     ...current,
                     [node.node_id]: current[node.node_id] !== true,
                   }))
@@ -551,7 +570,7 @@ function NodeSegment({
         ) : null}
         {compactEmptySuccess ? (
           <span className="ml-auto text-[11px] text-fg-muted">No printed output</span>
-        ) : node.error ? (
+        ) : node.error && !outputOnly ? (
           <span className="ml-auto max-w-[45%] truncate text-[11px] text-destructive">{node.error}</span>
         ) : null}
       </button>
@@ -582,7 +601,7 @@ function NodeSegment({
             <p className="py-2 text-[11px] text-destructive" data-testid={`log-node-failed-notice-${node.node_id}`}>
               {canViewTechnicalLogs
                 ? "Node failed. Switch to All logs to view technical details."
-                : "Node failed. Contact the task editor or an administrator for technical logs."}
+                : "Node failed. Contact the task editor or an administrator for technical details."}
             </p>
           ) : (
             <p className="py-2 text-[11px] text-fg-muted">

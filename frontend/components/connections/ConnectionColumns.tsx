@@ -3,20 +3,11 @@
 import { Loader2 } from "lucide-react";
 import { Button, Tag } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
-import { driverLabel } from "@/lib/sqlDrivers";
-import {
-  extraSummary,
-  scopeLabel,
-  seatLimitLabel,
-} from "@/components/connections/connectionHelpers";
+import { scopeLabel } from "@/components/connections/connectionHelpers";
 import {
   IDLE_PROBE,
   type ConnectionKind,
-  type DataSourceRow,
-  type HostRow,
-  type HttpConnectionRow,
   type ProbeState,
-  type SmtpConnectionRow,
   type SmtpSecurity,
   type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
@@ -96,70 +87,6 @@ export function unifiedConnectionColumns(
     },
   ];
 }
-
-export const sourceColumns: TableColumnsType<DataSourceRow> = [
-  {
-    title: "Connection",
-    dataIndex: "name",
-    render: (value: string, row) =>
-      nameCell(value, [row.jdbc_url ?? "No JDBC URL", connectionAccess(row.username, row.has_password)]),
-  },
-  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
-  { title: "Driver", dataIndex: "driver", width: 120, render: (value: string | null) => driverLabel(value) },
-  {
-    title: "Extra",
-    dataIndex: "extra",
-    width: 130,
-    ellipsis: true,
-    render: (value: Record<string, unknown>) => extraSummary(value, "jdbc"),
-  },
-  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
-];
-
-export const hostColumns: TableColumnsType<HostRow> = [
-  {
-    title: "Connection",
-    dataIndex: "name",
-    render: (value: string, row) =>
-      nameCell(value, [`${row.hostname}:${row.port}`, connectionAccess(row.username, row.has_password)]),
-  },
-  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
-  { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
-  { title: "Private key", dataIndex: "has_private_key", width: 110, render: secretLabel },
-  {
-    title: "Extra",
-    dataIndex: "extra",
-    width: 130,
-    ellipsis: true,
-    render: (value: Record<string, unknown>) => extraSummary(value, "ssh"),
-  },
-  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
-];
-
-export const httpColumns: TableColumnsType<HttpConnectionRow> = [
-  {
-    title: "Connection",
-    dataIndex: "name",
-    render: (value: string, row) =>
-      nameCell(value, [row.base_url, connectionAccess(row.username, row.has_password)]),
-  },
-  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
-  { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
-  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
-];
-
-export const smtpColumns: TableColumnsType<SmtpConnectionRow> = [
-  {
-    title: "Connection",
-    dataIndex: "name",
-    render: (value: string, row) =>
-      nameCell(value, [`${row.host}:${row.port}`, `From ${row.from_address}`]),
-  },
-  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
-  { title: "Security", dataIndex: "security", width: 110, render: securityLabel },
-  { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
-  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
-];
 
 export function scopeCell(row: { team_id: number | null; team_name: string | null }) {
   return <Tag color={row.team_id === null ? "default" : "blue"}>{scopeLabel(row)}</Tag>;

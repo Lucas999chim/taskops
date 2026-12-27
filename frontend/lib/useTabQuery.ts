@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
-const TAB_CHANGE_EVENT = "taskops:tabchange";
+export const TAB_CHANGE_EVENT = "taskops:tabchange";
 
 /** Resolve a valid tab key from a location search string. */
 export function tabFromSearch<T extends string>(
@@ -60,6 +60,7 @@ export function useTabQuery<T extends string>(
     const url = new URL(window.location.href);
     url.searchParams.set("tab", target);
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(new Event(TAB_CHANGE_EVENT));
   }, [keys, aliases]);
 
   const selectTab = useCallback(

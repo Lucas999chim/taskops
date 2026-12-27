@@ -77,6 +77,7 @@ import { apiFetch } from "@/lib/api";
 import { canDropOnExplorerGroup } from "@/lib/editorAccess";
 import { clampPage, pageSlice } from "@/lib/pagination";
 import {
+  evictQueryCache,
   getQueryCache,
   getQueryCacheEpoch,
   invalidateQueryCache,
@@ -773,7 +774,8 @@ export function TaskWorkspace() {
           ? "Unassigned"
           : folders.find((folder) => folder.id === folderId)?.name ?? "folder";
       message.success(`"${task.name}" moved to ${folderName}`);
-      invalidateQueryCache([`task-detail:${taskId}`, "dags:list", "folders:list", "dashboard:"]);
+      evictQueryCache(`task-detail:${taskId}`);
+      invalidateQueryCache(["dags:list", "folders:list", "dashboard:"]);
       void load();
     } catch (cause: unknown) {
       rollback();
@@ -802,12 +804,13 @@ export function TaskWorkspace() {
         setQueryCache(`task-detail:${target.id}`, saved, { epoch });
         setDetail(saved);
       } else {
-        invalidateQueryCache(`task-detail:${target.id}`);
+        evictQueryCache(`task-detail:${target.id}`);
         setDetail((current) =>
           current && current.id === target.id ? { ...current, is_enabled: next } : current,
         );
       }
-      invalidateQueryCache(["dags:list", "dashboard:", `task-schedule:${target.id}`]);
+      evictQueryCache(`task-schedule:${target.id}`);
+      invalidateQueryCache(["dags:list", "dashboard:"]);
       setTasks((rows) =>
         rows.map((row) =>
           row.id === target.id
@@ -1735,7 +1738,7 @@ export function TaskWorkspace() {
                   key={displayedDetail.id}
                   dagId={String(displayedDetail.id)}
                   embedded
-                  active={effectiveTab === "design" && detailIsCurrent}
+                  active={effectiveTab === "design" && requestedTab === "design" && detailIsCurrent}
                   onDirtyChange={setDesignDirty}
                   onTaskUpdated={() => {
                     void load();

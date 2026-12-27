@@ -105,6 +105,36 @@ export function SchedulerMaintenanceCard() {
     }
   }
 
+  async function toggleBlockManualWhilePaused(nextBlock: boolean) {
+    if (saving || !state.paused) return;
+    setSaving(true);
+    try {
+      const response = await apiFetch("/admin/settings/scheduler", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          paused: true,
+          reason: state.reason,
+          block_manual_triggers: nextBlock,
+        }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explainBody(body, response.status));
+        return;
+      }
+      const next = readSchedulerMaintenance(body);
+      if (next) setState(next);
+      setError(null);
+      message.success(nextBlock ? "Manual triggers blocked" : "Manual triggers allowed");
+      if (refresh) await refresh();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function resume() {
     if (saving) return;
     setSaving(true);
@@ -251,11 +281,21 @@ export function SchedulerMaintenanceCard() {
           </Checkbox>
         </div>
       ) : (
-        <Typography.Paragraph type="secondary" className="mt-3 mb-0 text-xs">
-          {skipMissed
-            ? "Schedule cursors move to the resume time so windows missed during maintenance are not queued."
-            : "Tasks with catch-up enabled will queue the runs they missed during maintenance when the scheduler resumes."}
-        </Typography.Paragraph>
+        <div className="mt-3 flex flex-col gap-2">
+          <Checkbox
+            aria-label="Also block manual triggers"
+            checked={state.block_manual_triggers}
+            disabled={saving || !ready}
+            onChange={(event) => void toggleBlockManualWhilePaused(event.target.checked)}
+          >
+            Also block manual triggers
+          </Checkbox>
+          <Typography.Paragraph type="secondary" className="m-0 text-xs">
+            {skipMissed
+              ? "Schedule cursors move to the resume time so windows missed during maintenance are not queued."
+              : "Tasks with catch-up enabled will queue the runs they missed during maintenance when the scheduler resumes."}
+          </Typography.Paragraph>
+        </div>
       )}
 
       {error ? (

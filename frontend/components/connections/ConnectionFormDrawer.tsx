@@ -121,12 +121,9 @@ export function ConnectionFormDrawer({
               value={sourceDraft.jdbc_url}
               onChange={(event) => setSourceDraft((current) => ({ ...current, jdbc_url: event.target.value }))}
             />
-            <span
-              data-testid="jdbc-url-hint"
-              style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}
-            >
+            <FieldHint data-testid="jdbc-url-hint">
               {jdbcHelp(sourceDraft.driver)}
-            </span>
+            </FieldHint>
           </Field>
           <Field label="Username">
             <Input
@@ -397,8 +394,21 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-export function FieldHint({ children }: { children: ReactNode }) {
-  return <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{children}</span>;
+export function FieldHint({
+  children,
+  "data-testid": dataTestId,
+}: {
+  children: ReactNode;
+  "data-testid"?: string;
+}) {
+  return (
+    <span
+      data-testid={dataTestId}
+      style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}
+    >
+      {children}
+    </span>
+  );
 }
 
 export function TeamScopeField({
