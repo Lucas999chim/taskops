@@ -756,6 +756,15 @@
   min-height: 0;
 }
 
+/* Keep global toasts clear of the docked right-hand inspector and bottom sheet in Design Studio. */
+body:has(#design-inspector) [data-toast-container] {
+  top: 4rem;
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .design-inspector__mobile-header {
   display: none;
 }

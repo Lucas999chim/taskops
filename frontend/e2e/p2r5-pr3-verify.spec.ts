@@ -64,6 +64,7 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
     folderId = ((await folderResp.json()) as { id: number }).id;
 
     await page.goto(`${BASE}/admin?tab=folders`);
+    await page.getByLabel("Search folders").fill(`E2E PR3 Folder ${stamp}`);
     const folderRow = page.locator("tr", { hasText: `E2E PR3 Folder ${stamp}` });
     await expect(folderRow).toBeVisible({ timeout: 15_000 });
     await folderRow.getByRole("button", { name: "Access" }).click();
@@ -87,6 +88,7 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
     clientId = ((await clientResp.json()) as { id: number }).id;
 
     await page.goto(`${BASE}/admin?tab=api`);
+    await page.getByLabel("Search service accounts").fill(clientName);
     const clientRow = page.locator("tr", { hasText: clientName });
     await expect(clientRow).toBeVisible({ timeout: 15_000 });
     await clientRow.getByRole("button", { name: "Add secret" }).click();
