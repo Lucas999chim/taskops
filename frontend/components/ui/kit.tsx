@@ -2007,7 +2007,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         data-toast-container=""
-        className="pointer-events-none fixed right-4 bottom-4 z-[80] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+        className="pointer-events-none fixed left-4 bottom-4 z-[80] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       >
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} onClose={() => remove(toast.id)} />

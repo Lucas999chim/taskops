@@ -407,7 +407,7 @@ describe("kit.UIProvider toasts", () => {
     document.body.innerHTML = "";
   });
 
-  it("anchors toasts at the bottom-right and caps stacked toasts to 3", () => {
+  it("anchors toasts at the bottom-left and caps stacked toasts to 3", () => {
     function Trigger() {
       const { message } = App.useApp();
       return (
@@ -434,7 +434,7 @@ describe("kit.UIProvider toasts", () => {
     });
     const toastContainer = document.querySelector("[data-toast-container]");
     expect(toastContainer).not.toBeNull();
-    expect(toastContainer?.className).toContain("right-4");
+    expect(toastContainer?.className).toContain("left-4");
     expect(toastContainer?.className).toContain("bottom-4");
     expect(toastContainer?.className).toContain("z-[80]");
     expect(toastContainer?.className).not.toContain("top-2");

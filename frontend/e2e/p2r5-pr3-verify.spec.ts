@@ -12,6 +12,31 @@ async function login(page: Page) {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 15_000 });
 }
 
+function boxesOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+async function expectElementNotCoveredByToast(
+  page: Page,
+  locator: ReturnType<Page["locator"]>,
+  label: string,
+) {
+  const hit = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+      selfOrInside: topEl !== null && (topEl === el || el.contains(topEl)),
+      insideToast: topEl?.closest("[data-toast-container]") !== null,
+      hitTag: topEl?.tagName ?? null,
+    };
+  });
+  expect(hit.insideToast, `${label} must not be covered by toast`).toBe(false);
+  expect(hit.selfOrInside, `${label} center hit ${hit.hitTag} instead of button`).toBe(true);
+}
+
 test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard/nav polish, and log console", async ({
   page,
 }) => {
@@ -28,22 +53,45 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
   let origWorkspaceTagline: string | undefined;
 
   try {
-    // 1. Toast container anchored bottom-right and does not cover Connections drawer header.
+    // 1. Toast container clears Connections drawer header, Cancel, and Create in Light & Dark at 1280x720.
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto(`${BASE}/connections`);
-    await page.getByTestId("new-connection-trigger").click();
-    await page.getByRole("menuitem", { name: "Data source" }).click();
-    const drawer = page.getByRole("dialog");
-    await expect(drawer).toBeVisible();
-    const headerBox = await drawer.getByRole("heading").boundingBox();
-    expect(headerBox).not.toBeNull();
-    await drawer.getByRole("button", { name: "Create" }).click();
-    const toastContainer = page.locator("[data-toast-container]");
-    await expect(toastContainer.locator('[role="status"]').first()).toBeVisible();
-    const toastBox = await toastContainer.boundingBox();
-    expect(toastBox).not.toBeNull();
-    expect(toastBox!.y).toBeGreaterThan(headerBox!.y + headerBox!.height);
-    expect(toastBox!.x + toastBox!.width).toBeGreaterThan(900);
-    await page.keyboard.press("Escape");
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate((mode) => {
+        document.documentElement.classList.toggle("dark", mode === "dark");
+      }, theme);
+      await page.getByTestId("new-connection-trigger").click();
+      await page.getByRole("menuitem", { name: "Data source" }).click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer).toBeVisible();
+      const headerBox = await drawer.getByRole("heading").boundingBox();
+      const cancelBtn = drawer.getByRole("button", { name: "Cancel" });
+      const createBtn = drawer.getByRole("button", { name: "Create" });
+      const cancelBox = await cancelBtn.boundingBox();
+      const createBox = await createBtn.boundingBox();
+      expect(headerBox).not.toBeNull();
+      expect(cancelBox).not.toBeNull();
+      expect(createBox).not.toBeNull();
+
+      await createBtn.click();
+      const toastContainer = page.locator("[data-toast-container]");
+      await expect(toastContainer.locator('[role="status"]').first()).toContainText("Enter a name");
+      const toastBox = await toastContainer.boundingBox();
+      expect(toastBox).not.toBeNull();
+      expect(boxesOverlap(toastBox!, headerBox!), `${theme}: toast overlaps Drawer heading`).toBe(false);
+      expect(boxesOverlap(toastBox!, cancelBox!), `${theme}: toast overlaps Drawer Cancel`).toBe(false);
+      expect(boxesOverlap(toastBox!, createBox!), `${theme}: toast overlaps Drawer Create`).toBe(false);
+      await expectElementNotCoveredByToast(page, cancelBtn, `${theme} Drawer Cancel`);
+      await expectElementNotCoveredByToast(page, createBtn, `${theme} Drawer Create`);
+
+      await cancelBtn.click();
+      await expect(drawer).toBeHidden();
+      // Dismiss toast before the next theme pass so state starts clean.
+      const dismissBtn = toastContainer.getByRole("button", { name: "Dismiss" });
+      while ((await dismissBtn.count()) > 0) await dismissBtn.first().click();
+    }
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // 2. Dashboard System Health 5-card grid: Oracle driver spans both columns evenly.
     await page.goto(`${BASE}/`);
@@ -230,6 +278,51 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
     await page.getByRole("link", { name: `E2E PR3 Task A ${stamp}`, exact: true }).click();
     await page.getByRole("tab", { name: "Design" }).click();
     await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 25_000 });
+
+    // Design Studio 3-toast stack clearance at 1280x720 (Light & Dark).
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const designTab = page.getByRole("tab", { name: "Design" });
+    const versionDropdown = page.getByRole("combobox", { name: "Version" });
+    const saveDraftBtn = page.getByRole("button", { name: "Save draft" });
+    const publishBtn = page.getByRole("button", { name: "Publish version" });
+    const inspector = page.locator("#design-inspector");
+    const fitViewBtn = page.getByRole("button", { name: "Fit view" });
+    const autoLayoutBtn = page.getByRole("button", { name: "Auto-layout" });
+    const toastStack = page.locator("[data-toast-container]");
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate((mode) => {
+        document.documentElement.classList.toggle("dark", mode === "dark");
+      }, theme);
+      for (let i = 0; i < 3; i += 1) {
+        await expect(saveDraftBtn).toBeEnabled();
+        await saveDraftBtn.click();
+      }
+      await expect(toastStack.locator('[role="status"]')).toHaveCount(3);
+      const stackBox = await toastStack.boundingBox();
+      expect(stackBox, `${theme}: toast stack box missing`).not.toBeNull();
+      for (const [label, target] of [
+        ["Design tab", designTab],
+        ["Version dropdown", versionDropdown],
+        ["Save draft", saveDraftBtn],
+        ["Publish version", publishBtn],
+        ["#design-inspector", inspector],
+        ["Fit view", fitViewBtn],
+        ["Auto-layout", autoLayoutBtn],
+      ] as const) {
+        const targetBox = await target.boundingBox();
+        expect(targetBox, `${theme}: ${label} box missing`).not.toBeNull();
+        expect(
+          boxesOverlap(stackBox!, targetBox!),
+          `${theme}: 3-toast stack must not overlap ${label}`,
+        ).toBe(false);
+      }
+      const dismissBtn = toastStack.getByRole("button", { name: "Dismiss" });
+      while ((await dismissBtn.count()) > 0) await dismissBtn.first().click();
+      await expect(toastStack.locator('[role="status"]')).toHaveCount(0);
+    }
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     lockDeletes.length = 0;
 
     await page.goBack();
