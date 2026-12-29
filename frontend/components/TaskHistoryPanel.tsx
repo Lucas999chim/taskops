@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowUpRight, GitCompare, RefreshCw, ScrollText } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
@@ -13,7 +12,7 @@ import {
   VersionDiffDialog,
   versionSelection,
 } from "@/components/VersionDiffDialog";
-import { Button } from "@/components/ui/kit";
+import { Button, RowActionsMenu } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -356,7 +355,7 @@ export function TaskHistoryPanel({
               <TableHead className="h-9 w-[200px] px-3 py-2 text-[11px]">Started</TableHead>
               <TableHead className="h-9 w-[110px] px-3 py-2 text-[11px]">Duration</TableHead>
               <TableHead className="h-9 px-3 py-2 text-[11px]">Trigger</TableHead>
-              <TableHead className="h-9 px-4 py-2 text-right text-[11px]">Actions</TableHead>
+              <TableHead className="h-9 w-[72px] px-3 py-2 text-right text-[11px]">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -386,8 +385,8 @@ export function TaskHistoryPanel({
                     <TableCell className="px-3 py-2">
                       <Skeleton className="h-4 w-20" />
                     </TableCell>
-                    <TableCell className="px-4 py-2">
-                      <Skeleton className="ml-auto h-7 w-36" />
+                    <TableCell className="px-3 py-2">
+                      <Skeleton className="ml-auto h-7 w-8" />
                     </TableCell>
                   </TableRow>
                 ))
@@ -411,20 +410,24 @@ export function TaskHistoryPanel({
                     <TableCell className="px-3 py-2 text-xs text-fg-muted">
                       {triggerLabel(run)}
                     </TableCell>
-                    <TableCell className="px-4 py-2">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button size="small" onClick={() => onViewRun(run.id)}>
-                          <ScrollText className="size-3.5" aria-hidden="true" />
-                          View logs
-                        </Button>
-                        <Link
-                          href={`/runs/${run.id}`}
-                          className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2 text-xs text-fg-secondary hover:bg-surface-2 hover:text-foreground"
-                        >
-                          <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                          DAG
-                        </Link>
-                      </div>
+                    <TableCell className="px-3 py-2 text-right">
+                      <RowActionsMenu
+                        label={`Actions for run ${run.id}`}
+                        items={[
+                          {
+                            key: "view-logs",
+                            label: "View logs",
+                            icon: <ScrollText aria-hidden="true" />,
+                            onSelect: () => onViewRun(run.id),
+                          },
+                          {
+                            key: "dag",
+                            label: "DAG",
+                            icon: <ArrowUpRight aria-hidden="true" />,
+                            href: `/runs/${run.id}`,
+                          },
+                        ]}
+                      />
                     </TableCell>
                   </TableRow>
                 ))}

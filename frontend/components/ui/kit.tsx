@@ -23,6 +23,7 @@ import {
   EyeOff,
   Info,
   Loader2,
+  MoreHorizontal,
   Search,
   X,
   XCircle,
@@ -1168,7 +1169,7 @@ export function Table<T>({
                 <th
                   key={column.key ?? String(column.dataIndex ?? index)}
                   className={cn(
-                    "h-10 whitespace-nowrap text-left align-middle text-xs font-medium tracking-wide text-fg-muted uppercase",
+                    "h-10 whitespace-nowrap text-left align-middle text-xs font-medium text-fg-muted",
                     cellPad,
                     column.className,
                   )}
@@ -1851,6 +1852,184 @@ export function Dropdown({
               </DropdownMenuPrimitive.Item>
             ),
           )}
+        </DropdownMenuPrimitive.Content>
+      </DropdownMenuPrimitive.Portal>
+    </DropdownMenuPrimitive.Root>
+  );
+}
+
+export type RowActionConfirm = {
+  title: ReactNode;
+  description?: ReactNode;
+  okText?: ReactNode;
+  cancelText?: ReactNode;
+  /** Defaults to the item's own danger styling. */
+  danger?: boolean;
+};
+
+export type RowActionItem = {
+  key?: string;
+  label: ReactNode;
+  icon?: ReactNode;
+  /** Convenience test id applied to the menuitem. */
+  testId?: string;
+  href?: string;
+  onSelect?: () => void | Promise<void>;
+  /** Destructive actions render in red, below a divider, at the end of the menu. */
+  danger?: boolean;
+  disabled?: boolean;
+  /** Shows an inline spinner and keeps the item non-interactive while work is running. */
+  busy?: boolean;
+  /** Shows a controlled confirmation modal before running onSelect. */
+  confirm?: RowActionConfirm;
+};
+
+/**
+ * Single overflow menu for table row actions.
+ *
+ * The dropdown content renders through a portal with collision detection, so
+ * rows inside `overflow-hidden` / `overflow-x-auto` containers and near the
+ * viewport edge never clip the menu. Confirmation prompts use the app-level
+ * controlled modal instead of a popconfirm anchored to a menu item that
+ * unmounts as soon as it is selected.
+ */
+export function RowActionsMenu({
+  label,
+  items,
+  align = "end",
+  side = "bottom",
+  className,
+  triggerTestId,
+  menuTestId,
+}: {
+  /** Accessible name for the trigger, for example `Actions for alice`. */
+  label: string;
+  items: RowActionItem[];
+  align?: "start" | "center" | "end";
+  side?: "top" | "right" | "bottom" | "left";
+  className?: string;
+  triggerTestId?: string;
+  menuTestId?: string;
+}) {
+  const { modal } = useApp();
+  const normal: RowActionItem[] = [];
+  const destructive: RowActionItem[] = [];
+  for (const item of items) {
+    if (!item) continue;
+    (item.danger ? destructive : normal).push(item);
+  }
+  if (normal.length === 0 && destructive.length === 0) return null;
+
+  function run(item: RowActionItem) {
+    if (item.disabled || item.busy || item.href) return;
+    const invoke = () => {
+      if (item.confirm) {
+        modal.confirm({
+          title: item.confirm.title,
+          content: item.confirm.description ? (
+            <div className="flex flex-col gap-2 text-sm text-fg-secondary">
+              {item.confirm.description}
+            </div>
+          ) : undefined,
+          okText: item.confirm.okText ?? "Confirm",
+          cancelText: item.confirm.cancelText ?? "Cancel",
+          okButtonProps: { danger: item.confirm.danger ?? item.danger ?? false },
+          onOk: () => item.onSelect?.(),
+        });
+      } else {
+        void item.onSelect?.();
+      }
+    };
+    // Let the dropdown finish closing and restoring focus before the action
+    // opens a dialog, so two overlays never race over focus or pointer events.
+    window.setTimeout(invoke, 0);
+  }
+
+  function renderItem(item: RowActionItem, index: number) {
+    const key = item.key ?? `row-action-${index}`;
+    const body = (
+      <>
+        {item.busy ? (
+          <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : item.icon ? (
+          <span className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-4" aria-hidden="true">
+            {item.icon}
+          </span>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      </>
+    );
+    const itemClass = cn(
+      "relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none transition-colors duration-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+      item.danger
+        ? "text-destructive focus:bg-destructive/10 focus:text-destructive"
+        : "text-fg-secondary focus:bg-surface-2 focus:text-foreground",
+    );
+    if (item.href) {
+      return (
+        <DropdownMenuPrimitive.Item
+          key={key}
+          asChild
+          disabled={item.disabled || item.busy}
+          data-testid={item.testId}
+          data-action={item.key}
+          data-variant={item.danger ? "destructive" : "default"}
+          className={itemClass}
+        >
+          <Link href={item.href}>{body}</Link>
+        </DropdownMenuPrimitive.Item>
+      );
+    }
+    return (
+      <DropdownMenuPrimitive.Item
+        key={key}
+        disabled={item.disabled || item.busy}
+        data-testid={item.testId}
+        data-action={item.key}
+        data-variant={item.danger ? "destructive" : "default"}
+        className={itemClass}
+        onSelect={() => run(item)}
+      >
+        {body}
+      </DropdownMenuPrimitive.Item>
+    );
+  }
+
+  return (
+    <DropdownMenuPrimitive.Root>
+      <DropdownMenuPrimitive.Trigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          aria-haspopup="menu"
+          data-slot="row-actions-trigger"
+          data-testid={triggerTestId}
+          className={cn(
+            "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-surface-2 data-[state=open]:text-foreground disabled:pointer-events-none disabled:opacity-40",
+            className,
+          )}
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+        </button>
+      </DropdownMenuPrimitive.Trigger>
+      <DropdownMenuPrimitive.Portal>
+        <DropdownMenuPrimitive.Content
+          align={align}
+          side={side}
+          sideOffset={4}
+          collisionPadding={8}
+          data-slot="row-actions-menu"
+          data-testid={menuTestId}
+          className="z-[75] max-h-[min(24rem,calc(100vh-1rem))] min-w-[10.5rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl"
+        >
+          {normal.map((item, index) => renderItem(item, index))}
+          {normal.length > 0 && destructive.length > 0 ? (
+            <DropdownMenuPrimitive.Separator
+              data-slot="row-actions-separator"
+              className="-mx-1 my-1 h-px bg-border"
+            />
+          ) : null}
+          {destructive.map((item, index) => renderItem(item, normal.length + index))}
         </DropdownMenuPrimitive.Content>
       </DropdownMenuPrimitive.Portal>
     </DropdownMenuPrimitive.Root>

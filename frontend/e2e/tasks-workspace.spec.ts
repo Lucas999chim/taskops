@@ -211,7 +211,8 @@ test("workspace runs inline parameters and streams segmented node logs", async (
       .getByRole("row")
       .filter({ has: page.getByRole("cell", { name: String(runId), exact: true }) }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "View logs" }).first().click();
+  await page.getByRole("button", { name: /^Actions for run / }).first().click();
+  await page.getByRole("menuitem", { name: "View logs" }).click();
   await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
 
   expect(errors).toEqual([]);
@@ -431,7 +432,8 @@ test("switching tasks clears the previous run log from the console", async ({ pa
   await page.goto(`/tasks/${first.dagId}`);
   await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
   await page.getByRole("tab", { name: "History" }).click();
-  await page.getByRole("button", { name: "View logs" }).first().click();
+  await page.getByRole("button", { name: /^Actions for run / }).first().click();
+  await page.getByRole("menuitem", { name: "View logs" }).click();
   await expect(page.getByText(new RegExp(`^Run ${firstRun}$`))).toBeVisible();
   await page.getByRole("button", { name: "Expand all" }).click();
   await expect(page.locator(".attempt-log").last()).toContainText(`hello-workspace-${suffix}-a`);
@@ -445,7 +447,8 @@ test("switching tasks clears the previous run log from the console", async ({ pa
   await expect(page.locator(".attempt-log")).toHaveCount(0);
 
   await page.getByRole("tab", { name: "History" }).click();
-  await page.getByRole("button", { name: "View logs" }).first().click();
+  await page.getByRole("button", { name: /^Actions for run / }).first().click();
+  await page.getByRole("menuitem", { name: "View logs" }).click();
   await expect(page.getByText(new RegExp(`^Run ${secondRun}$`))).toBeVisible();
   await page.getByRole("button", { name: "Expand all" }).click();
   await expect(page.locator(".attempt-log").last()).toContainText(`hello-workspace-${suffix}-b`);

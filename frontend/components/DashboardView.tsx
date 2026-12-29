@@ -699,7 +699,7 @@ function KpiCard({
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-fg-muted">{label}</span>
+        <span className="text-[11px] font-medium tracking-wide text-fg-muted">{label}</span>
         <Icon
           className={cn(
             "size-4 shrink-0",
@@ -952,7 +952,7 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
         />
         {health.oracle_driver_mode ? (
           <div className="col-span-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
-            <dt className="text-[10px] uppercase tracking-wide text-fg-muted">Oracle driver</dt>
+            <dt className="text-[10px] tracking-wide text-fg-muted">Oracle driver</dt>
             <dd className="text-sm font-semibold tabular-nums text-foreground">
               {health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
             </dd>
@@ -976,7 +976,7 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-[10px] uppercase tracking-wide text-fg-muted">{label}</dt>
+      <dt className="text-[10px] tracking-wide text-fg-muted">{label}</dt>
       <dd className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{value}</dd>
     </div>
   );

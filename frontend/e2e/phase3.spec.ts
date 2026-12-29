@@ -73,10 +73,12 @@ test("connections use one slide-over sheet and report probe health and latency",
   await page.getByLabel("Search connections").fill(name);
   const row = page.getByRole("row", { name: new RegExp(name) });
   await expect(row).toContainText("Not tested");
-  await row.getByRole("button", { name: "Test" }).click();
+  await row.getByRole("button", { name: `Actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Test connection", exact: true }).click();
   await expect(row).toContainText(/Healthy · \d+ ms/, { timeout: 30_000 });
 
-  await row.getByRole("button", { name: "Edit" }).click();
+  await row.getByRole("button", { name: `Actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Edit data source");
   await expect(page.getByRole("dialog")).toContainText(/Healthy · \d+ ms/);
   await page.getByRole("dialog").getByRole("button", { name: "Test connection" }).click();

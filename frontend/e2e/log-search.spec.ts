@@ -273,7 +273,8 @@ test("task workspace run logs searches keywords and jumps to errors", async ({ p
 
   await page.goto(`/tasks/${dagId}`);
   await page.getByRole("tab", { name: "History" }).click();
-  await page.getByRole("button", { name: "View logs" }).first().click();
+  await page.getByRole("button", { name: /^Actions for run / }).first().click();
+  await page.getByRole("menuitem", { name: "View logs" }).click();
   await expect(page.getByText(new RegExp(`^Run ${runId}$`))).toBeVisible();
   await page.getByRole("button", { name: "Expand all" }).click();
   const consoleSection = page.locator('section[aria-label="Run log console"]');

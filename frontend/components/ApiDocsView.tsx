@@ -133,7 +133,7 @@ export function ApiDocsView() {
     <div className="flex h-dvh min-h-0 w-full flex-col bg-background">
       <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b border-border bg-background px-4 py-3 md:px-6">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-fg-muted">
+          <p className="text-[11px] font-medium text-fg-muted">
             TaskOps developer
           </p>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">

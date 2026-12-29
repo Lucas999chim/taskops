@@ -25,7 +25,7 @@ const KIND_LABEL: Record<OperatorGuideEntry["kind"], string> = {
 
 function SectionTitle({ children }: { children: ReactNode }) {
   return (
-    <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{children}</h3>
+    <h3 className="text-xs font-semibold tracking-wide text-fg-muted">{children}</h3>
   );
 }
 
@@ -186,7 +186,7 @@ export function OperatorGuideBody({
         <p className="break-words text-sm leading-5 text-foreground">{entry.summary}</p>
         {entry.templateFields.length > 0 ? (
           <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
-            <span className="text-[10px] font-medium uppercase tracking-wide text-fg-muted">
+            <span className="text-[10px] font-medium tracking-wide text-fg-muted">
               Templated:
             </span>
             {entry.templateFields.map((field) => (
@@ -387,7 +387,7 @@ export function AdvancedGuideBody({
         <div className="overflow-x-auto">
           <table className="w-full min-w-[30rem] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-border text-[10px] uppercase tracking-wide text-fg-muted">
+              <tr className="border-b border-border text-[10px] tracking-wide text-fg-muted">
                 <th className="py-1.5 pr-3 font-medium">Setting</th>
                 <th className="py-1.5 font-medium">Applies to</th>
               </tr>
@@ -417,7 +417,7 @@ export function PlaceholdersBody() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[34rem] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-border text-[10px] uppercase tracking-wide text-fg-muted">
+              <tr className="border-b border-border text-[10px] tracking-wide text-fg-muted">
                 <th className="py-1.5 pr-3 font-medium">Syntax</th>
                 <th className="py-1.5 pr-3 font-medium">Source</th>
                 <th className="py-1.5 font-medium">Format / quoting</th>
@@ -470,7 +470,7 @@ export function TriggerRulesBody() {
         <div className="overflow-x-auto rounded-lg border border-border bg-surface-2/30 px-3">
           <table className="w-full min-w-[38rem] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-border text-[10px] uppercase tracking-wide text-fg-muted">
+              <tr className="border-b border-border text-[10px] tracking-wide text-fg-muted">
                 <th className="py-2 pr-3 font-medium">Rule</th>
                 <th className="py-2 pr-3 font-medium">When to use</th>
                 <th className="py-2 pr-3 font-medium">Runs when</th>

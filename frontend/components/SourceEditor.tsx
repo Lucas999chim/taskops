@@ -180,8 +180,6 @@ const editorTheme = EditorView.theme({
     borderBottom: "1px solid var(--cm-tooltip-border)",
     fontSize: "10.5px",
     fontWeight: "600",
-    letterSpacing: "0.04em",
-    textTransform: "uppercase",
     opacity: "1",
   },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {

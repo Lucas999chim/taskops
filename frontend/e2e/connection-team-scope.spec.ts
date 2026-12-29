@@ -178,7 +178,8 @@ async function seedScopeFixtures(page: Page): Promise<ScopeFixtures> {
   await expect(teamARow).toContainText(teamAName);
 
   // Editing shows the stored Team scope in the drawer.
-  await teamARow.getByRole("button", { name: "Edit" }).click();
+  await teamARow.getByRole("button", { name: `Actions for ${teamASource.name}` }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(drawer.getByText("Edit data source")).toBeVisible();
   await expect(drawer.getByRole("combobox", { name: "Team scope" })).toContainText(teamAName);
   await drawer.getByRole("button", { name: "Cancel" }).click();
@@ -442,7 +443,8 @@ test("connection team scope keeps an existing team and explains the fallback whe
   await page.getByLabel("Search connections").fill(globalName);
   const globalRow = page.getByRole("row").filter({ hasText: globalName });
   await expect(globalRow).toBeVisible();
-  await globalRow.getByRole("button", { name: "Edit" }).click();
+  await globalRow.getByRole("button", { name: `Actions for ${globalName}` }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(drawer.getByText("Edit data source")).toBeVisible();
   await expect(
     drawer.getByText(
@@ -457,7 +459,8 @@ test("connection team scope keeps an existing team and explains the fallback whe
   await page.getByLabel("Search connections").fill(scopedName);
   const scopedRow = page.getByRole("row").filter({ hasText: scopedName });
   await expect(scopedRow).toBeVisible();
-  await scopedRow.getByRole("button", { name: "Edit" }).click();
+  await scopedRow.getByRole("button", { name: `Actions for ${scopedName}` }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(drawer.getByText("Edit data source")).toBeVisible();
   await expect(drawer.getByRole("combobox", { name: "Team scope" })).toContainText(
     `Team #${team.id}`,

@@ -115,7 +115,8 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
     await page.getByLabel("Search folders").fill(`E2E PR3 Folder ${stamp}`);
     const folderRow = page.locator("tr", { hasText: `E2E PR3 Folder ${stamp}` });
     await expect(folderRow).toBeVisible({ timeout: 15_000 });
-    await folderRow.getByRole("button", { name: "Access" }).click();
+    await folderRow.getByRole("button", { name: `Actions for E2E PR3 Folder ${stamp}` }).click();
+    await page.getByRole("menuitem", { name: "Access", exact: true }).click();
     const aclDialog = page.getByRole("dialog");
     await expect(aclDialog).toBeVisible();
     const addEntryBtn = aclDialog.getByRole("button", { name: "Add entry" });
@@ -139,12 +140,14 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
     await page.getByLabel("Search service accounts").fill(clientName);
     const clientRow = page.locator("tr", { hasText: clientName });
     await expect(clientRow).toBeVisible({ timeout: 15_000 });
-    await clientRow.getByRole("button", { name: "Add secret" }).click();
+    await clientRow.getByRole("button", { name: `Actions for ${clientName}` }).click();
+    await page.getByRole("menuitem", { name: "Add secret", exact: true }).click();
     await expect(page.locator("[data-toast-container]")).toContainText(
       "Secret rotated. Copy it before closing the dialog.",
     );
     await page.getByRole("dialog").getByRole("button", { name: "I saved it" }).click();
-    await clientRow.getByRole("button", { name: "Manage secrets" }).click();
+    await clientRow.getByRole("button", { name: `Actions for ${clientName}` }).click();
+    await page.getByRole("menuitem", { name: "Manage secrets", exact: true }).click();
     await expect(page.getByRole("dialog")).toContainText("Asia/Macau");
     await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
 
@@ -251,7 +254,8 @@ test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin
 
     await page.goto(`${BASE}/tasks/${taskId}`);
     await page.getByRole("tab", { name: "History" }).click();
-    await page.getByRole("button", { name: "View logs" }).first().click();
+    await page.getByRole("button", { name: /^Actions for run / }).first().click();
+    await page.getByRole("menuitem", { name: "View logs" }).click();
     const consoleRegion = page.getByRole("region", { name: "Run log console" });
     await expect(consoleRegion).toBeVisible();
     await consoleRegion.getByTestId("log-view-output").click();

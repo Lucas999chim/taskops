@@ -50,7 +50,7 @@ function Stat({
 }) {
   return (
     <div className="rounded-lg border border-border bg-surface-2/40 p-3">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-fg-muted">
+      <div className="text-[11px] font-medium tracking-wide text-fg-muted">
         {label}
       </div>
       <div

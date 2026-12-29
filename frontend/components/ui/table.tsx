@@ -56,7 +56,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "h-10 whitespace-nowrap px-4 text-left align-middle text-xs font-medium tracking-wide text-fg-muted uppercase",
+        "h-10 whitespace-nowrap px-4 text-left align-middle text-xs font-medium text-fg-muted",
         className,
       )}
       {...props}

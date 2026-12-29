@@ -159,7 +159,8 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
   // --- Admin checks: toggle exists on /tasks log console & /runs/{id} ---
   await page.goto(`/tasks/${dagId}`);
   await page.getByRole("tab", { name: "History" }).click();
-  await page.getByRole("button", { name: "View logs" }).first().click();
+  await page.getByRole("button", { name: /^Actions for run / }).first().click();
+  await page.getByRole("menuitem", { name: "View logs" }).click();
   await expect(page.getByText(new RegExp(`^Run ${runId}$`))).toBeVisible();
   const consoleSection = page.getByRole("region", { name: "Run log console" });
   await expect(consoleSection).toBeVisible();
@@ -232,7 +233,8 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
     // UI check: /tasks workspace log console
     await runnerPage.goto(`/tasks/${dagId}`);
     await runnerPage.getByRole("tab", { name: "History" }).click();
-    await runnerPage.getByRole("button", { name: "View logs" }).first().click();
+    await runnerPage.getByRole("button", { name: /^Actions for run / }).first().click();
+    await runnerPage.getByRole("menuitem", { name: "View logs" }).click();
     await expect(runnerPage.getByText(new RegExp(`^Run ${runId}$`))).toBeVisible();
     const rConsole = runnerPage.getByRole("region", { name: "Run log console" });
     await expect(rConsole).toBeVisible();

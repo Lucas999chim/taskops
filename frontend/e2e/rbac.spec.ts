@@ -190,7 +190,8 @@ test("admin manages teams, roles, folders and task access", async ({ page }) => 
   await page.getByLabel("Search teams").fill(seedData.teamName);
   const teamRow = page.getByRole("row").filter({ hasText: seedData.teamName });
   await expect(teamRow).toBeVisible();
-  await teamRow.getByRole("button", { name: "Manage members" }).click();
+  await teamRow.getByRole("button", { name: `Actions for ${seedData.teamName}` }).click();
+  await page.getByRole("menuitem", { name: "Manage members", exact: true }).click();
   const membersDialog = page.getByRole("dialog");
   await expect(membersDialog.getByText(`e2e-ldap-pre-${seedData.suffix}`)).toBeVisible();
   await membersDialog.getByRole("button", { name: "Done" }).click();
@@ -263,7 +264,12 @@ test("team admin manages own members but not access settings", async ({ page }) 
   await expect(page.getByTestId("explorer-new-menu-trigger")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
   await page.goto("/admin");
-  await page.getByRole("row").filter({ hasText: seedData.teamName }).getByRole("button", { name: "Manage members" }).click();
+  await page
+    .getByRole("row")
+    .filter({ hasText: seedData.teamName })
+    .getByRole("button", { name: `Actions for ${seedData.teamName}` })
+    .click();
+  await page.getByRole("menuitem", { name: "Manage members", exact: true }).click();
   const membersDialog = page.getByRole("dialog");
   await membersDialog.getByLabel(`Add member to ${seedData.teamName}`).fill(`e2e-new-${seedData.suffix}`);
   await membersDialog.getByRole("button", { name: "Add", exact: true }).click();
