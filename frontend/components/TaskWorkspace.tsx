@@ -1047,7 +1047,7 @@ export function TaskWorkspace() {
             >
               <PanelLeftOpen className="size-4" aria-hidden="true" />
             </button>
-            <span className="mt-1 text-[10px] uppercase tracking-wide text-fg-muted [writing-mode:vertical-rl]">
+            <span className="mt-1 text-[10px] tracking-wide text-fg-muted [writing-mode:vertical-rl]">
               Explorer
             </span>
           </aside>
@@ -1180,7 +1180,7 @@ export function TaskWorkspace() {
           </div>
 
           <div className="flex shrink-0 items-center justify-between gap-1 px-3 pb-1 pt-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
+            <span className="text-[10px] font-semibold tracking-wider text-fg-muted">
               Folders
             </span>
             {numericTaskId === null ? (
@@ -2267,7 +2267,7 @@ function FolderPane({
 function Kpi({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-      <p className="text-[11px] uppercase tracking-wide text-fg-muted">{label}</p>
+      <p className="text-[11px] tracking-wide text-fg-muted">{label}</p>
       <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
     </div>
   );

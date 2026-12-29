@@ -166,7 +166,8 @@ test("API client tasks can be edited after creation", async ({ page }) => {
   await page.goto("/admin?tab=api");
   await page.getByLabel("Search service accounts").fill(account.name);
   const row = page.getByRole("row").filter({ hasText: account.name });
-  await row.getByRole("button", { name: "Tasks", exact: true }).click();
+  await row.getByRole("button", { name: `Actions for ${account.name}` }).click();
+  await page.getByRole("menuitem", { name: "Edit tasks", exact: true }).click();
   await page.getByRole("combobox", { name: "Allowed tasks" }).click();
   await page.getByRole("option", { name: task.name }).click();
   await page.getByRole("heading", { name: /Allowed tasks for/ }).click();
@@ -188,12 +189,28 @@ test("role Save stays disabled until permissions change", async ({ page }) => {
   await page.goto("/admin?tab=roles");
   await page.getByLabel("Search roles").fill(roleName);
   const row = page.getByRole("row").filter({ hasText: roleName });
-  const save = row.getByRole("button", { name: "Save", exact: true });
-  await expect(save).toBeDisabled();
+  const openMenu = async () => {
+    await row.getByRole("button", { name: `Actions for ${roleName}` }).click();
+  };
+  await openMenu();
+  await expect(page.getByRole("menuitem", { name: "Save", exact: true })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
   await row.getByRole("checkbox", { name: "Trigger" }).check();
-  await expect(save).toBeEnabled();
+  await openMenu();
+  const save = page.getByRole("menuitem", { name: "Save", exact: true });
+  await expect(save).not.toHaveAttribute("aria-disabled", "true");
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "Role updated" })).toBeVisible();
+  await openMenu();
+  await expect(page.getByRole("menuitem", { name: "Save", exact: true })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
 });
 
 test("team members stay bounded and expand on demand", async ({ page }) => {
@@ -218,7 +235,8 @@ test("team members stay bounded and expand on demand", async ({ page }) => {
   await expect(row.getByText(`e2e-member-${suffix}-2`)).toBeVisible();
   await expect(row.getByText(`e2e-member-${suffix}-6`)).toHaveCount(0);
   await expect(row.getByText("+4 more")).toBeVisible();
-  await row.getByRole("button", { name: "Manage members" }).click();
+  await row.getByRole("button", { name: `Actions for ${team.name}` }).click();
+  await page.getByRole("menuitem", { name: "Manage members", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: `Manage members · ${team.name}` })).toBeVisible();
   await expect(dialog.getByText(`e2e-member-${suffix}-6`)).toBeVisible();

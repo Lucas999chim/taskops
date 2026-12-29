@@ -24,6 +24,7 @@ import {
   Button,
   Empty,
   Input,
+  RowActionsMenu,
   Select,
   Switch,
   Table,
@@ -353,34 +354,27 @@ export function VariablesView() {
     {
       title: "Actions",
       key: "actions",
-      width: 136,
+      width: 72,
+      align: "right",
+      className: "px-3",
       render: (_value: unknown, row) =>
         canWriteVariable(me, row) ? (
-          <span style={{ display: "inline-flex", gap: 12 }}>
-            <Button
-              type="link"
-              size="small"
-              style={{ paddingInline: 0 }}
-              onClick={() => openEdit(row)}
-            >
-              Edit
-            </Button>
-            <Button
-              type="link"
-              danger
-              size="small"
-              style={{ paddingInline: 0 }}
-              onClick={() => {
-                setDeleteError(null);
-                setDeleteTarget(row);
-              }}
-            >
-              Delete
-            </Button>
-          </span>
-        ) : (
-          <span className="text-xs text-fg-muted">Read only</span>
-        ),
+          <RowActionsMenu
+            label={`Actions for ${row.key}`}
+            items={[
+              { key: "edit", label: "Edit", onSelect: () => openEdit(row) },
+              {
+                key: "delete",
+                label: "Delete",
+                danger: true,
+                onSelect: () => {
+                  setDeleteError(null);
+                  setDeleteTarget(row);
+                },
+              },
+            ]}
+          />
+        ) : null,
     },
   ];
 
@@ -516,7 +510,7 @@ export function VariablesView() {
                     </p>
                   </div>
                   <div className="min-w-0">
-                    <span className="block text-[10px] font-medium uppercase tracking-wide text-fg-muted">
+                    <span className="block text-[10px] font-medium tracking-wide text-fg-muted">
                       Value
                     </span>
                     <span

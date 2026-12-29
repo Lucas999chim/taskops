@@ -187,7 +187,7 @@ export function OperatorGuideView() {
         >
           {searching ? (
             <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface-2/60 p-2.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+              <span className="text-[11px] font-semibold tracking-wide text-fg-muted">
                 Search matches
               </span>
               <span className="text-xs text-fg-secondary">
@@ -198,7 +198,7 @@ export function OperatorGuideView() {
           ) : null}
 
           <nav aria-label="Global guide sections" className="flex flex-col gap-1">
-            <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wide text-fg-muted">
+            <span className="px-1.5 text-[10px] font-semibold tracking-wide text-fg-muted">
               Guides
             </span>
             {GLOBAL_GUIDE_SECTIONS.map((section) => (
@@ -224,7 +224,7 @@ export function OperatorGuideView() {
               const operators = operatorsByCategory(category.id as GuideCategoryId);
               return (
                 <div key={category.id} className="flex min-w-0 flex-col gap-1">
-                  <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wide text-fg-muted">
+                  <span className="px-1.5 text-[10px] font-semibold tracking-wide text-fg-muted">
                     {category.label} ({operators.length})
                   </span>
                   <div className="flex min-w-0 flex-col gap-0.5">
@@ -314,7 +314,7 @@ export function OperatorGuideView() {
                         <code className="max-w-full break-all rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
                           {hit.id}
                         </code>
-                        <span className="text-[10px] uppercase tracking-wide text-fg-muted">
+                        <span className="text-[10px] tracking-wide text-fg-muted">
                           {GUIDE_CATEGORIES.find((item) => item.id === hit.category)?.label ??
                             hit.category}
                         </span>

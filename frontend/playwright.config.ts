@@ -1,8 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const MAINTENANCE_SERIAL_SPECS = [
+const SERIAL_SPECS = [
   "**/p2r5-pr3-verify.spec.ts",
   "**/scheduler-maintenance.spec.ts",
+  // Creates admin and global-variable fixtures on the shared Postgres database.
+  // Run it after the fully parallel chromium tests so specs asserting exact
+  // visible-variable counts never observe its in-flight fixtures.
+  "**/table-actions-menu.spec.ts",
 ];
 
 export default defineConfig({
@@ -18,16 +22,16 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: MAINTENANCE_SERIAL_SPECS,
+      testIgnore: SERIAL_SPECS,
       use: { ...devices["Desktop Chrome"] },
     },
     {
-      // These specs mutate the global scheduler maintenance switch (including
-      // block_manual_triggers, which causes manual triggers to return 503).
-      // Run them strictly serially (workers: 1) after chromium completes.
-      // Pass --no-deps when running --project=maintenance-serial standalone.
+      // These specs mutate shared global state (scheduler maintenance switches
+      // and admin/global-variable fixtures). Run them strictly serially
+      // (workers: 1) after chromium completes. Pass --no-deps when running
+      // --project=maintenance-serial standalone.
       name: "maintenance-serial",
-      testMatch: MAINTENANCE_SERIAL_SPECS,
+      testMatch: SERIAL_SPECS,
       fullyParallel: false,
       workers: 1,
       dependencies: ["chromium"],

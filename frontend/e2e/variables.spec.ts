@@ -201,7 +201,8 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
 
     // Edit the secret variable's description without replacing its value.
     await search.fill(secretKey);
-    await secretRow.getByRole("button", { name: "Edit" }).click();
+    await secretRow.getByRole("button", { name: `Actions for ${secretKey}` }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     const editDialog = page.getByRole("dialog");
     await expect(editDialog.getByRole("heading", { name: "Edit variable" })).toBeVisible();
     await expect(editDialog.getByLabel("Key")).toBeDisabled();
@@ -215,7 +216,8 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
     for (const key of [secretKey, plainKey]) {
       await search.fill(key);
       const row = page.getByRole("row").filter({ hasText: key });
-      await row.getByRole("button", { name: "Delete" }).click();
+      await row.getByRole("button", { name: `Actions for ${key}` }).click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       const deleteDialog = page.getByRole("dialog");
       await expect(deleteDialog).toContainText(`Delete variable “${key}”?`);
       await deleteDialog.getByRole("button", { name: "Delete" }).click();
@@ -347,6 +349,7 @@ test("variables list uses usable mobile cards at 390px without horizontal scroll
 
     const list = page.getByTestId("variables-mobile-list");
     await expect(list).toBeVisible();
+    await page.getByLabel("Search variables").fill(key);
     const card = page.getByTestId(`variable-card-${key}`);
     await expect(card).toBeVisible();
     await expect(card).toContainText(key);

@@ -22,8 +22,8 @@ import {
   Input,
   Modal,
   Popconfirm,
+  RowActionsMenu,
   Select,
-  Space,
   Switch,
   Table,
   Tabs,
@@ -329,26 +329,27 @@ function LoginWhitelist() {
     {
       title: "Actions",
       key: "actions",
-      width: 120,
+      width: 72,
+      align: "right",
+      className: "px-3",
       render: (_value: unknown, row) => (
-        <Popconfirm
-          title={`Remove ${row.username} from the whitelist`}
-          description={`${row.username} will not be able to sign in again. An open session stays valid until logout.`}
-          okText="Remove"
-          cancelText="Cancel"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => removeUser(row.id)}
-        >
-          <Button
-            type="link"
-            danger
-            size="small"
-            className="px-0"
-            aria-label={`Remove ${row.username} from the whitelist`}
-          >
-            Remove
-          </Button>
-        </Popconfirm>
+        <RowActionsMenu
+          label={`Actions for ${row.username}`}
+          items={[
+            {
+              key: "remove",
+              label: "Remove",
+              danger: true,
+              confirm: {
+                title: `Remove ${row.username} from the whitelist`,
+                description: `${row.username} will not be able to sign in again. An open session stays valid until logout.`,
+                okText: "Remove",
+                cancelText: "Cancel",
+              },
+              onSelect: () => removeUser(row.id),
+            },
+          ]}
+        />
       ),
     },
   ];
@@ -710,67 +711,59 @@ function ServiceAccounts() {
     {
       title: "Enabled",
       key: "enabled",
-      width: 110,
+      width: 100,
       render: (_value: unknown, row) => (
-        <div className="flex items-center gap-2">
-          <Switch
-            aria-label={`Enabled for ${row.name}`}
-            checked={row.enabled}
-            onChange={(checked) => confirmToggle(row, checked)}
-          />
-          <span className={row.enabled ? "text-xs text-emerald-600 dark:text-emerald-400" : "text-xs text-fg-muted"}>
-            {row.enabled ? "On" : "Off"}
-          </span>
-        </div>
+        <Switch
+          aria-label={`Enabled for ${row.name}`}
+          checked={row.enabled}
+          onChange={(checked) => confirmToggle(row, checked)}
+        />
       ),
     },
     {
       title: "Secrets",
       key: "secrets",
-      width: 240,
+      width: 190,
       render: (_value: unknown, row) => {
         const activeCount = row.secrets.filter((secret) => !secret.revoked_at).length;
         const revokedCount = row.secrets.length - activeCount;
-        return (
-          <div className="flex flex-wrap items-center gap-2">
-            {row.secrets.length === 0 ? (
-              <span className="text-xs text-fg-muted">No secrets</span>
-            ) : (
-              <Tag color={activeCount > 0 ? "green" : "default"}>
-                {activeCount} active{revokedCount > 0 ? ` · ${revokedCount} revoked` : ""}
-              </Tag>
-            )}
-            <Button
-              type="link"
-              size="small"
-              className="px-0"
-              onClick={() => {
-                setShowRevokedSecrets(false);
-                setManagingSecretsAccountId(row.id);
-              }}
-            >
-              Manage secrets
-            </Button>
-          </div>
+        return row.secrets.length === 0 ? (
+          <span className="text-xs text-fg-muted">No secrets</span>
+        ) : (
+          <Tag color={activeCount > 0 ? "green" : "default"}>
+            {activeCount} active{revokedCount > 0 ? ` · ${revokedCount} revoked` : ""}
+          </Tag>
         );
       },
     },
     {
       title: "Actions",
       key: "actions",
-      width: 190,
+      width: 72,
+      align: "right",
+      className: "px-3",
       render: (_value: unknown, row) => (
-        <Space size={4}>
-          <Button type="link" size="small" className="px-0" onClick={() => editTasks(row)}>
-            Tasks
-          </Button>
-          <Button type="link" size="small" className="px-0" onClick={() => void addSecret(row)}>
-            Add secret
-          </Button>
-          <Button type="link" danger size="small" className="px-0" onClick={() => confirmDelete(row)}>
-            Delete
-          </Button>
-        </Space>
+        <RowActionsMenu
+          label={`Actions for ${row.name}`}
+          items={[
+            { key: "edit-tasks", label: "Edit tasks", onSelect: () => editTasks(row) },
+            {
+              key: "manage-secrets",
+              label: "Manage secrets",
+              onSelect: () => {
+                setShowRevokedSecrets(false);
+                setManagingSecretsAccountId(row.id);
+              },
+            },
+            { key: "add-secret", label: "Add secret", onSelect: () => void addSecret(row) },
+            {
+              key: "delete",
+              label: "Delete",
+              danger: true,
+              onSelect: () => confirmDelete(row),
+            },
+          ]}
+        />
       ),
     },
   ];

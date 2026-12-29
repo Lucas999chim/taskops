@@ -1,8 +1,8 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { Button, Tag } from "@/components/ui/kit";
-import type { TableColumnsType } from "@/components/ui/kit";
+import { RowActionsMenu, Tag } from "@/components/ui/kit";
+import type { RowActionItem, TableColumnsType } from "@/components/ui/kit";
 import { scopeLabel } from "@/components/connections/connectionHelpers";
 import {
   IDLE_PROBE,
@@ -58,31 +58,28 @@ export function unifiedConnectionColumns(
     {
       title: "Actions",
       key: "actions",
-      width: 168,
+      width: 72,
+      align: "right",
+      className: "px-3",
       render: (_value: unknown, row) => (
-        <span style={{ display: "inline-flex", gap: 12 }}>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0 }}
-            loading={testingKey === row.key}
-            onClick={() => onTest(row)}
-          >
-            Test
-          </Button>
-          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => onEdit(row)}>
-            Edit
-          </Button>
-          <Button
-            type="link"
-            danger
-            size="small"
-            style={{ paddingInline: 0 }}
-            onClick={() => onDelete(row)}
-          >
-            Delete
-          </Button>
-        </span>
+        <RowActionsMenu
+          label={`Actions for ${row.name}`}
+          items={[
+            {
+              key: "test",
+              label: "Test connection",
+              busy: testingKey === row.key,
+              onSelect: () => onTest(row),
+            },
+            { key: "edit", label: "Edit", onSelect: () => onEdit(row) },
+            {
+              key: "delete",
+              label: "Delete",
+              danger: true,
+              onSelect: () => onDelete(row),
+            },
+          ]}
+        />
       ),
     },
   ];
@@ -151,32 +148,22 @@ export function withActions<Row extends { id: number }>(
     {
       title: "Actions",
       key: "actions",
-      width: 168,
-      render: (_value: unknown, row) => (
-        <span style={{ display: "inline-flex", gap: 12 }}>
-          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => onEdit(row)}>
-            Edit
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0 }}
-            loading={testingKey === `${kind}:${row.id}`}
-            onClick={() => onTest(row)}
-          >
-            Test
-          </Button>
-          <Button
-            type="link"
-            danger
-            size="small"
-            style={{ paddingInline: 0 }}
-            onClick={() => onDelete(row)}
-          >
-            Delete
-          </Button>
-        </span>
-      ),
+      width: 72,
+      align: "right",
+      className: "px-3",
+      render: (_value: unknown, row) => {
+        const items: RowActionItem[] = [
+          {
+            key: "test",
+            label: "Test connection",
+            busy: testingKey === `${kind}:${row.id}`,
+            onSelect: () => onTest(row),
+          },
+          { key: "edit", label: "Edit", onSelect: () => onEdit(row) },
+          { key: "delete", label: "Delete", danger: true, onSelect: () => onDelete(row) },
+        ];
+        return <RowActionsMenu label={`Actions for ${kind} ${row.id}`} items={items} />;
+      },
     },
   ];
 }

@@ -302,7 +302,8 @@ test("clearing one node keeps every other node in the table and log console", as
   // The task console keeps a segment per node with its last log.
   await page.goto(`/tasks/${dagId}`);
   await page.getByRole("tab", { name: "History" }).click();
-  await page.getByRole("button", { name: "View logs" }).first().click();
+  await page.getByRole("button", { name: /^Actions for run / }).first().click();
+  await page.getByRole("menuitem", { name: "View logs" }).click();
   await expect(page.getByText(new RegExp(`^Run ${runId}$`))).toBeVisible();
   await expect(page.getByRole("button", { name: /\[bash\] Start/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /\[bash\] Extract/ })).toBeVisible();

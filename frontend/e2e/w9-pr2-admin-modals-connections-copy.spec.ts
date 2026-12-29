@@ -126,7 +126,8 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   const teamRow = page.getByRole("row").filter({ hasText: team.name });
   await expect(teamRow).toContainText("10 members");
   await expect(teamRow).toContainText("+7 more");
-  await teamRow.getByRole("button", { name: "Manage members" }).click();
+  await teamRow.getByRole("button", { name: `Actions for ${team.name}` }).click();
+  await page.getByRole("menuitem", { name: "Manage members", exact: true }).click();
   const membersDialog = page.getByRole("dialog");
   await expect(membersDialog.getByRole("heading", { name: `Manage members · ${team.name}` })).toBeVisible();
   // Every member row shows an explicit "Team admin" label even when OFF.
@@ -151,8 +152,9 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await page
     .getByRole("row")
     .filter({ hasText: `E2E W9 Folder ${suffix}` })
-    .getByRole("button", { name: "Access" })
+    .getByRole("button", { name: `Actions for E2E W9 Folder ${suffix}` })
     .click();
+  await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   const aclDialog = page.getByRole("dialog");
   await expect(aclDialog.getByRole("heading", { name: `Access · E2E W9 Folder ${suffix}` })).toBeVisible();
   await aclDialog.getByRole("button", { name: "Cancel" }).click();
@@ -182,7 +184,10 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await page.getByLabel("Search service accounts").fill(clientName);
   const clientRow = page.getByRole("row").filter({ hasText: clientName });
   await expect(clientRow).toContainText("1 active");
-  await clientRow.getByRole("button", { name: "Manage secrets" }).click();
+  await expect(clientRow.getByRole("button", { name: "Manage secrets" })).toHaveCount(0);
+  await expect(clientRow.getByRole("button", { name: "Add secret" })).toHaveCount(0);
+  await clientRow.getByRole("button", { name: `Actions for ${clientName}` }).click();
+  await page.getByRole("menuitem", { name: "Manage secrets", exact: true }).click();
   const manageSecretsDialog = page.getByRole("dialog");
   await manageSecretsDialog.getByRole("button", { name: "+ Add secret" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: `Secret created for ${clientName}` })).toBeVisible();

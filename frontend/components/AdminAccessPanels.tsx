@@ -13,13 +13,13 @@ import {
   Input,
   Modal,
   Popconfirm,
+  RowActionsMenu,
   Select,
-  Space,
   Switch,
   Table,
   Tag,
 } from "@/components/ui/kit";
-import type { TableColumnsType } from "@/components/ui/kit";
+import type { RowActionItem, TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau } from "@/lib/runDisplay";
 import { clampPage, pageSlice } from "@/lib/pagination";
@@ -336,7 +336,7 @@ export function UsersPanel() {
     {
       title: "Access",
       key: "access",
-      width: 190,
+      width: 130,
       render: (_value, row) => {
         const isBuiltinAdmin =
           row.auth_source === "local" && row.local_user_id === null && row.is_global_admin;
@@ -344,22 +344,11 @@ export function UsersPanel() {
           return <Tag color="gold">Global Admin</Tag>;
         }
         return (
-          <div className="flex items-center gap-2">
-            <Switch
-              aria-label={`Global admin for ${row.username}`}
-              checked={row.is_global_admin}
-              onChange={(checked) => void toggleAdmin(row, checked)}
-            />
-            <span
-              className={
-                row.is_global_admin
-                  ? "text-xs font-medium text-amber-700 dark:text-amber-300"
-                  : "text-xs text-fg-muted"
-              }
-            >
-              {row.is_global_admin ? "Global Admin" : "Standard user"}
-            </span>
-          </div>
+          <Switch
+            aria-label={`Global admin for ${row.username}`}
+            checked={row.is_global_admin}
+            onChange={(checked) => void toggleAdmin(row, checked)}
+          />
         );
       },
     },
@@ -382,42 +371,44 @@ export function UsersPanel() {
     {
       title: "Enabled",
       key: "enabled",
-      width: 120,
+      width: 100,
       render: (_value, row) => (
-        <div className="flex items-center gap-2">
-          <Switch
-            aria-label={`Enabled for ${row.username}`}
-            checked={row.is_active}
-            onChange={(checked) => void setEnabled(row, checked)}
-          />
-          <span className={row.is_active ? "text-xs text-emerald-600 dark:text-emerald-400" : "text-xs text-fg-muted"}>
-            {row.is_active ? "On" : "Off"}
-          </span>
-        </div>
+        <Switch
+          aria-label={`Enabled for ${row.username}`}
+          checked={row.is_active}
+          onChange={(checked) => void setEnabled(row, checked)}
+        />
       ),
     },
     {
       title: "Actions",
       key: "actions",
-      width: 190,
+      width: 72,
+      align: "right",
+      className: "px-3",
       render: (_value, row) =>
         row.local_user_id === null ? null : (
-          <Space size={4}>
-            <Button type="link" size="small" className="px-0" onClick={() => openResetPassword(row)}>
-              Reset password
-            </Button>
-            <Popconfirm
-              title={`Delete ${row.username}?`}
-              okText="Delete"
-              cancelText="Cancel"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => remove(row)}
-            >
-              <Button type="link" danger size="small" className="px-0">
-                Delete
-              </Button>
-            </Popconfirm>
-          </Space>
+          <RowActionsMenu
+            label={`Actions for ${row.username}`}
+            items={[
+              {
+                key: "reset-password",
+                label: "Reset password",
+                onSelect: () => openResetPassword(row),
+              },
+              {
+                key: "delete",
+                label: "Delete",
+                danger: true,
+                confirm: {
+                  title: `Delete ${row.username}?`,
+                  okText: "Delete",
+                  cancelText: "Cancel",
+                },
+                onSelect: () => remove(row),
+              },
+            ]}
+          />
         ),
     },
   ];
@@ -759,16 +750,6 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
                 ) : null}
               </>
             )}
-            {row.can_manage_members || row.members.length > 0 ? (
-              <Button
-                type="link"
-                size="small"
-                className="px-1"
-                onClick={() => setManagingTeamId(row.id)}
-              >
-                Manage members
-              </Button>
-            ) : null}
           </div>
         );
       },
@@ -776,26 +757,36 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
     {
       title: "Actions",
       key: "actions",
-      width: 140,
-      render: (_value, row) =>
-        canCreate ? (
-          <Space size={4}>
-            <Button type="link" size="small" className="px-0" onClick={() => openRename(row)}>
-              Rename
-            </Button>
-            <Popconfirm
-              title={`Delete ${row.name}?`}
-              okText="Delete"
-              cancelText="Cancel"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => remove(row)}
-            >
-              <Button type="link" danger size="small" className="px-0">
-                Delete
-              </Button>
-            </Popconfirm>
-          </Space>
-        ) : null,
+      width: 72,
+      align: "right",
+      className: "px-3",
+      render: (_value, row) => {
+        const items: RowActionItem[] = [];
+        if (row.can_manage_members || row.members.length > 0) {
+          items.push({
+            key: "manage-members",
+            label: "Manage members",
+            onSelect: () => setManagingTeamId(row.id),
+          });
+        }
+        if (canCreate) {
+          items.push(
+            { key: "rename", label: "Rename", onSelect: () => openRename(row) },
+            {
+              key: "delete",
+              label: "Delete",
+              danger: true,
+              confirm: {
+                title: `Delete ${row.name}?`,
+                okText: "Delete",
+                cancelText: "Cancel",
+              },
+              onSelect: () => remove(row),
+            },
+          );
+        }
+        return <RowActionsMenu label={`Actions for ${row.name}`} items={items} />;
+      },
     },
   ];
 
@@ -1139,7 +1130,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
               key={group.label}
               className="rounded-md border border-border/70 bg-surface-2/40 px-2.5 py-2"
             >
-              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+              <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-fg-muted">
                 {group.label}
               </div>
               <div className="flex flex-col gap-1">
@@ -1171,52 +1162,50 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     {
       title: "Actions",
       key: "actions",
-      width: 132,
-      render: (_value, row) => (
-        <div className="flex flex-col items-start gap-1.5">
-          {canManage ? (
-            <Button
-              size="small"
-              data-testid={`role-save-${row.name}`}
-              disabled={samePermissions(row.permissions, savedRoles[row.id] ?? [])}
-              onClick={() => void savePermissions(row, row.permissions)}
-            >
-              Save
-            </Button>
-          ) : null}
-          {canManage && row.is_system && row.is_customized ? (
-            <Popconfirm
-              title={`Reset ${row.name} to default permissions?`}
-              description="All ACL holders will immediately revert to the default permissions."
-              okText="Reset"
-              cancelText="Cancel"
-              onConfirm={() => resetRole(row)}
-            >
-              <Button
-                type="link"
-                size="small"
-                className="px-0"
-                data-testid={`role-reset-${row.name}`}
-              >
-                Reset
-              </Button>
-            </Popconfirm>
-          ) : null}
-          {canManage && !row.is_system ? (
-            <Popconfirm
-              title={`Delete ${row.name}?`}
-              okText="Delete"
-              cancelText="Cancel"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => remove(row)}
-            >
-              <Button type="link" danger size="small" className="px-0">
-                Delete
-              </Button>
-            </Popconfirm>
-          ) : null}
-        </div>
-      ),
+      width: 72,
+      align: "right",
+      className: "px-3",
+      render: (_value, row) => {
+        if (!canManage) return null;
+        const items: RowActionItem[] = [
+          {
+            key: "save",
+            label: "Save",
+            testId: `role-save-${row.name}`,
+            disabled: samePermissions(row.permissions, savedRoles[row.id] ?? []),
+            onSelect: () => savePermissions(row, row.permissions),
+          },
+        ];
+        if (row.is_system && row.is_customized) {
+          items.push({
+            key: "reset",
+            label: "Reset",
+            testId: `role-reset-${row.name}`,
+            danger: true,
+            confirm: {
+              title: `Reset ${row.name} to default permissions?`,
+              description: "All ACL holders will immediately revert to the default permissions.",
+              okText: "Reset",
+              cancelText: "Cancel",
+            },
+            onSelect: () => resetRole(row),
+          });
+        }
+        if (!row.is_system) {
+          items.push({
+            key: "delete",
+            label: "Delete",
+            danger: true,
+            confirm: {
+              title: `Delete ${row.name}?`,
+              okText: "Delete",
+              cancelText: "Cancel",
+            },
+            onSelect: () => remove(row),
+          });
+        }
+        return <RowActionsMenu label={`Actions for ${row.name}`} items={items} />;
+      },
     },
   ];
 
@@ -1298,7 +1287,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                   key={group.label}
                   className="rounded-md border border-border/70 bg-surface-2/40 px-2.5 py-2"
                 >
-                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                  <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-fg-muted">
                     {group.label}
                   </div>
                   <div className="flex flex-col gap-1">
@@ -1537,29 +1526,30 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     {
       title: "Actions",
       key: "actions",
-      width: 240,
+      width: 72,
+      align: "right",
+      className: "px-3",
       render: (_value, row) =>
         canManage ? (
-          <Space size={4}>
-            <Button type="link" size="small" className="px-0" onClick={() => void openAcls(row)}>
-              Access
-            </Button>
-            <Button type="link" size="small" className="px-0" onClick={() => openRenameFolder(row)}>
-              Rename
-            </Button>
-            <Popconfirm
-              title={`Delete ${row.name}?`}
-              description="Only an empty folder can be deleted."
-              okText="Delete"
-              cancelText="Cancel"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => remove(row)}
-            >
-              <Button type="link" danger size="small" className="px-0">
-                Delete
-              </Button>
-            </Popconfirm>
-          </Space>
+          <RowActionsMenu
+            label={`Actions for ${row.name}`}
+            items={[
+              { key: "access", label: "Access", onSelect: () => void openAcls(row) },
+              { key: "rename", label: "Rename", onSelect: () => openRenameFolder(row) },
+              {
+                key: "delete",
+                label: "Delete",
+                danger: true,
+                confirm: {
+                  title: `Delete ${row.name}?`,
+                  description: "Only an empty folder can be deleted.",
+                  okText: "Delete",
+                  cancelText: "Cancel",
+                },
+                onSelect: () => remove(row),
+              },
+            ]}
+          />
         ) : null,
     },
   ];

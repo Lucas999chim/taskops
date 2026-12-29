@@ -227,7 +227,7 @@ export function OperatorGuideDrawer({
       <div className="flex min-w-0 shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-fg-muted">
               <BookOpen className="size-3.5" aria-hidden="true" />
               Operator Guide
             </div>

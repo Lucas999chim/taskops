@@ -661,7 +661,7 @@ function VariableRow({ variable }: { variable: VariableDiff }) {
     >
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <StatusBadge status={variable.status} />
-        <span className="text-[10px] uppercase tracking-wide text-fg-muted">Variable</span>
+        <span className="text-[10px] tracking-wide text-fg-muted">Variable</span>
         <code className="font-mono text-xs font-semibold text-foreground">{variable.name}</code>
         {variable.masked ? (
           <span className="text-[10px] font-medium text-amber-700 dark:text-amber-300">
@@ -687,7 +687,7 @@ function InputRow({ input }: { input: InputDiff }) {
     >
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <StatusBadge status={input.status} />
-        <span className="text-[10px] uppercase tracking-wide text-fg-muted">Input field</span>
+        <span className="text-[10px] tracking-wide text-fg-muted">Input field</span>
         <code className="font-mono text-xs font-semibold text-foreground">{input.name}</code>
       </div>
       {input.status === "modified" && input.fields.length > 0 ? (
@@ -851,7 +851,7 @@ function EdgeChanges({
 function SectionTitle({ title, count }: { title: string; count: number }) {
   return (
     <div className="flex items-center gap-2">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">{title}</h3>
+      <h3 className="text-[11px] font-semibold tracking-wide text-fg-muted">{title}</h3>
       <span className="rounded-full bg-surface-2 px-1.5 text-[10px] font-medium text-fg-muted">
         {count}
       </span>

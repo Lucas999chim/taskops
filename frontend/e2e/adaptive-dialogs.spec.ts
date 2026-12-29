@@ -475,14 +475,12 @@ test("command palette keeps its p-0 layout and fits narrow viewports", async ({ 
   await expect(dialog).toHaveCount(0);
 });
 
-test("Popconfirm keeps safe horizontal margins at 375px and keeps its actions clickable", async ({
-  page,
-}) => {
+test("row actions menu and delete confirmation stay usable at 375px", async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page);
   const phone = { width: 375, height: 812 };
   await page.setViewportSize(phone);
-  const folderName = `E2E popconfirm ${Date.now()}`;
+  const folderName = `E2E row actions ${Date.now()}`;
   const created = await page.request.post("/api/folders", { data: { name: folderName } });
   expect(created.status(), await created.text()).toBe(201);
 
@@ -491,7 +489,7 @@ test("Popconfirm keeps safe horizontal margins at 375px and keeps its actions cl
   await page.getByLabel("Search folders").fill(folderName);
   const row = page.locator("table tbody tr").filter({ hasText: folderName });
   await expect(row).toBeVisible({ timeout: 20_000 });
-  const trigger = row.getByRole("button", { name: "Delete", exact: true });
+  const trigger = row.getByRole("button", { name: `Actions for ${folderName}` });
   await trigger.scrollIntoViewIfNeeded();
   await trigger.click();
 
@@ -499,36 +497,55 @@ test("Popconfirm keeps safe horizontal margins at 375px and keeps its actions cl
   await expect(menu).toBeVisible();
   await settleDialog(menu);
   const box = await menu.boundingBox();
-  expect(box, "Popconfirm should be rendered").not.toBeNull();
+  expect(box, "Row actions menu should be rendered").not.toBeNull();
   const rect = {
     left: box!.x,
     right: box!.x + box!.width,
   };
-  expect(rect.left, "Popconfirm left edge").toBeGreaterThanOrEqual(12);
-  expect(rect.right, "Popconfirm right edge").toBeLessThanOrEqual(363);
+  expect(rect.left, "Row actions menu left edge").toBeGreaterThanOrEqual(12);
+  expect(rect.right, "Row actions menu right edge").toBeLessThanOrEqual(363);
 
-  const cancel = menu.getByRole("menuitem", { name: "Cancel" });
-  const confirm = menu.getByRole("menuitem", { name: "Delete" });
-  for (const [name, item] of [
-    ["Cancel", cancel],
-    ["Delete", confirm],
-  ] as const) {
+  for (const name of ["Access", "Rename", "Delete"] as const) {
+    const item = menu.getByRole("menuitem", { name, exact: true });
     await expect(item, `${name} should be visible`).toBeVisible();
     const itemBox = await expectBoxInsideViewport(item, phone, {
       margin: 12,
-      label: `Popconfirm ${name} button`,
+      label: `Row action ${name}`,
     });
     expect(itemBox.x).toBeGreaterThanOrEqual(rect.left - 1);
     expect(itemBox.x + itemBox.width).toBeLessThanOrEqual(rect.right + 1);
   }
 
-  await cancel.click();
+  // Escape closes the menu without triggering anything.
+  await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
+  // Choosing Delete opens a controlled confirmation dialog that survives the closed menu.
   await trigger.click();
   await expect(menu).toBeVisible();
-  await settleDialog(menu);
-  await menu.getByRole("menuitem", { name: "Delete" }).click();
+  await menu.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(menu).toHaveCount(0);
+  const cancelDialog = page.getByRole("dialog");
+  await expect(
+    cancelDialog.getByRole("heading", { name: `Delete ${folderName}?` }),
+  ).toBeVisible();
+  await expect(cancelDialog).toContainText("Only an empty folder can be deleted.");
+  await settleDialog(cancelDialog);
+  await expectBoxInsideViewport(cancelDialog, phone, {
+    margin: 12,
+    label: "Delete confirmation dialog",
+  });
+  await cancelDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(cancelDialog).toHaveCount(0);
+  await expect(row).toBeVisible();
+
+  // Confirming in the modal performs the delete.
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  const confirmDialog = page.getByRole("dialog");
+  await expect(confirmDialog).toContainText(`Delete ${folderName}?`);
+  await confirmDialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(confirmDialog).toHaveCount(0);
   await expect(row).toHaveCount(0, { timeout: 15_000 });
 });

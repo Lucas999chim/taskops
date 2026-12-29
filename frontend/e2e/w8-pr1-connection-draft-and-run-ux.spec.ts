@@ -74,7 +74,8 @@ test("drawer tests unsaved drafts without closing and updates JDBC URL hints by 
   await expect(row).toBeVisible();
 
   // Edit drawer: change port to wrong one (drawer stays open, fails), restore port & test reusing stored password.
-  await row.getByRole("button", { name: "Edit" }).click();
+  await row.getByRole("button", { name: `Actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(dialog).toContainText("Edit data source");
   await jdbcInput.fill("jdbc:postgresql://postgres:1/orchestrator");
   await testButton.click();

@@ -14,6 +14,7 @@ import {
   Button,
   Empty,
   Input,
+  RowActionsMenu,
   Select,
   Table,
   Typography,
@@ -293,28 +294,29 @@ export function AuditView({
     ...(isAdmin
       ? [
           {
-            title: "",
+            title: "Actions",
             key: "actions",
-            width: 80,
+            width: 72,
+            align: "right",
+            className: "px-3",
             render: (_value: unknown, row: AuditRow) => (
-              <Button
-                type="link"
-                danger
-                size="small"
-                className="px-0"
-                onClick={() =>
-                  modal.confirm({
-                    title: "Delete this audit entry?",
-                    content: "This cannot be undone. Business writes remain append-only.",
-                    okText: "Delete",
-                    cancelText: "Cancel",
-                    okButtonProps: { danger: true },
-                    onOk: () => removeRow(row.id),
-                  })
-                }
-              >
-                Delete
-              </Button>
+              <RowActionsMenu
+                label={`Actions for audit entry ${row.id}`}
+                items={[
+                  {
+                    key: "delete",
+                    label: "Delete",
+                    danger: true,
+                    confirm: {
+                      title: "Delete this audit entry?",
+                      description: "This cannot be undone. Business writes remain append-only.",
+                      okText: "Delete",
+                      cancelText: "Cancel",
+                    },
+                    onSelect: () => removeRow(row.id),
+                  },
+                ]}
+              />
             ),
           } satisfies TableColumnsType<AuditRow>[number],
         ]

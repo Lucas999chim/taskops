@@ -144,8 +144,15 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
   await expect(page.getByText("Execution & Operations").first()).toBeVisible();
   await expect(page.getByText("Authoring & Admin").first()).toBeVisible();
 
-  const runnerRow = page.getByRole("row").filter({ has: page.getByTestId("role-save-Runner") });
-  await expect(runnerRow.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  const runnerRow = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: "Actions for Runner" }) });
+  await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
+  await expect(page.getByRole("menuitem", { name: "Save", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Reset", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(runnerRow.getByText("Customized", { exact: true })).toHaveCount(0);
 
   // Verify no horizontal overflow on Roles page (Light and Dark themes).
@@ -162,7 +169,8 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
   const viewLogsCheckbox = runnerRow.getByRole("checkbox", { name: "View logs" });
   await expect(viewLogsCheckbox).toBeEnabled();
   await viewLogsCheckbox.check();
-  await runnerRow.getByTestId("role-save-Runner").click();
+  await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
+  await page.getByTestId("role-save-Runner").click();
   await expect(runnerRow.getByText("Customized", { exact: true })).toBeVisible();
 
   // Reload to verify persistence.
@@ -182,9 +190,15 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
     await runnerContext.close();
   }
 
-  // 4. Global Admin resets Runner via Reset + Popconfirm.
+  // 4. Global Admin resets Runner via the row actions menu and controlled confirmation modal.
+  await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
   await page.getByTestId("role-reset-Runner").click();
-  await page.getByRole("menuitem", { name: "Reset", exact: true }).click();
+  const resetDialog = page.getByRole("dialog");
+  await expect(
+    resetDialog.getByRole("heading", { name: "Reset Runner to default permissions?" }),
+  ).toBeVisible();
+  await resetDialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(resetDialog).toBeHidden();
   await expect(runnerRow.getByText("Customized", { exact: true })).toHaveCount(0);
 
   // Verify role_reset audit entry was recorded.
