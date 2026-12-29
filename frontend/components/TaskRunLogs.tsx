@@ -7,7 +7,6 @@ import {
   Download,
   ExternalLink,
   Loader2,
-  Paperclip,
   Terminal,
 } from "lucide-react";
 import Link from "next/link";
@@ -23,8 +22,7 @@ import {
 import { AttemptLog } from "@/components/AttemptLog";
 import { LogSearchBar } from "@/components/LogSearchBar";
 import {
-  artifactDownloadUrl,
-  formatArtifactSize,
+  RunArtifactsBar,
   type RunArtifact,
 } from "@/components/RunArtifactsPanel";
 import { StatusTag } from "@/components/StatusTag";
@@ -72,6 +70,8 @@ export function TaskRunLogs({
   canDownloadArtifacts = true,
   logView,
   onLogViewChange,
+  embedded = false,
+  showArtifactsBar = true,
 }: {
   runId: number | null;
   logs: RunLogs | null;
@@ -83,6 +83,8 @@ export function TaskRunLogs({
   canDownloadArtifacts?: boolean;
   logView?: LogViewMode;
   onLogViewChange?: (view: LogViewMode) => void;
+  embedded?: boolean;
+  showArtifactsBar?: boolean;
 }) {
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
@@ -253,14 +255,17 @@ export function TaskRunLogs({
   return (
     <section
       aria-label="Run log console"
-      className="flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-sm"
+      className={cn(
+        "flex flex-1 flex-col overflow-hidden bg-surface",
+        embedded ? "h-full min-h-0" : "min-h-[260px] rounded-xl border border-border shadow-sm",
+      )}
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-fg-secondary">
           <Terminal className="size-3.5" aria-hidden="true" />
           Log console
         </span>
-        {runId !== null ? (
+        {runId !== null && !embedded ? (
           <span className="text-[11px] font-medium tabular-nums text-foreground">
             Run {runId}
           </span>
@@ -349,7 +354,7 @@ export function TaskRunLogs({
           <ConsoleButton label="Download" onClick={downloadAll} disabled={visible.length === 0}>
             <Download className="size-3.5" aria-hidden="true" />
           </ConsoleButton>
-          {runId !== null ? (
+          {runId !== null && !embedded ? (
             <Link
               href={`/runs/${runId}`}
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -380,7 +385,10 @@ export function TaskRunLogs({
       <div
         ref={bodyRef}
         onScroll={onScroll}
-        className="min-h-[180px] max-h-[calc(100dvh-30rem)] flex-1 overflow-auto px-3 py-2"
+        className={cn(
+          "flex-1 overflow-auto px-3 py-2",
+          embedded ? "min-h-0" : "min-h-[180px] max-h-[calc(100dvh-30rem)]",
+        )}
         tabIndex={0}
       >
         {summary.omitted > 0 ? (
@@ -445,44 +453,8 @@ export function TaskRunLogs({
           </div>
         )}
       </div>
-      {canDownloadArtifacts && runId !== null && artifacts.length > 0 ? (
-        <div
-          data-testid="console-artifacts-bar"
-          className="flex flex-wrap items-center gap-2 border-t border-border bg-surface-2/40 px-3 py-2"
-        >
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-fg-secondary">
-            <Paperclip className="size-3.5" aria-hidden="true" />
-            Run Artifacts
-          </span>
-          <span className="text-[11px] tabular-nums text-fg-muted">
-            {artifacts.length}
-            {artifactsTruncated ? "+" : ""}
-          </span>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            {artifacts.map((artifact) => {
-              const displayName =
-                artifact.path !== artifact.name ? artifact.path : artifact.name;
-              return (
-                <a
-                  key={artifact.path}
-                  href={artifactDownloadUrl(runId, artifact.path)}
-                  download={artifact.name}
-                  data-testid="console-artifact-link"
-                  aria-label={`Download ${artifact.path}`}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                >
-                  <span className="max-w-[260px] truncate" title={artifact.path}>
-                    {displayName}
-                  </span>
-                  <span className="shrink-0 text-[11px] font-normal tabular-nums text-fg-muted">
-                    {formatArtifactSize(artifact.size_bytes)}
-                  </span>
-                  <Download className="size-3 shrink-0 text-fg-secondary" aria-hidden="true" />
-                </a>
-              );
-            })}
-          </div>
-        </div>
+      {showArtifactsBar && canDownloadArtifacts && runId !== null && artifacts.length > 0 ? (
+        <RunArtifactsBar runId={runId} artifacts={artifacts} truncated={artifactsTruncated} />
       ) : null}
     </section>
   );

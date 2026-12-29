@@ -309,6 +309,8 @@ def _run_operator(
         append_log(log_path, failed_message(str(operator), exc.reason), level="ERROR")
         return OperatorOutcome("failed", exc.reason, retryable=False)
     node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+    node_label = node.get("display_name") or node.get("label")
+    node_name = node_label if isinstance(node_label, str) and node_label else node_id
     with get_session_factory()() as session:
         scope_problem = node_connection_scope_error(
             session,
@@ -328,6 +330,7 @@ def _run_operator(
             dag_id=dag_id,
             attempt_id=attempt_id,
             node_id=node_id,
+            node_name=node_name,
             config=rendered,
             visible=visible,
             log_path=log_path,

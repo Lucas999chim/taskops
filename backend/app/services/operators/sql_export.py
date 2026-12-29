@@ -28,6 +28,7 @@ from app.services.operators.types import OperatorOutcome
 from app.services.run_files import (
     RESERVED_METADATA_PREFIX,
     publish_file,
+    record_run_artifact_producer,
     run_directory,
     set_run_artifact_downloadable,
 )
@@ -467,9 +468,16 @@ def _finish_file(
     run_dir = partial.parent
     if not allow_download:
         set_run_artifact_downloadable(run_dir, final_name, False)
-    publish_file(partial, partial.with_name(final_name))
+    final_path = partial.with_name(final_name)
+    publish_file(partial, final_path)
     if allow_download:
         set_run_artifact_downloadable(run_dir, final_name, True)
+    record_run_artifact_producer(
+        run_dir,
+        final_path.relative_to(run_dir).as_posix(),
+        node_id=ctx.node_id,
+        node_name=ctx.node_name or ctx.node_id,
+    )
     append_log(ctx.log_path, line, level="INFO")
     return Written(row_count, final_name, byte_size, sheets, detail)
 

@@ -115,7 +115,7 @@ test("Designer persists retry delay/backoff and Run Detail shows the retry wait"
   await expect(wait).toContainText("Waiting 5s before retry 2/3");
   await expect(wait).toContainText("scheduled wake");
 
-  await expect(page.locator('[data-status="success"]').first()).toBeVisible({
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success", {
     timeout: 30_000,
   });
   await expect(wait).toHaveCount(0);

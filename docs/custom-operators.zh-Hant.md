@@ -149,7 +149,7 @@ response = get_connection("billing", kind="http").get("/health")
 
 ### 內容
 
-`get_context()` 傳回 `run_id`、`dag_id`、`attempt_id`、`node_id`、`mode` 與 `workdir`。在節點之外，身分欄位為 `None`，`workdir` 為目前目錄。
+`get_context()` 傳回 `run_id`、`dag_id`、`attempt_id`、`node_id`、`mode`、`workdir` 與 `run_dir`。在節點之外，身分欄位為 `None`，`workdir` 為目前目錄。在節點之內，`run_dir`（亦即 `TASKOPS_RUN_DIR`）是每次 attempt 的暫存檢視；節點結束時新增或變更的檔案會 atomic promote 回共享 run 目錄。跨節點交接請傳相對路徑，不要傳該次 attempt 的絕對 `run_dir` 字面路徑。
 
 ### 本機測試
 

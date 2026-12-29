@@ -176,7 +176,12 @@ def _files(dag_id: int, run_id: int) -> list[Path]:
     root = _directory(dag_id, run_id)
     if not root.exists():
         return []
-    return sorted(path for path in root.iterdir() if path.is_file())
+    # Reserved .taskops-* metadata (artifact manifest and its lock) is not an artifact.
+    return sorted(
+        path
+        for path in root.iterdir()
+        if path.is_file() and not path.name.startswith(".taskops-")
+    )
 
 
 def _token() -> str:

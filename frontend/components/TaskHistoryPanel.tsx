@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, GitCompare, RefreshCw, ScrollText } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
@@ -391,9 +392,24 @@ export function TaskHistoryPanel({
                   </TableRow>
                 ))
               : runs.map((run) => (
-                  <TableRow key={run.id} className="hover:bg-surface-2/60">
+                  <TableRow
+                    key={run.id}
+                    className="cursor-pointer hover:bg-surface-2/60"
+                    onClick={(event) => {
+                      const target = event.target as HTMLElement | null;
+                      if (target?.closest("a,button,[role='menuitem'],[role='menu']")) return;
+                      onViewRun(run.id);
+                    }}
+                  >
                     <TableCell className="whitespace-nowrap px-4 py-2 font-mono text-xs tabular-nums">
-                      {run.id}
+                      <Link
+                        href={`/runs/${run.id}`}
+                        style={{ color: "#2563EB" }}
+                        className="hover:underline"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {run.id}
+                      </Link>
                     </TableCell>
                     <TableCell className="px-3 py-2">
                       <StatusTag status={run.status} />

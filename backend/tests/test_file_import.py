@@ -14,6 +14,7 @@ import pytest
 from app.config import get_settings
 from app.services import credentials
 from app.services.logs import log_message
+from app.services.run_files import run_directory
 from app.services.operators.file_import import (
     FileImportRejected,
     _cell_column,
@@ -551,7 +552,9 @@ def test_xlsx_round_trip_sheet_selection_and_truncate_insert(client, pg_target):
     assert _xcom(client, body["id"], totals["id"])["rows_imported"] == 1
 
 
-def test_xcom_file_path_absolute_inside_run_directory_is_accepted(client, pg_target):
+def test_xcom_relative_file_path_reads_upstream_in_downstream_run_dir(
+    client, pg_target
+):
     suffix = _suffix()
     target_table = f"fi_xpath_{suffix}"
     pg_target.execute(f"CREATE TABLE {target_table}(id INTEGER, name TEXT)")
@@ -563,7 +566,18 @@ def test_xcom_file_path_absolute_inside_run_directory_is_accepted(client, pg_tar
             "command": (
                 'mkdir -p "$TASKOPS_RUN_DIR/sub" && '
                 'printf "id,name\\n1,Ada\\n" > "$TASKOPS_RUN_DIR/sub/orders.csv" && '
-                "printf 'XCOM {\"file_path\": \"%s/sub/orders.csv\"}\\n' \"$TASKOPS_RUN_DIR\""
+                'printf \'XCOM {"file_path": "sub/orders.csv"}\\n\''
+            )
+        },
+        pass_output=True,
+    )
+    consumer = _node(
+        "consume",
+        "bash",
+        {
+            "command": (
+                'grep -q "1,Ada" "$TASKOPS_RUN_DIR/sub/orders.csv" && '
+                'printf \'XCOM {"file_path": "sub/orders.csv"}\\n\''
             )
         },
         pass_output=True,
@@ -573,22 +587,39 @@ def test_xcom_file_path_absolute_inside_run_directory_is_accepted(client, pg_tar
         f"fi-xcom-path-{suffix}",
         [
             producer,
+            consumer,
             _node(
                 "import",
                 "file_import",
                 {
                     "data_source": "warehouse",
-                    "source_path": "{{ xcom.produce.file_path }}",
+                    "source_path": "{{ xcom.consume.file_path }}",
                     "target_table": f"public.{target_table}",
                 },
                 pass_output=True,
             ),
         ],
-        [{"source": "produce", "target": "import"}],
+        [
+            {"source": "produce", "target": "consume"},
+            {"source": "consume", "target": "import"},
+        ],
     )
     body = _run(client, dag_id)
     assert body["status"] == "success", body
     assert _rows(pg_target, target_table) == [(1, "Ada")]
+    run_id = int(body["id"])
+    root = run_directory(dag_id, run_id)
+    assert (root / "sub" / "orders.csv").read_text(encoding="utf-8") == (
+        "id,name\n1,Ada\n"
+    )
+    flat = sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and not path.name.startswith(".taskops-")
+    )
+    assert flat == ["sub/orders.csv"]
+    assert [path.name for path in root.iterdir() if path.is_dir()] == ["sub"]
+    assert list(get_settings().operator_workdir_path().glob("to-run-stage-*")) == []
 
 
 def test_run_input_file_column_mapping_and_pinned_input_path(client, pg_target):

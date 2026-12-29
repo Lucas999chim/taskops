@@ -49,6 +49,8 @@ from app.services.run_files import (
     RunFileError,
     existing_run_directory,
     publish_file,
+    record_run_artifact_producer,
+    record_run_artifact_producers,
     run_directory,
     set_run_artifact_downloadable,
     set_run_artifacts_downloadable,
@@ -549,6 +551,12 @@ def _compress(root: Path, request: FileCompressRequest, ctx: AttemptCtx) -> Comp
         size_bytes = publish_file(partial, final)
         if request.allow_download:
             set_run_artifact_downloadable(root, output_rel, True)
+        record_run_artifact_producer(
+            root,
+            final.relative_to(root).as_posix(),
+            node_id=ctx.node_id,
+            node_name=ctx.node_name or ctx.node_id,
+        )
         partial = None
     except FileCompressRejected:
         _discard(partial)
@@ -788,6 +796,12 @@ def _extract_zip(
         _commit_zip(root, dest_parts, files, dir_paths, stage, request.overwrite)
         if request.allow_download:
             set_run_artifacts_downloadable(root, planned_extracted, True)
+        record_run_artifact_producers(
+            root,
+            planned_extracted,
+            node_id=ctx.node_id,
+            node_name=ctx.node_name or ctx.node_id,
+        )
         shutil.rmtree(stage, ignore_errors=True)
         stage = None
     except (FileCompressRejected, _Cancelled):
@@ -1100,6 +1114,12 @@ def _extract_gzip(
             size_bytes = publish_file(partial, final)
             if request.allow_download:
                 set_run_artifact_downloadable(root, final_rel, True)
+            record_run_artifact_producer(
+                root,
+                final_rel,
+                node_id=ctx.node_id,
+                node_name=ctx.node_name or ctx.node_id,
+            )
             partial = None
         except FileCompressRejected:
             _discard(partial)

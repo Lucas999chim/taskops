@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 from app.models.dag_version import OPERATORS
 from app.services.operators.identity import OperatorIdentityError, hand_to_operator
-from app.services.run_files import RunFileError, run_directory
+from app.services.run_files import (
+    RunFileError,
+    StagedRunDirectory,
+    run_directory,
+)
 from app.services.operators.bash import check as check_bash
 from app.services.operators.bash import execute as execute_bash
 from app.services.operators.binding import (
@@ -70,6 +75,8 @@ from app.services.operators.timedelta import execute as execute_timedelta
 from app.services.operators.trigger_task import check as check_trigger_task
 from app.services.operators.trigger_task import execute as execute_trigger_task
 from app.services.operators.types import OperatorOutcome
+
+logger = logging.getLogger("task_orchestrator.worker")
 
 _COMMAND = (ExpandSite(("command",), "command"),)
 _CODE = (
@@ -145,6 +152,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_bash,
         run=execute_bash,
+        staged_run_dir=True,
     ),
     "python": Operator(
         id="python",
@@ -152,6 +160,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python,
         run=execute_python,
+        staged_run_dir=True,
     ),
     "python_branch": Operator(
         id="python_branch",
@@ -159,6 +168,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python_branch,
         run=execute_python_branch,
+        staged_run_dir=True,
     ),
     "python_sensor": Operator(
         id="python_sensor",
@@ -166,6 +176,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python_sensor,
         run=execute_python_sensor,
+        staged_run_dir=True,
     ),
     "ssh": Operator(
         id="ssh",
@@ -334,7 +345,26 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
         hand_to_operator(directory)
     except (RunFileError, OperatorIdentityError) as exc:
         return refused(ctx.log_path, ctx.operator, str(exc))
-    return binding.run(replace(ctx, run_dir=directory))
+    if not binding.staged_run_dir:
+        return binding.run(replace(ctx, run_dir=directory))
+    staged = StagedRunDirectory(
+        directory,
+        node_id=ctx.node_id,
+        node_name=ctx.node_name or ctx.node_id,
+    )
+    try:
+        view = staged.__enter__()
+    except (RunFileError, OperatorIdentityError) as exc:
+        return refused(ctx.log_path, ctx.operator, str(exc))
+    try:
+        return binding.run(replace(ctx, run_dir=view))
+    finally:
+        try:
+            staged.__exit__(None, None, None)
+        except (OSError, RunFileError):
+            logger.exception(
+                "could not record artifact producer for node %s", ctx.node_id
+            )
 
 
 def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
