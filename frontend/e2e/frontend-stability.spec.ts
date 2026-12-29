@@ -27,6 +27,19 @@ async function createTask(page: Page, name: string): Promise<{ id: number; name:
   return { id: created.id as number, name };
 }
 
+async function setConnectionTypes(page: Page, values: string[]) {
+  const bar = page.getByTestId("connections-filter-bar");
+  await bar.getByLabel("Type filter").click();
+  const popover = page.getByTestId("facet-popover");
+  await expect(popover).toBeVisible();
+  await popover.getByRole("button", { name: "Clear", exact: true }).click();
+  for (const value of values) {
+    await page.locator(`[role="option"][data-value="${value}"]`).click();
+  }
+  await popover.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(popover).toHaveCount(0);
+}
+
 test("audit filters keep visible rows without blur and ignore stale responses", async ({
   page,
 }) => {
@@ -224,30 +237,34 @@ test("admin and connections tabs stay mounted with URL history and no RSC refres
   await expect(page.locator('[data-loading="true"]')).toHaveCount(0, {
     timeout: 15_000,
   });
-  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+  const connBar = page.getByTestId("connections-filter-bar");
+  const connPill = connBar.getByLabel("Type filter");
+  await expect(connPill).toContainText("Data sources");
+  await expect(page.getByTestId("active-filter-chips")).toContainText("Type: Data sources");
   await table.evaluate((element) => {
     (element as HTMLElement).dataset.e2eProbe = "unified-table";
   });
   await page.waitForTimeout(400);
   rscRequests.length = 0;
 
-  await page.getByTestId("connection-filter-hosts").click();
+  await setConnectionTypes(page, ["hosts"]);
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(connPill).toContainText("Hosts");
   await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
 
-  await page.getByTestId("connection-filter-http").click();
+  await setConnectionTypes(page, ["http"]);
   await expect(page).toHaveURL(/\/connections\?tab=http$/);
-  await expect(page.getByTestId("connection-filter-http")).toHaveAttribute("aria-pressed", "true");
+  await expect(connPill).toContainText("HTTP");
+  await page.goBack();
   await page.goBack();
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(connPill).toContainText("Hosts");
   await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
   await expect(page.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
 
-  await page.getByTestId("connection-filter-sources").click();
+  await setConnectionTypes(page, ["sources"]);
   await expect(page).toHaveURL(/\/connections\?tab=sources$/);
-  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+  await expect(connPill).toContainText("Data sources");
   await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
   await expect(page.locator('[data-testid="table-skeleton-row"]:visible')).toHaveCount(0);
   expect(rscRequests).toEqual([]);
@@ -428,28 +445,27 @@ test("connections deep links map legacy tabs to type filter pills and repeat cli
 
   await page.goto("/connections?tab=smtp");
   await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId("connection-filter-smtp")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("SMTP");
+  await expect(page.getByTestId("active-filter-chips")).toContainText("Type: SMTP");
   await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
   await expect(page.locator('[data-loading="true"]')).toHaveCount(0, { timeout: 15_000 });
 
   // Legacy ?tab=data-sources alias normalizes to ?tab=sources.
   await page.goto("/connections?tab=data-sources");
   await expect(page).toHaveURL(/\/connections\?tab=sources$/);
-  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Data sources");
 
-  // Repeat clicks on the active filter add no history entry.
+  // Opening and closing the type popover without changing values adds no history entry.
   await page.goto("/connections?tab=smtp");
-  await page.getByTestId("connection-filter-hosts").click();
+  await setConnectionTypes(page, ["hosts"]);
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Hosts");
   const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
-  await page.getByTestId("connection-filter-hosts").click();
-  await page.getByTestId("connection-filter-hosts").click();
+  await page.getByTestId("connections-filter-bar").getByLabel("Type filter").click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.getByTestId("facet-popover").getByRole("button", { name: "Done", exact: true }).click();
   expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
-  await expect(page.getByTestId("connection-filter-smtp")).toHaveAttribute("aria-pressed", "true");
 
   // AC-3 (Admin): the same guard applies to Admin tabs.
   await page.goto("/admin?tab=users");

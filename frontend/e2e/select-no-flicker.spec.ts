@@ -415,7 +415,7 @@ test("Escape closes only the Select inside a dialog", async ({ page }) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }) => {
+test("node runs faceted filter bar fits 1280 and 1440 without horizontal overflow", async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page);
   const { task } = await seedRunsTask(page);
@@ -430,15 +430,13 @@ test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }
     const bar = panel.getByTestId("filter-bar");
     await expect(bar).toBeVisible();
     const initial = await bar.boundingBox();
-    expect(initial?.height ?? 999).toBeLessThanOrEqual(68);
+    expect(initial?.height ?? 999).toBeLessThanOrEqual(120);
+    expect(initial?.width ?? 9999).toBeLessThanOrEqual(size.width);
+    const initialOverflow = await bar.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(initialOverflow).toBeLessThanOrEqual(1);
 
-    for (const name of ["Operator filter", "Status filter", "Trigger filter"]) {
-      const label = panel.getByRole("combobox", { name }).locator("span").first();
-      const fits = await label.evaluate((element) => ({
-        scrollWidth: element.scrollWidth,
-        clientWidth: element.clientWidth,
-      }));
-      expect(fits.scrollWidth).toBeLessThanOrEqual(fits.clientWidth);
+    for (const name of ["Task filter", "Operator filter", "Status filter", "Trigger filter"]) {
+      await expect(panel.getByRole("combobox", { name })).toBeVisible();
     }
 
     await page.evaluate(() => document.fonts.ready);
@@ -457,17 +455,20 @@ test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }
     expect(placeholder.text).toBeLessThanOrEqual(placeholder.room);
 
     const table = panel.locator("table").first();
-    const before = await table.boundingBox();
+    await expect(table).toBeVisible();
     await panel.getByLabel("Status filter").click();
     await page.locator('[role="option"][data-value="failed"]').click();
-    expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
-    expect((await table.boundingBox())?.y).toBe(before?.y);
+    await page.keyboard.press("Escape");
+    await expect(panel.getByTestId("active-filter-chips")).toContainText("Status: Failed");
+    const filtered = await bar.boundingBox();
+    expect(filtered?.width ?? 9999).toBeLessThanOrEqual(size.width);
+    const overflow = await bar.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
 
     await panel
       .getByRole("group", { name: "Time range" })
       .getByRole("button", { name: "24h" })
       .click();
-    expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
-    expect((await table.boundingBox())?.y).toBe(before?.y);
+    await expect(panel.getByTestId("active-filter-chips")).toContainText("Status: Failed");
   }
 });

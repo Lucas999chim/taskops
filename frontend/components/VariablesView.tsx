@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { ListPager } from "@/components/ListPager";
-import { ListSearch } from "@/components/ListSearch";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import {
@@ -31,6 +30,11 @@ import {
   Tag,
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
+import {
+  FacetedFilterBar,
+  optionCounts,
+  type FacetField,
+} from "@/components/ui/FacetedFilterBar";
 import { apiFetch } from "@/lib/api";
 import {
   getQueryCache,
@@ -45,20 +49,20 @@ import {
 } from "@/lib/session";
 import {
   emptyVariableDraft,
+  facetedVariables,
   parseVariableTeams,
   parseVariables,
-  scopeFilterValue,
-  scopedVariables,
   variableCreateBody,
   variableDisplayValue,
   variableError,
   variableKeyError,
+  variableKindValue,
   variablePage,
   variablePatchBody,
   variableScopeLabel,
+  variableScopeValue,
   type VariableDraft,
   type VariableRow,
-  type VariableScopeFilter,
   type VariableTeamOption,
 } from "@/lib/variables";
 
@@ -78,7 +82,8 @@ export function VariablesView() {
   );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<VariableScopeFilter>("all");
+  const [scopes, setScopes] = useState<string[]>([]);
+  const [kinds, setKinds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [editor, setEditor] = useState<EditorState>(null);
   const [draft, setDraft] = useState<VariableDraft>(emptyVariableDraft);
@@ -161,18 +166,68 @@ export function VariablesView() {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [rows, teams]);
 
+  const scopeCounts = useMemo(
+    () => optionCounts(rows, (row) => variableScopeValue(row)),
+    [rows],
+  );
+  const kindCounts = useMemo(
+    () => optionCounts(rows, (row) => variableKindValue(row)),
+    [rows],
+  );
   const scopeOptions = useMemo(
     () => [
-      { value: "all", label: "All scopes" },
-      { value: "global", label: "Global" },
-      ...filterTeams.map((team) => ({ value: `team:${team.id}`, label: team.name })),
+      { value: "global", label: "Global", count: scopeCounts.get("global") ?? 0 },
+      ...filterTeams.map((team) => ({
+        value: `team:${team.id}`,
+        label: team.name,
+        count: scopeCounts.get(`team:${team.id}`) ?? 0,
+      })),
     ],
-    [filterTeams],
+    [filterTeams, scopeCounts],
   );
+  const kindOptions = useMemo(
+    () => [
+      { value: "plain", label: "Plain", count: kindCounts.get("plain") ?? 0 },
+      { value: "secret", label: "Secret", count: kindCounts.get("secret") ?? 0 },
+    ],
+    [kindCounts],
+  );
+  const fields: FacetField[] = [
+    {
+      key: "scope",
+      label: "Scope",
+      ariaLabel: "Scope filter",
+      options: scopeOptions,
+      selected: scopes,
+      onChange: (next) => {
+        setScopes(next);
+        setPage(1);
+      },
+    },
+    {
+      key: "kind",
+      label: "Kind",
+      ariaLabel: "Kind filter",
+      options: kindOptions,
+      selected: kinds,
+      onChange: (next) => {
+        setKinds(next);
+        setPage(1);
+      },
+    },
+  ];
+  const filtersActive = Boolean(query.trim()) || scopes.length > 0 || kinds.length > 0;
+
+  function resetFilters() {
+    setQuery("");
+    setScopes([]);
+    setKinds([]);
+    setPage(1);
+  }
 
   const filtered = useMemo(
-    () => scopedVariables(rows, query, scope),
-    [query, rows, scope],
+    () => facetedVariables(rows, query, scopes, kinds),
+    [kinds, query, rows, scopes],
   );
   const { page: safePage, visible } = useMemo(
     () => variablePage(filtered, page),
@@ -388,7 +443,7 @@ export function VariablesView() {
               ? "Variables could not be loaded"
               : rows.length === 0
                 ? "No variables yet"
-                : "No variables match this filter"
+                : "No variables match these filters"
           }
           hint={
             error
@@ -397,7 +452,14 @@ export function VariablesView() {
                 ? canCreate
                   ? "Create a Global or team-scoped value, then reference it as {{ var.KEY }} or taskops.variable(\"KEY\")."
                   : "A Global Admin or Team Admin can add variables for your teams."
-                : "Clear the search or choose All scopes to see every variable."
+                : "Clear or adjust the filters to see every variable."
+          }
+          action={
+            !error && rows.length > 0 && filtersActive ? (
+              <Button size="small" onClick={resetFilters}>
+                Clear filters
+              </Button>
+            ) : undefined
           }
         />
       }
@@ -439,33 +501,31 @@ export function VariablesView() {
           overflow: "hidden",
         }}
       >
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-          <ListSearch
-            label="Search variables"
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              setPage(1);
+        <div className="p-3 pb-0">
+          <FacetedFilterBar
+            testId="variables-filter-bar"
+            fields={fields}
+            search={{
+              value: query,
+              onChange: (value) => {
+                setQuery(value);
+                setPage(1);
+              },
+              label: "Search variables",
+              placeholder: "Search variables",
             }}
+            shown={filtered.length}
+            total={rows.length}
+            onReset={resetFilters}
+            resetDisabled={!filtersActive}
+            actions={
+              canCreate ? (
+                <Button type="primary" icon={<Plus />} onClick={openCreate}>
+                  New variable
+                </Button>
+              ) : undefined
+            }
           />
-          <Select<string>
-            aria-label="Filter by team scope"
-            value={scope}
-            options={scopeOptions}
-            style={{ width: 180 }}
-            onChange={(next) => {
-              setScope(scopeFilterValue(String(next ?? "all")));
-              setPage(1);
-            }}
-          />
-          <span className="text-xs tabular-nums text-fg-muted">
-            {filtered.length} of {rows.length}
-          </span>
-          {canCreate ? (
-            <Button type="primary" className="ml-auto" icon={<Plus />} onClick={openCreate}>
-              New variable
-            </Button>
-          ) : null}
         </div>
         <div className="hidden sm:block">
           <Table<VariableRow>

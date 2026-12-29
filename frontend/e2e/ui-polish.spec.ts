@@ -189,9 +189,9 @@ test("admin and connections keep the active tab in the URL", async ({ page }) =>
   await expect(page.getByRole("tab", { name: "Roles" })).toHaveAttribute("aria-selected", "true");
 
   await page.goto("/connections?tab=hosts");
-  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Hosts");
   await page.reload();
-  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Hosts");
 });
 
 test("selecting a run node does not refit the DAG viewport", async ({ page }) => {

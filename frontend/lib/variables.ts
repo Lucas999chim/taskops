@@ -154,6 +154,31 @@ export function scopedVariables(
   return rows.filter((row) => matchVariableScope(row, scope) && matchVariable(row, query));
 }
 
+export type VariableKindFilter = "plain" | "secret";
+
+export function variableScopeValue(row: Pick<VariableRow, "team_id">): string {
+  return row.team_id === null ? "global" : `team:${row.team_id}`;
+}
+
+export function variableKindValue(row: Pick<VariableRow, "is_secret">): VariableKindFilter {
+  return row.is_secret ? "secret" : "plain";
+}
+
+/** Multi-select faceted filtering for the Variables list. */
+export function facetedVariables(
+  rows: VariableRow[],
+  query: string,
+  scopes: string[],
+  kinds: string[],
+): VariableRow[] {
+  return rows.filter((row) => {
+    if (!matchVariable(row, query)) return false;
+    if (scopes.length > 0 && !scopes.includes(variableScopeValue(row))) return false;
+    if (kinds.length > 0 && !kinds.includes(variableKindValue(row))) return false;
+    return true;
+  });
+}
+
 export function variablePage<T>(rows: T[], page: number) {
   const safePage = clampPage(page, rows.length, LIST_PAGE_SIZE);
   return { page: safePage, visible: pageSlice(rows, safePage, LIST_PAGE_SIZE) };

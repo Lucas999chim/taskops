@@ -124,39 +124,90 @@ LIMIT :limit OFFSET :offset
 class NodeRunFilters:
     kind: ListKind = "formal"
     dag_id: int | None = None
+    dag_ids: tuple[int, ...] = ()
     node: str | None = None
     operator: str | None = None
+    operators: tuple[str, ...] = ()
     status: str | None = None
+    statuses: tuple[str, ...] = ()
     trigger: str | None = None
+    triggers: tuple[str, ...] = ()
     started_from: datetime | None = None
     started_to: datetime | None = None
+
+
+def _dedupe(values: tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in values or ():
+        value = str(raw).strip()
+        if value and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return tuple(result)
 
 
 def node_run_filters(
     *,
     kind: ListKind,
     dag_id: int | None = None,
+    dag_ids: list[int] | tuple[int, ...] | None = None,
     node: str | None = None,
     operator: str | None = None,
+    operators: list[str] | tuple[str, ...] | None = None,
     status: str | None = None,
+    statuses: list[str] | tuple[str, ...] | None = None,
     trigger: str | None = None,
+    triggers: list[str] | tuple[str, ...] | None = None,
     started_from: datetime | None = None,
     started_to: datetime | None = None,
 ) -> NodeRunFilters:
-    """Validate and normalize the structured filters used by both routes."""
+    """Validate and normalize the structured filters used by both routes.
+
+    Single values stay in the original fields so existing callers keep their
+    exact SQL shape; two or more values move into the plural fields and use a
+    PostgreSQL ``ANY(...)`` predicate (OR inside one field, AND across fields).
+    """
     if kind not in _KIND_WHERE:
         raise ValueError("kind")
-    if status is not None and status not in _STATUSES:
-        raise ValueError("status")
-    if trigger is not None and trigger not in _TRIGGERS:
-        raise ValueError("trigger")
+    status_values = _dedupe(
+        ([status] if status is not None else []) + list(statuses or ())
+    )
+    for value in status_values:
+        if value not in _STATUSES:
+            raise ValueError("status")
+    trigger_values = _dedupe(
+        ([trigger] if trigger is not None else []) + list(triggers or ())
+    )
+    for value in trigger_values:
+        if value not in _TRIGGERS:
+            raise ValueError("trigger")
+    operator_values = _dedupe(
+        ([operator] if operator is not None else []) + list(operators or ())
+    )
+    dag_values: list[int] = []
+    if dag_id is not None:
+        dag_values.append(int(dag_id))
+    for value in dag_ids or ():
+        number = int(value)
+        if number not in dag_values:
+            dag_values.append(number)
+
+    single_status = status_values[0] if len(status_values) == 1 else None
+    single_trigger = trigger_values[0] if len(trigger_values) == 1 else None
+    single_operator = operator_values[0] if len(operator_values) == 1 else None
+    single_dag = dag_values[0] if len(dag_values) == 1 else None
     return NodeRunFilters(
         kind=kind,
-        dag_id=dag_id,
+        dag_id=single_dag,
+        dag_ids=tuple(dag_values) if len(dag_values) > 1 else (),
         node=_blank_to_none(node),
-        operator=_blank_to_none(operator),
-        status=status,
-        trigger=trigger,
+        operator=single_operator,
+        operators=operator_values if len(operator_values) > 1 else (),
+        status=single_status,
+        statuses=status_values if len(status_values) > 1 else (),
+        trigger=single_trigger,
+        triggers=trigger_values if len(trigger_values) > 1 else (),
         started_from=naive_utc(started_from),
         started_to=naive_utc(started_to),
     )
@@ -219,6 +270,10 @@ def matching_node_targets(
     )
 
 
+def _needs_meta(filters: NodeRunFilters) -> bool:
+    return bool(filters.node or filters.operator or filters.operators)
+
+
 def _list_sql(
     filters: NodeRunFilters,
     actor: Actor,
@@ -231,7 +286,7 @@ def _list_sql(
     run_where, attempt_where, post_where, params = _where_parts(
         filters, actor, visible_dags
     )
-    with_meta = bool(filters.node or filters.operator)
+    with_meta = _needs_meta(filters)
     statement = (
         _cte(run_where, attempt_where, with_meta=with_meta) + _LIST_SELECT
     )
@@ -254,7 +309,7 @@ def _count_sql(
         _cte(
             run_where,
             attempt_where,
-            with_meta=bool(filters.node or filters.operator),
+            with_meta=_needs_meta(filters),
         )
         + "\nSELECT count(*) AS total\nFROM current_attempt a"
     )
@@ -390,6 +445,9 @@ def _where_parts(
     if filters.dag_id is not None:
         run_clauses.append("r.dag_id = :dag_id")
         params["dag_id"] = int(filters.dag_id)
+    elif filters.dag_ids:
+        run_clauses.append("r.dag_id = ANY(:dag_ids)")
+        params["dag_ids"] = [int(value) for value in filters.dag_ids]
     if filters.node:
         pre_rank_clauses.append(
             "(a.node_id ILIKE :node_like ESCAPE '\\' "
@@ -399,16 +457,27 @@ def _where_parts(
     if filters.operator:
         pre_rank_clauses.append("node_meta.operator = :operator")
         params["operator"] = filters.operator
-    if filters.trigger == "scheduled":
+    elif filters.operators:
+        pre_rank_clauses.append("node_meta.operator = ANY(:operators)")
+        params["operators"] = list(filters.operators)
+    triggers = (
+        (filters.trigger,) if filters.trigger else tuple(filters.triggers)
+    )
+    if triggers == ("scheduled",):
         run_clauses.append("r.scheduled = true")
-    elif filters.trigger == "manual":
+    elif triggers == ("manual",):
         run_clauses.append("r.scheduled = false")
-    if filters.status:
-        if filters.status not in _NODE_STATUSES:
+    statuses = (filters.status,) if filters.status else tuple(filters.statuses)
+    if statuses:
+        valid_statuses = [value for value in statuses if value in _NODE_STATUSES]
+        if not valid_statuses:
             post_rank_clauses.append("1 = 0")
-        else:
+        elif len(valid_statuses) == 1:
             post_rank_clauses.append("a.status = :status")
-            params["status"] = filters.status
+            params["status"] = valid_statuses[0]
+        else:
+            post_rank_clauses.append("a.status = ANY(:statuses)")
+            params["statuses"] = valid_statuses
     if filters.started_from is not None:
         post_rank_clauses.append("a.created_at >= :started_from")
         params["started_from"] = filters.started_from

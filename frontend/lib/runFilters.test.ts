@@ -36,9 +36,9 @@ describe("run filter query builders", () => {
     const query = buildRunQuery(
       {
         ...defaultRunFilters("debug"),
-        dagId: "7",
-        status: "failed",
-        trigger: "scheduled",
+        dagIds: ["7"],
+        statuses: ["failed"],
+        triggers: ["scheduled"],
         range: "24h",
       },
       NOW,
@@ -50,6 +50,22 @@ describe("run filter query builders", () => {
     expect(params.get("trigger")).toBe("scheduled");
     expect(params.get("started_from")).toBe("2026-12-05T00:00:00.000Z");
     expect(params.get("started_to")).toBeNull();
+  });
+
+  it("sends multi-value filters as repeated query parameters", () => {
+    const query = buildRunQuery(
+      {
+        ...defaultRunFilters(),
+        dagIds: ["7", "9"],
+        statuses: ["failed", "running"],
+        triggers: ["scheduled", "manual"],
+      },
+      NOW,
+    );
+    const params = new URLSearchParams(query);
+    expect(params.getAll("dag_id")).toEqual(["7", "9"]);
+    expect(params.getAll("status")).toEqual(["failed", "running"]);
+    expect(params.getAll("trigger")).toEqual(["scheduled", "manual"]);
   });
 
   it("supports a custom inclusive window and ignores invalid dates", () => {
@@ -69,26 +85,29 @@ describe("run filter query builders", () => {
   it("builds the node runs body and serializes it for the list", () => {
     const filters = {
       ...defaultNodeRunFilters(),
-      dagId: "3",
+      dagIds: ["3"],
       node: "  Extract  ",
-      operator: "bash",
-      status: "success",
-      trigger: "manual" as const,
+      operators: ["bash"],
+      statuses: ["success"],
+      triggers: ["manual" as const],
       range: "1h" as const,
     };
     const body = nodeFilterBody(filters, NOW);
     expect(body).toEqual({
       kind: "formal",
-      dag_id: 3,
+      dag_ids: [3],
       node: "Extract",
-      operator: "bash",
-      status: "success",
-      trigger: "manual",
+      operators: ["bash"],
+      statuses: ["success"],
+      triggers: ["manual"],
       started_from: "2026-12-05T23:00:00.000Z",
     });
     const params = new URLSearchParams(buildNodeRunQuery(filters, NOW));
     expect(params.get("node")).toBe("Extract");
-    expect(params.get("dag_id")).toBe("3");
+    expect(params.getAll("dag_id")).toEqual(["3"]);
+    expect(params.getAll("operator")).toEqual(["bash"]);
+    expect(params.getAll("status")).toEqual(["success"]);
+    expect(params.getAll("trigger")).toEqual(["manual"]);
   });
 
   it("offers only bounded presets, without All", () => {
@@ -152,7 +171,7 @@ describe("run filter query builders", () => {
       activeNodeFilterCount({
         ...defaultNodeRunFilters(),
         node: "load",
-        operator: "sql_execute",
+        operators: ["sql_execute"],
       }),
     ).toBe(2);
   });
@@ -251,8 +270,8 @@ describe("filtersFromParams", () => {
       "status=failed&dag_id=7&started_from=2026-01-09T16:00:00&started_to=2026-01-10T15:59:59.999999",
     );
     const filters = filtersFromParams(params);
-    expect(filters.status).toBe("failed");
-    expect(filters.dagId).toBe("7");
+    expect(filters.statuses).toEqual(["failed"]);
+    expect(filters.dagIds).toEqual(["7"]);
     expect(filters.range).toBe("custom");
     // The instant survives the round trip through the browser's local input.
     expect(new Date(localInputToIso(filters.from) ?? "").toISOString()).toBe(
@@ -295,21 +314,21 @@ describe("nodeFiltersFromParams", () => {
   it("reads the dashboard Clear link filters", () => {
     const params = new URLSearchParams("dag_id=12&status=failed&node=load&operator=bash");
     const filters = nodeFiltersFromParams(params);
-    expect(filters.dagId).toBe("12");
-    expect(filters.status).toBe("failed");
+    expect(filters.dagIds).toEqual(["12"]);
+    expect(filters.statuses).toEqual(["failed"]);
     expect(filters.node).toBe("load");
-    expect(filters.operator).toBe("bash");
+    expect(filters.operators).toEqual(["bash"]);
   });
 
   it("keeps a custom plugin operator id from the URL", () => {
     const filters = nodeFiltersFromParams(new URLSearchParams("operator=example_echo"));
-    expect(filters.operator).toBe("example_echo");
+    expect(filters.operators).toEqual(["example_echo"]);
     expect(filters.node).toBe("");
   });
 
   it("ignores an operator id that cannot come from a plugin", () => {
     const filters = nodeFiltersFromParams(new URLSearchParams("operator=not%20an%20id!"));
-    expect(filters.operator).toBe("");
+    expect(filters.operators).toEqual([]);
     expect(filters.node).toBe("");
   });
 });

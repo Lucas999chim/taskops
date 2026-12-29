@@ -646,8 +646,10 @@ class NodeRunFilter(BaseModel):
 
     kind: Literal["formal", "debug", "dry"] = "formal"
     dag_id: int | None = Field(default=None, ge=1)
+    dag_ids: list[int] | None = None
     node: str | None = None
     operator: str | None = None
+    operators: list[str] | None = None
     status: Literal[
         "queued",
         "running",
@@ -657,7 +659,19 @@ class NodeRunFilter(BaseModel):
         "cancelled",
         "skipped",
     ] | None = None
+    statuses: list[
+        Literal[
+            "queued",
+            "running",
+            "rescheduled",
+            "success",
+            "failed",
+            "cancelled",
+            "skipped",
+        ]
+    ] | None = None
     trigger: Literal["scheduled", "manual"] | None = None
+    triggers: list[Literal["scheduled", "manual"]] | None = None
     started_from: datetime | None = None
     started_to: datetime | None = None
 

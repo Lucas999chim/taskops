@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   emptyVariableDraft,
+  facetedVariables,
   matchVariable,
   matchVariableScope,
   parseVariableTeams,
@@ -11,6 +12,8 @@ import {
   SECRET_MASK,
   variableCreateBody,
   variableDisplayValue,
+  variableKindValue,
+  variableScopeValue,
   variableKeyError,
   variablePatchBody,
   variableScopeLabel,
@@ -225,5 +228,18 @@ describe("variable permission helpers", () => {
     const viewer = user({ can_read_variables: false, can_read_connections: false });
     expect(canReadVariables(viewer)).toBe(false);
     expect(canReadVariables(null)).toBe(false);
+  });
+});
+
+describe("faceted variable filters", () => {
+  it("classifies scope and kind and combines fields with AND", () => {
+    expect(variableScopeValue(plain)).toBe("global");
+    expect(variableScopeValue(secret)).toBe("team:7");
+    expect(variableKindValue(plain)).toBe("plain");
+    expect(variableKindValue(secret)).toBe("secret");
+    expect(facetedVariables([plain, secret], "", [], [])).toEqual([plain, secret]);
+    expect(facetedVariables([plain, secret], "", ["team:7"], ["secret"])).toEqual([secret]);
+    expect(facetedVariables([plain, secret], "", ["global"], ["secret"])).toEqual([]);
+    expect(facetedVariables([plain, secret], "warehouse", ["team:7"], [])).toEqual([secret]);
   });
 });

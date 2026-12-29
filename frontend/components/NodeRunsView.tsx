@@ -7,12 +7,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
-import { FilterBar, FilterSelect, TaskSelect, TimeRangeField } from "@/components/RunFilterControls";
+import { TimeRangeField } from "@/components/RunFilterControls";
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { TimestampCell } from "@/components/TimestampCell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  FacetedFilterBar,
+  STATUS_DOT,
+  optionCounts,
+  type FacetField,
+} from "@/components/ui/FacetedFilterBar";
 import { Input } from "@/components/ui/input";
 import { App, Modal } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,11 +32,7 @@ import {
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
-import {
-  knownOperatorIds,
-  operatorFilterOptions,
-  useOperatorCatalog,
-} from "@/lib/operatorCatalog";
+import { knownOperatorIds, useOperatorCatalog } from "@/lib/operatorCatalog";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
   getQueryCache,
@@ -40,6 +42,7 @@ import {
 } from "@/lib/queryCache";
 import {
   NODE_STATUS_OPTIONS,
+  TRIGGER_OPTIONS,
   activeNodeFilterCount,
   buildNodeRunQuery,
   defaultNodeRunFilters,
@@ -82,12 +85,6 @@ type PreviewState = { includeDownstream: boolean; data: PreviewData };
 
 const BATCH_MAX = 200;
 
-const TRIGGER_OPTIONS = [
-  { label: "All triggers", value: "" },
-  { label: "Scheduled", value: "scheduled" },
-  { label: "Manual", value: "manual" },
-];
-
 const EMPTY_COPY = {
   title: "No node runs yet",
   hint: "Trigger a task and its node attempts appear here, one row per node.",
@@ -97,12 +94,12 @@ type CachedNodeRunsPage = { items: NodeRunRow[]; total: number };
 
 function nodeRunsCacheKey(filters: NodeRunFilters, page: number): string {
   const stable = new URLSearchParams();
-  if (filters.dagId) stable.set("dag_id", filters.dagId);
-  if (filters.status) stable.set("status", filters.status);
-  if (filters.operator) stable.set("operator", filters.operator);
+  for (const dagId of filters.dagIds) stable.append("dag_id", dagId);
+  for (const status of filters.statuses) stable.append("status", status);
+  for (const operator of filters.operators) stable.append("operator", operator);
   if (filters.node.trim()) stable.set("node", filters.node.trim());
   if (filters.kind) stable.set("kind", filters.kind);
-  if (filters.trigger) stable.set("trigger", filters.trigger);
+  for (const trigger of filters.triggers) stable.append("trigger", trigger);
   if (filters.range === "custom") {
     stable.set("started_from", filters.from);
     stable.set("started_to", filters.to);
@@ -145,14 +142,25 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const [baselineTotal, setBaselineTotal] = useState<number | null>(null);
   const delayedLoading = useDelayedFlag(loading, 150);
   const initialSkeleton = !hasLoaded && delayedLoading;
   const refreshBar = hasLoaded && delayedLoading;
   const operatorCatalog = useOperatorCatalog(Boolean(me));
-  const operatorOptions = useMemo(
-    () => operatorFilterOptions(operatorCatalog.entries, filters.operator),
-    [filters.operator, operatorCatalog.entries],
-  );
+  const operatorOptions = useMemo(() => {
+    const options = [
+      { value: "start", label: "Start" },
+      ...[...operatorCatalog.entries]
+        .sort((left, right) => left.label.localeCompare(right.label))
+        .map((entry) => ({ value: entry.id, label: entry.label })),
+    ];
+    for (const selected of filters.operators) {
+      if (!options.some((option) => option.value === selected)) {
+        options.push({ value: selected, label: `${selected} (unavailable)` });
+      }
+    }
+    return options;
+  }, [filters.operators, operatorCatalog.entries]);
   const knownOperators = useMemo(
     () => knownOperatorIds(operatorCatalog.entries),
     [operatorCatalog.entries],
@@ -207,6 +215,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           return;
         }
         setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
+        if (activeNodeFilterCount(filters) === 0) setBaselineTotal(parsed.meta.total);
         setRows(parsed.items);
         setTotal(parsed.meta.total);
         setNow(Date.now());
@@ -379,12 +388,93 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   }
 
   const activeCount = activeNodeFilterCount(filters);
+  const filtersActive = activeCount > 0;
+  const taskCounts = optionCounts(rows, (row) => String(row.dag_id));
+  const operatorCounts = optionCounts(rows, (row) => row.operator ?? "");
+  const statusCounts = optionCounts(rows, (row) => row.status);
+  const triggerCounts = optionCounts(rows, (row) => (row.scheduled ? "scheduled" : "manual"));
+  const fields: FacetField[] = [
+    {
+      key: "task",
+      label: "Task",
+      ariaLabel: "Task filter",
+      options: tasks.map((task) => ({
+        value: String(task.id),
+        label: task.name,
+        count: taskCounts.get(String(task.id)) ?? 0,
+      })),
+      selected: filters.dagIds,
+      onChange: (dagIds) => update({ dagIds }),
+    },
+    {
+      key: "operator",
+      label: "Operator",
+      ariaLabel: "Operator filter",
+      options: operatorOptions.map((option) => ({
+        value: option.value,
+        label: option.label,
+        count: operatorCounts.get(option.value) ?? 0,
+      })),
+      selected: filters.operators,
+      onChange: (operators) => update({ operators }),
+    },
+    {
+      key: "status",
+      label: "Status",
+      ariaLabel: "Status filter",
+      options: NODE_STATUS_OPTIONS.map((option) => ({
+        value: option.value,
+        label: option.label,
+        dot: STATUS_DOT[option.value],
+        count: statusCounts.get(option.value) ?? 0,
+      })),
+      selected: filters.statuses,
+      onChange: (statuses) => update({ statuses }),
+    },
+    {
+      key: "trigger",
+      label: "Trigger",
+      ariaLabel: "Trigger filter",
+      options: TRIGGER_OPTIONS.map((option) => ({
+        value: option.value,
+        label: option.label,
+        dot: STATUS_DOT[option.value],
+        count: triggerCounts.get(option.value) ?? 0,
+      })),
+      selected: filters.triggers,
+      onChange: (triggers) => update({ triggers: triggers as TriggerFilter[] }),
+    },
+  ];
 
   return (
     <>
-      <FilterBar
-        activeCount={activeCount}
+      <FacetedFilterBar
+        testId="filter-bar"
+        fields={fields}
+        leading={
+          <Input
+            value={nodeDraft}
+            onChange={(event) => setNodeDraft(event.target.value)}
+            placeholder="Node"
+            aria-label="Node filter"
+            className="h-8 w-[5.5rem] rounded-full text-xs"
+          />
+        }
+        shown={total}
+        total={baselineTotal ?? total}
         onReset={resetFilters}
+        resetDisabled={activeCount === 0 && !rangeError}
+        controls={
+          <TimeRangeField
+            value={filters.range}
+            from={filters.from}
+            to={filters.to}
+            error={rangeError}
+            onChange={(range: TimeRange) => update({ range })}
+            onFromChange={(from) => update({ range: "custom", from })}
+            onToChange={(to) => update({ range: "custom", to })}
+          />
+        }
         actions={
           <>
             <Button
@@ -399,46 +489,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
             </Button>
           </>
         }
-      >
-        <TaskSelect tasks={tasks} value={filters.dagId} onChange={(dagId) => update({ dagId })} />
-        <Input
-          value={nodeDraft}
-          onChange={(event) => setNodeDraft(event.target.value)}
-          placeholder="Node"
-          aria-label="Node filter"
-          className="h-8 w-[5.5rem] text-xs"
-        />
-        <FilterSelect
-          label="Operator filter"
-          value={filters.operator}
-          options={operatorOptions}
-          onChange={(operator) => update({ operator })}
-          className="w-[8rem]"
-        />
-        <FilterSelect
-          label="Status filter"
-          value={filters.status}
-          options={NODE_STATUS_OPTIONS}
-          onChange={(status) => update({ status })}
-          className="w-[7.5rem]"
-        />
-        <FilterSelect
-          label="Trigger filter"
-          value={filters.trigger}
-          options={TRIGGER_OPTIONS}
-          onChange={(trigger) => update({ trigger: trigger as TriggerFilter })}
-          className="w-[7.25rem]"
-        />
-        <TimeRangeField
-          value={filters.range}
-          from={filters.from}
-          to={filters.to}
-          error={rangeError}
-          onChange={(range: TimeRange) => update({ range })}
-          onFromChange={(from) => update({ range: "custom", from })}
-          onToChange={(to) => update({ range: "custom", to })}
-        />
-      </FilterBar>
+      />
 
       {error ? (
         <div
@@ -694,8 +745,27 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                   <TableCell colSpan={10}>
                     <div className="flex flex-col items-center gap-1 py-12 text-center">
                       <EmptyHint
-                        title={error ? "Node runs could not be loaded" : EMPTY_COPY.title}
-                        hint={error ? "Use Retry above to load the list again." : EMPTY_COPY.hint}
+                        title={
+                          error
+                            ? "Node runs could not be loaded"
+                            : filtersActive
+                              ? "No node runs match these filters"
+                              : EMPTY_COPY.title
+                        }
+                        hint={
+                          error
+                            ? "Use Retry above to load the list again."
+                            : filtersActive
+                              ? "Clear or adjust the filters to see more node runs."
+                              : EMPTY_COPY.hint
+                        }
+                        action={
+                          filtersActive ? (
+                            <Button variant="outline" size="sm" onClick={resetFilters}>
+                              Clear filters
+                            </Button>
+                          ) : undefined
+                        }
                       />
                     </div>
                   </TableCell>

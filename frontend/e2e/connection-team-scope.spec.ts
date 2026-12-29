@@ -251,7 +251,9 @@ async function seedScopeFixtures(page: Page): Promise<ScopeFixtures> {
   );
 
   // The Hosts filter shows the Scope column for API-created connections too.
-  await page.getByTestId("connection-filter-hosts").click();
+  await page.getByTestId("connections-filter-bar").getByLabel("Type filter").click();
+  await page.locator('[role="option"][data-value="hosts"]').click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Refresh" }).click();
   await page.getByLabel("Search connections").fill(hostData[1].name);
   const scopedHostRow = page.getByRole("row").filter({ hasText: hostData[1].name });

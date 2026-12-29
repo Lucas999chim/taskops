@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, ChevronRight, Copy, RefreshCw, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -15,11 +15,16 @@ import {
   Empty,
   Input,
   RowActionsMenu,
-  Select,
   Table,
   Typography,
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
+import {
+  FacetedFilterBar,
+  optionCounts,
+  type FacetField,
+  type FacetOption,
+} from "@/components/ui/FacetedFilterBar";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
@@ -30,6 +35,7 @@ import {
   setQueryCache,
 } from "@/lib/queryCache";
 import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
+import { localInputToIso } from "@/lib/runFilters";
 import { isGlobalAdmin } from "@/lib/session";
 
 type AuditRow = {
@@ -44,13 +50,78 @@ type AuditRow = {
 
 type CachedAuditPage = { items: AuditRow[]; total: number };
 
-function auditCacheKey(actor: string, action: string, q: string, page: number): string {
+type AuditFacetBucket = { value: string; count: number };
+type AuditFacets = {
+  actors: AuditFacetBucket[];
+  actions: AuditFacetBucket[];
+  resource_types: AuditFacetBucket[];
+};
+
+const EMPTY_FACETS: AuditFacets = { actors: [], actions: [], resource_types: [] };
+
+type AuditFilterState = {
+  actors: string[];
+  actions: string[];
+  resourceTypes: string[];
+  from: string;
+  to: string;
+  q: string;
+};
+
+function auditQueryParams(filters: AuditFilterState): URLSearchParams {
   const params = new URLSearchParams();
-  if (actor) params.set("actor", actor);
-  if (action) params.set("action", action);
-  if (q.trim()) params.set("q", q.trim());
-  const query = params.toString();
-  return `audits:p=${page}&${query}`;
+  for (const actor of filters.actors) params.append("actor", actor);
+  for (const action of filters.actions) params.append("action", action);
+  for (const type of filters.resourceTypes) params.append("resource_type", type);
+  const from = localInputToIso(filters.from);
+  const to = localInputToIso(filters.to);
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  if (filters.q.trim()) params.set("q", filters.q.trim());
+  return params;
+}
+
+function auditCacheKey(filters: AuditFilterState, page: number): string {
+  return `audits:p=${page}&${auditQueryParams(filters).toString()}`;
+}
+
+function readAuditFacets(body: unknown): AuditFacets | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  const readBucket = (value: unknown): AuditFacetBucket[] | null => {
+    if (!Array.isArray(value)) return null;
+    const rows: AuditFacetBucket[] = [];
+    for (const item of value) {
+      if (!item || typeof item !== "object") return null;
+      const row = item as Record<string, unknown>;
+      if (typeof row.value !== "string" || typeof row.count !== "number") return null;
+      rows.push({ value: row.value, count: row.count });
+    }
+    return rows;
+  };
+  const actors = readBucket(record.actors);
+  const actions = readBucket(record.actions);
+  const resourceTypes = readBucket(record.resource_types);
+  if (!actors || !actions || !resourceTypes) return null;
+  return { actors, actions, resource_types: resourceTypes };
+}
+
+function withSelectedOptions(
+  buckets: AuditFacetBucket[],
+  selected: string[],
+  labelOf: (value: string) => string,
+): FacetOption[] {
+  const options: FacetOption[] = buckets.map((bucket) => ({
+    value: bucket.value,
+    label: labelOf(bucket.value),
+    count: bucket.count,
+  }));
+  for (const value of selected) {
+    if (!options.some((option) => option.value === value)) {
+      options.push({ value, label: labelOf(value) });
+    }
+  }
+  return options;
 }
 
 export function AuditView({
@@ -64,11 +135,24 @@ export function AuditView({
   const { me } = useSession();
   const isAdmin = isGlobalAdmin(me);
   const [page, setPage] = useState(1);
-  const [actorFilter, setActorFilter] = useState("");
-  const [actionFilter, setActionFilter] = useState("");
+  const [actorFilters, setActorFilters] = useState<string[]>([]);
+  const [actionFilters, setActionFilters] = useState<string[]>([]);
+  const [resourceFilters, setResourceFilters] = useState<string[]>([]);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [keyword, setKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
-  const initialCacheKey = auditCacheKey(actorFilter, actionFilter, appliedKeyword, page);
+  const [facets, setFacets] = useState<AuditFacets>(EMPTY_FACETS);
+  const [baselineTotal, setBaselineTotal] = useState<number | null>(null);
+  const appliedFilters: AuditFilterState = {
+    actors: actorFilters,
+    actions: actionFilters,
+    resourceTypes: resourceFilters,
+    from: dateFrom,
+    to: dateTo,
+    q: appliedKeyword,
+  };
+  const initialCacheKey = auditCacheKey(appliedFilters, page);
   const [rows, setRows] = useState<AuditRow[]>(
     () => getQueryCache<CachedAuditPage>(initialCacheKey)?.items ?? [],
   );
@@ -93,15 +177,19 @@ export function AuditView({
     const epoch = getQueryCacheEpoch();
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
-    const cacheKey = auditCacheKey(actorFilter, actionFilter, appliedKeyword, page);
+    const current: AuditFilterState = {
+      actors: actorFilters,
+      actions: actionFilters,
+      resourceTypes: resourceFilters,
+      from: dateFrom,
+      to: dateTo,
+      q: appliedKeyword,
+    };
+    const cacheKey = auditCacheKey(current, page);
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (actorFilter) params.set("actor", actorFilter);
-      if (actionFilter) params.set("action", actionFilter);
-      if (appliedKeyword.trim()) params.set("q", appliedKeyword.trim());
-      const query = params.toString();
+      const query = auditQueryParams(current).toString();
       const response = await apiFetch(pagePath(`/audits${query ? `?${query}` : ""}`, page), {
         signal: controller.signal,
       });
@@ -127,6 +215,15 @@ export function AuditView({
         return;
       }
       setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
+      const unfiltered = !(
+        actorFilters.length ||
+        actionFilters.length ||
+        resourceFilters.length ||
+        dateFrom ||
+        dateTo ||
+        appliedKeyword.trim()
+      );
+      if (unfiltered) setBaselineTotal(parsed.meta.total);
       setRows(parsed.items);
       setTotal(parsed.meta.total);
     } catch (cause: unknown) {
@@ -138,7 +235,15 @@ export function AuditView({
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [actionFilter, actorFilter, appliedKeyword, page]);
+  }, [
+    actionFilters,
+    actorFilters,
+    appliedKeyword,
+    dateFrom,
+    dateTo,
+    page,
+    resourceFilters,
+  ]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -167,22 +272,125 @@ export function AuditView({
     return () => window.clearTimeout(timer);
   }, [keyword]);
 
-  const actors = useMemo(
-    () =>
-      Array.from(new Set([...rows.map((row) => row.actor), actorFilter].filter(Boolean))).sort(
-        (left, right) => left.localeCompare(right),
-      ),
-    [actorFilter, rows],
-  );
-  const actions = useMemo(
-    () =>
-      Array.from(new Set([...rows.map((row) => row.action), actionFilter].filter(Boolean))).sort(
-        (left, right) => left.localeCompare(right),
-      ),
-    [actionFilter, rows],
+  const loadFacets = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const response = await apiFetch("/audits/facets");
+      if (!response.ok) return;
+      const body: unknown = await response.json().catch(() => null);
+      const parsed = readAuditFacets(body);
+      if (parsed) setFacets(parsed);
+    } catch {
+      // The filter options fall back to values already loaded on the page.
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const timer = window.setTimeout(() => void loadFacets(), 0);
+    return () => window.clearTimeout(timer);
+  }, [isAdmin, loadFacets]);
+
+  const rowCounts = useMemo(
+    () => ({
+      actors: optionCounts(rows, (row) => row.actor),
+      actions: optionCounts(rows, (row) => row.action),
+      resourceTypes: optionCounts(rows, (row) => row.resource_type),
+    }),
+    [rows],
   );
 
-  const filtersActive = Boolean(actorFilter || actionFilter || keyword.trim());
+  const localBuckets = useCallback(
+    (counts: Map<string, number>): AuditFacetBucket[] =>
+      Array.from(counts.entries())
+        .map(([value, count]) => ({ value, count }))
+        .sort((left, right) => left.value.localeCompare(right.value)),
+    [],
+  );
+
+  const actorOptions = useMemo(
+    () =>
+      withSelectedOptions(
+        isAdmin ? facets.actors : localBuckets(rowCounts.actors),
+        actorFilters,
+        (value) => value,
+      ),
+    [actorFilters, facets.actors, isAdmin, localBuckets, rowCounts.actors],
+  );
+  const actionOptions = useMemo(
+    () =>
+      withSelectedOptions(
+        isAdmin ? facets.actions : localBuckets(rowCounts.actions),
+        actionFilters,
+        actionLabel,
+      ),
+    [actionFilters, facets.actions, isAdmin, localBuckets, rowCounts.actions],
+  );
+  const resourceTypeOptions = useMemo(
+    () =>
+      withSelectedOptions(
+        isAdmin ? facets.resource_types : localBuckets(rowCounts.resourceTypes),
+        resourceFilters,
+        resourceLabel,
+      ),
+    [facets.resource_types, isAdmin, localBuckets, resourceFilters, rowCounts.resourceTypes],
+  );
+
+  const filtersActive = Boolean(
+    actorFilters.length ||
+      actionFilters.length ||
+      resourceFilters.length ||
+      dateFrom ||
+      dateTo ||
+      keyword.trim(),
+  );
+
+  function clearFilters() {
+    setActorFilters([]);
+    setActionFilters([]);
+    setResourceFilters([]);
+    setDateFrom("");
+    setDateTo("");
+    setKeyword("");
+    setAppliedKeyword("");
+    setPage(1);
+  }
+
+  const fields: FacetField[] = [
+    {
+      key: "actor",
+      label: "Actor",
+      ariaLabel: "Filter by actor",
+      options: actorOptions,
+      selected: actorFilters,
+      onChange: (next) => {
+        setActorFilters(next);
+        setPage(1);
+      },
+    },
+    {
+      key: "action",
+      label: "Action",
+      ariaLabel: "Filter by action",
+      options: actionOptions,
+      selected: actionFilters,
+      onChange: (next) => {
+        setActionFilters(next);
+        setPage(1);
+      },
+    },
+    {
+      key: "resource_type",
+      label: "Resource type",
+      ariaLabel: "Filter by resource type",
+      options: resourceTypeOptions,
+      selected: resourceFilters,
+      onChange: (next) => {
+        setResourceFilters(next);
+        setPage(1);
+      },
+    },
+  ];
 
   async function removeRow(id: number) {
     const response = await apiFetch(`/audits/${id}`, { method: "DELETE" });
@@ -193,6 +401,7 @@ export function AuditView({
     }
     message.success("Audit entry deleted");
     await load();
+    void loadFacets();
   }
 
   async function purgeBefore() {
@@ -219,6 +428,7 @@ export function AuditView({
           : 0;
       message.success(deleted === 0 ? "No earlier audit entries" : `Purged ${deleted} audit entries`);
       await load();
+      void loadFacets();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -342,61 +552,31 @@ export function AuditView({
         />
       )}
 
-      <div className="mb-3 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <label className="flex min-w-40 flex-1 flex-col gap-1">
-          <span className="text-xs text-fg-muted">Actor</span>
-          <Select
-            aria-label="Filter by actor"
-            value={actorFilter}
-            onChange={(value) => {
-              setActorFilter(String(value ?? ""));
-              setPage(1);
-            }}
-            options={[{ value: "", label: "All actors" }, ...actors.map((actor) => ({ value: actor, label: actor }))]}
-          />
-        </label>
-        <label className="flex min-w-40 flex-1 flex-col gap-1">
-          <span className="text-xs text-fg-muted">Action</span>
-          <Select
-            aria-label="Filter by action"
-            value={actionFilter}
-            onChange={(value) => {
-              setActionFilter(String(value ?? ""));
-              setPage(1);
-            }}
-            options={[
-              { value: "", label: "All actions" },
-              ...actions.map((action) => ({ value: action, label: actionLabel(action) })),
-            ]}
-          />
-        </label>
-        <label className="flex min-w-56 flex-[1.4] flex-col gap-1">
-          <span className="text-xs text-fg-muted">Keyword</span>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-muted" />
-            <Input
-              aria-label="Search audit entries"
-              className="pl-9"
-              placeholder="Search actor, action, resource, or detail"
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-            />
-          </div>
-        </label>
-        <Button
-          onClick={() => {
-            setActorFilter("");
-            setActionFilter("");
-            setKeyword("");
-          }}
-          disabled={!filtersActive}
-        >
-          Clear filters
-        </Button>
-        <span className="w-full text-xs text-fg-muted">
-          {total} matching {isAdmin ? "audit entries" : "entries you wrote"}; filters and totals come from the server.
-        </span>
-      </div>
+      <FacetedFilterBar
+        testId="audit-filter-bar"
+        fields={fields}
+        search={{
+          value: keyword,
+          onChange: setKeyword,
+          label: "Search audit entries",
+          placeholder: "Search actor, action, resource, or detail",
+        }}
+        dateRange={{
+          from: dateFrom,
+          to: dateTo,
+          label: "Date range",
+          ariaLabel: "Date range",
+          onChange: (next) => {
+            setDateFrom(next.from);
+            setDateTo(next.to);
+            setPage(1);
+          },
+        }}
+        shown={total}
+        total={baselineTotal ?? total}
+        onReset={clearFilters}
+        resetDisabled={!filtersActive}
+      />
 
       {error ? (
         <Alert
@@ -429,6 +609,11 @@ export function AuditView({
                     <EmptyHint
                       title="No audit entries match these filters"
                       hint="Clear the filters to see the loaded page again."
+                      action={
+                        <Button size="small" onClick={clearFilters}>
+                          Clear filters
+                        </Button>
+                      }
                     />
                   ) : (
                     <EmptyHint

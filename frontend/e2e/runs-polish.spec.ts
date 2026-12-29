@@ -310,11 +310,11 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
   taskHold.release();
   await expect(taskCard).toHaveAttribute("aria-busy", "false");
   await expect(taskBar).toHaveCount(0);
-  await expect(taskPanel.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(taskPanel.getByText("No runs match these filters", { exact: true })).toBeVisible();
   await expect(taskRow).toHaveCount(0);
   expectNoEarlyFlicker(await readProbe(page));
 
-  // 0 results -> data again (Status = All statuses); the empty state stays put while loading.
+  // 0 results -> data again (Status cleared); the empty state stays put while loading.
   await taskPanel.getByLabel("Status filter").click();
   await expect(page.getByRole("listbox").last()).toBeVisible();
   taskHold.arm();
@@ -326,12 +326,12 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
     probe.earlyBar = 0;
     probe.spinner = 0;
     probe.bars = 0;
-    const option = document.querySelector<HTMLElement>('[role="option"][data-value=""]');
-    if (!option) throw new Error("All statuses option is not open");
+    const option = document.querySelector<HTMLElement>('[role="option"][data-value="failed"]');
+    if (!option) throw new Error("Failed status option is not open");
     option.click();
   });
   await expect.poll(() => taskHold.isHolding()).toBe(true);
-  await expect(taskPanel.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(taskPanel.getByText("No runs match these filters", { exact: true })).toBeVisible();
   await expect(taskBar).toBeVisible({ timeout: 2_000 });
   await expect(taskSpinner).toBeVisible();
   expectNoEarlyFlicker(await readProbe(page));
@@ -341,7 +341,13 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
   await expect(runLink).toBeVisible();
   expectNoEarlyFlicker(await readProbe(page));
 
-  // Data -> 0 results by Task filter (a task with no runs), then back to the task with data.
+  // Deselect the URL-seeded task so the next pick targets a task with no runs.
+  await taskPanel.getByLabel("Task filter").click();
+  await page.locator(`[role="option"][data-value="${dagId}"]`).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(runLink).toBeVisible();
+
+  // Data -> 0 results by Task filter (a task with no runs), then back to data by adding the original task.
   await taskPanel.getByLabel("Task filter").click();
   await expect(page.getByRole("listbox").last()).toBeVisible();
   taskHold.arm();
@@ -366,7 +372,7 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
   taskHold.release();
   await expect(taskCard).toHaveAttribute("aria-busy", "false");
   await expect(taskBar).toHaveCount(0);
-  await expect(taskPanel.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(taskPanel.getByText("No runs match these filters", { exact: true })).toBeVisible();
   expectNoEarlyFlicker(await readProbe(page));
 
   await taskPanel.getByLabel("Task filter").click();
@@ -387,7 +393,7 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
     option.click();
   }, String(dagId));
   await expect.poll(() => taskHold.isHolding()).toBe(true);
-  await expect(taskPanel.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(taskPanel.getByText("No runs match these filters", { exact: true })).toBeVisible();
   await expect(taskBar).toBeVisible({ timeout: 2_000 });
   expectNoEarlyFlicker(await readProbe(page));
   taskHold.release();
@@ -417,7 +423,7 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
   expectNoEarlyFlicker(await readProbe(page));
   taskHold.release();
   await expect(taskCard).toHaveAttribute("aria-busy", "false");
-  await expect(taskPanel.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(taskPanel.getByText("No runs match these filters", { exact: true })).toBeVisible();
   expectNoEarlyFlicker(await readProbe(page));
 
   await taskPanel.getByLabel("Trigger filter").click();
@@ -431,12 +437,12 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
     probe.earlyBar = 0;
     probe.spinner = 0;
     probe.bars = 0;
-    const option = document.querySelector<HTMLElement>('[role="option"][data-value=""]');
-    if (!option) throw new Error("All triggers option is not open");
+    const option = document.querySelector<HTMLElement>('[role="option"][data-value="scheduled"]');
+    if (!option) throw new Error("Scheduled trigger option is not open");
     option.click();
   });
   await expect.poll(() => taskHold.isHolding()).toBe(true);
-  await expect(taskPanel.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(taskPanel.getByText("No runs match these filters", { exact: true })).toBeVisible();
   await expect(taskBar).toBeVisible({ timeout: 2_000 });
   expectNoEarlyFlicker(await readProbe(page));
   taskHold.release();
@@ -519,7 +525,7 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
   nodeHold.release();
   await expect(nodeCard).toHaveAttribute("aria-busy", "false");
   await expect(nodeBar).toHaveCount(0);
-  await expect(nodePanel.getByText("No node runs yet", { exact: true })).toBeVisible();
+  await expect(nodePanel.getByText("No node runs match these filters", { exact: true })).toBeVisible();
   await expect(nodeRow).toHaveCount(0);
   expectNoEarlyFlicker(await readProbe(page));
 
@@ -534,12 +540,12 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
     probe.earlyBar = 0;
     probe.spinner = 0;
     probe.bars = 0;
-    const option = document.querySelector<HTMLElement>('[role="option"][data-value=""]');
-    if (!option) throw new Error("All statuses option is not open");
+    const option = document.querySelector<HTMLElement>('[role="option"][data-value="failed"]');
+    if (!option) throw new Error("Failed status option is not open");
     option.click();
   });
   await expect.poll(() => nodeHold.isHolding()).toBe(true);
-  await expect(nodePanel.getByText("No node runs yet", { exact: true })).toBeVisible();
+  await expect(nodePanel.getByText("No node runs match these filters", { exact: true })).toBeVisible();
   await expect(nodeBar).toBeVisible({ timeout: 2_000 });
   expectNoEarlyFlicker(await readProbe(page));
   nodeHold.release();

@@ -7,11 +7,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { TimestampCell } from "@/components/TimestampCell";
-import { FilterBar, FilterSelect, TaskSelect, TimeRangeField } from "@/components/RunFilterControls";
+import { TimeRangeField } from "@/components/RunFilterControls";
 import { ListPager } from "@/components/ListPager";
 import { StatusTag } from "@/components/StatusTag";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  FacetedFilterBar,
+  STATUS_DOT,
+  optionCounts,
+  type FacetField,
+} from "@/components/ui/FacetedFilterBar";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -32,6 +38,7 @@ import {
 } from "@/lib/queryCache";
 import {
   RUN_STATUS_OPTIONS,
+  TRIGGER_OPTIONS,
   activeRunFilterCount,
   buildRunQuery,
   defaultRunFilters,
@@ -73,12 +80,6 @@ type RunRow = {
   nodes_running: number;
 };
 
-const TRIGGER_OPTIONS = [
-  { label: "All triggers", value: "" },
-  { label: "Scheduled", value: "scheduled" },
-  { label: "Manual", value: "manual" },
-];
-
 const EMPTY_COPY = {
   title: "No runs yet",
   hint: "Publish a task, then use Run on the task list. Scheduled runs are listed here too.",
@@ -99,10 +100,10 @@ type CachedRunsPage = { items: RunRow[]; total: number };
 
 function runsCacheKey(filters: RunFilters, page: number): string {
   const stable = new URLSearchParams();
-  if (filters.dagId) stable.set("dag_id", filters.dagId);
-  if (filters.status) stable.set("status", filters.status);
+  for (const dagId of filters.dagIds) stable.append("dag_id", dagId);
+  for (const status of filters.statuses) stable.append("status", status);
   if (filters.kind) stable.set("kind", filters.kind);
-  if (filters.trigger) stable.set("trigger", filters.trigger);
+  for (const trigger of filters.triggers) stable.append("trigger", trigger);
   if (filters.range === "custom") {
     stable.set("started_from", filters.from);
     stable.set("started_to", filters.to);
@@ -139,6 +140,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [now, setNow] = useState(() => Date.now());
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const [baselineTotal, setBaselineTotal] = useState<number | null>(null);
   const delayedLoading = useDelayedFlag(loading, 150);
   const initialSkeleton = !hasLoaded && delayedLoading;
   const refreshBar = hasLoaded && delayedLoading;
@@ -189,6 +191,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           return;
         }
         setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
+        if (activeRunFilterCount(filters) === 0) setBaselineTotal(parsed.meta.total);
         setRuns(parsed.items);
         setTotal(parsed.meta.total);
         setNow(Date.now());
@@ -244,25 +247,85 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
     setPage(1);
   }
 
+  const filtersActive = activeCount > 0;
   const emptyTitle = error
     ? "Runs could not be loaded"
-    : total > 0
+    : filtersActive
       ? "No runs match these filters"
       : EMPTY_COPY.title;
   const emptyHint = error
     ? "Use Retry above to load the list again."
-    : total > 0
-      ? "Clear one of the structured filters to see more runs."
+    : filtersActive
+      ? "Clear or adjust the filters to see more runs."
       : EMPTY_COPY.hint;
+
+  const taskCounts = optionCounts(runs, (run) => String(run.dag_id));
+  const statusCounts = optionCounts(runs, (run) => run.status);
+  const triggerCounts = optionCounts(runs, (run) => (run.scheduled ? "scheduled" : "manual"));
+  const fields: FacetField[] = [
+    {
+      key: "task",
+      label: "Task",
+      ariaLabel: "Task filter",
+      options: tasks.map((task) => ({
+        value: String(task.id),
+        label: task.name,
+        count: taskCounts.get(String(task.id)) ?? 0,
+      })),
+      selected: filters.dagIds,
+      onChange: (dagIds) => update({ dagIds }),
+    },
+    {
+      key: "status",
+      label: "Status",
+      ariaLabel: "Status filter",
+      options: RUN_STATUS_OPTIONS.map((option) => ({
+        value: option.value,
+        label: option.label,
+        dot: STATUS_DOT[option.value],
+        count: statusCounts.get(option.value) ?? 0,
+      })),
+      selected: filters.statuses,
+      onChange: (statuses) => update({ statuses }),
+    },
+    {
+      key: "trigger",
+      label: "Trigger",
+      ariaLabel: "Trigger filter",
+      options: TRIGGER_OPTIONS.map((option) => ({
+        value: option.value,
+        label: option.label,
+        dot: STATUS_DOT[option.value],
+        count: triggerCounts.get(option.value) ?? 0,
+      })),
+      selected: filters.triggers,
+      onChange: (triggers) => update({ triggers: triggers as TriggerFilter[] }),
+    },
+  ];
 
   return (
     <>
-      <FilterBar
-        activeCount={activeCount}
+      <FacetedFilterBar
+        testId="filter-bar"
+        fields={fields}
+        shown={total}
+        total={baselineTotal ?? total}
         onReset={() => {
           setFilters(defaultRunFilters());
           setPage(1);
         }}
+        resetDisabled={activeCount === 0 && !rangeError}
+        controls={
+          <TimeRangeField
+            value={filters.range}
+            from={filters.from}
+            to={filters.to}
+            error={rangeError}
+            onChange={(range: TimeRange) => update({ range })}
+            onFromChange={(from) => update({ range: "custom", from })}
+            onToChange={(to) => update({ range: "custom", to })}
+          />
+        }
         actions={
           <>
             <span
@@ -314,34 +377,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
             </Button>
           </>
         }
-      >
-        <TaskSelect
-          tasks={tasks}
-          value={filters.dagId}
-          onChange={(dagId) => update({ dagId })}
-        />
-        <FilterSelect
-          label="Status filter"
-          value={filters.status}
-          options={RUN_STATUS_OPTIONS}
-          onChange={(status) => update({ status })}
-        />
-        <FilterSelect
-          label="Trigger filter"
-          value={filters.trigger}
-          options={TRIGGER_OPTIONS}
-          onChange={(trigger) => update({ trigger: trigger as TriggerFilter })}
-        />
-        <TimeRangeField
-          value={filters.range}
-          from={filters.from}
-          to={filters.to}
-          error={rangeError}
-          onChange={(range: TimeRange) => update({ range })}
-          onFromChange={(from) => update({ range: "custom", from })}
-          onToChange={(to) => update({ range: "custom", to })}
-        />
-      </FilterBar>
+      />
 
       {error ? (
         <div
@@ -486,7 +522,24 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={9}>
                     <div className="flex flex-col items-center gap-1 py-12 text-center">
-                      <EmptyHint title={emptyTitle} hint={emptyHint} />
+                      <EmptyHint
+                        title={emptyTitle}
+                        hint={emptyHint}
+                        action={
+                          filtersActive ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setFilters(defaultRunFilters());
+                                setPage(1);
+                              }}
+                            >
+                              Clear filters
+                            </Button>
+                          ) : undefined
+                        }
+                      />
                     </div>
                   </TableCell>
                 </TableRow>

@@ -1,12 +1,17 @@
 "use client";
 
 import { ChevronDown, Plus } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
-import { ListSearch } from "@/components/ListSearch";
 import { Button as ShadButton } from "@/components/ui/button";
+import {
+  FacetedFilterBar,
+  STATUS_DOT,
+  optionCounts,
+  type FacetField,
+} from "@/components/ui/FacetedFilterBar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,34 +22,59 @@ import { Alert, Button, Empty, Table } from "@/components/ui/kit";
 import { unifiedConnectionColumns } from "@/components/connections/ConnectionColumns";
 import {
   buildUnifiedConnections,
-  matchesConnectionFilter,
   matchesUnifiedConnection,
+  scopeLabel,
 } from "@/components/connections/connectionHelpers";
 import {
+  CONNECTION_FILTERS,
+  CONNECTION_FILTER_ALIASES,
   LIST_PAGE_SIZE,
   type ConnectionFilter,
   type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
 import type { ConnectionsController } from "@/components/connections/useConnectionsController";
 import { clampPage, pageSlice } from "@/lib/pagination";
-import { cn } from "@/lib/utils";
+import { tabFromSearch } from "@/lib/useTabQuery";
 
-const FILTER_LABELS: Record<ConnectionFilter, string> = {
-  all: "All",
+const TYPE_LABELS: Record<string, string> = {
   sources: "Data sources",
   hosts: "Hosts",
   http: "HTTP",
   smtp: "SMTP",
 };
 
+const TYPE_FOR_KIND: Record<UnifiedConnectionRow["kind"], string> = {
+  source: "sources",
+  host: "hosts",
+  http: "http",
+  smtp: "smtp",
+};
+
+const STATUS_OPTIONS = [
+  { value: "ok", label: "Healthy" },
+  { value: "error", label: "Failed" },
+  { value: "testing", label: "Testing" },
+  { value: "idle", label: "Not tested" },
+];
+
+function typesFromTab(tab: ConnectionFilter): string[] {
+  return tab === "all" ? [] : [tab];
+}
+
+function currentTabTypes(): string[] {
+  const tab = tabFromSearch(
+    window.location.search,
+    CONNECTION_FILTERS,
+    "all",
+    CONNECTION_FILTER_ALIASES,
+  );
+  return typesFromTab(tab);
+}
+
 export function UnifiedConnectionsPanel({
   controller,
-  filter,
-  onFilterChange,
 }: {
   controller: ConnectionsController;
-  filter: ConnectionFilter;
-  onFilterChange: (next: ConnectionFilter) => void;
 }) {
   const {
     sources,
@@ -72,46 +102,91 @@ export function UnifiedConnectionsPanel({
   } = controller;
 
   const [query, setQuery] = useState("");
+  const [types, setTypes] = useState<string[]>(() => currentTabTypes());
+  const [scopes, setScopes] = useState<string[]>([]);
+  const [statuses, setStatuses] = useState<string[]>([]);
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    function onPop() {
+      setTypes(currentTabTypes());
+      setPage(1);
+    }
+    window.addEventListener("popstate", onPop);
+    // Normalize legacy aliased ?tab= keys (for example data-sources) in place.
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    if (raw && !(CONNECTION_FILTERS as readonly string[]).includes(raw)) {
+      const aliases = CONNECTION_FILTER_ALIASES as Record<string, string>;
+      if (Object.prototype.hasOwnProperty.call(aliases, raw)) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", aliases[raw]);
+        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  function changeTypes(next: string[]) {
+    setTypes(next);
+    setPage(1);
+    const tab: ConnectionFilter = next.length === 1 ? (next[0] as ConnectionFilter) : "all";
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("tab") === tab) return;
+    url.searchParams.set("tab", tab);
+    window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }
 
   const allRows = useMemo(
     () => buildUnifiedConnections(sources, hosts, httpConnections, smtpConnections),
     [hosts, httpConnections, smtpConnections, sources],
   );
 
-  const counts = useMemo(
-    () => ({
-      all: allRows.length,
-      sources: sources.length,
-      hosts: hosts.length,
-      http: httpConnections.length,
-      smtp: smtpConnections.length,
-    }),
-    [allRows.length, hosts.length, httpConnections.length, smtpConnections.length, sources.length],
-  );
+  const scopeOf = (row: UnifiedConnectionRow) =>
+    row.team_id === null ? "global" : `team:${row.team_id}`;
+  const statusOf = (row: UnifiedConnectionRow) => probes[row.key]?.status ?? "idle";
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return allRows.filter((row) => {
-      if (!matchesConnectionFilter(row, filter)) return false;
-      if (needle === "") return true;
-      return matchesUnifiedConnection(row, needle);
-    });
-  }, [allRows, filter, query]);
+  const typeCounts = optionCounts(allRows, (row) => TYPE_FOR_KIND[row.kind]);
+  const scopeCounts = optionCounts(allRows, (row) => scopeOf(row));
+  const statusCounts = optionCounts(allRows, (row) => statusOf(row));
+
+  const scopeLabelMap = new Map<string, string>([["global", "Global"]]);
+  for (const row of allRows) {
+    const value = row.team_id === null ? "global" : `team:${row.team_id}`;
+    if (!scopeLabelMap.has(value)) scopeLabelMap.set(value, scopeLabel(row));
+  }
+  const scopeOptions = Array.from(scopeLabelMap.entries())
+    .map(([value, label]) => ({ value, label, count: scopeCounts.get(value) ?? 0 }))
+    .sort((left, right) =>
+      left.value === "global" ? -1 : right.value === "global" ? 1 : left.label.localeCompare(right.label),
+    );
+
+  const filtersActive =
+    Boolean(query.trim()) || types.length > 0 || scopes.length > 0 || statuses.length > 0;
+
+  const needle = query.trim().toLowerCase();
+  const filtered = allRows.filter((row) => {
+    if (types.length > 0 && !types.includes(TYPE_FOR_KIND[row.kind])) return false;
+    if (scopes.length > 0 && !scopes.includes(scopeOf(row))) return false;
+    if (statuses.length > 0 && !statuses.includes(statusOf(row))) return false;
+    if (needle === "") return true;
+    return matchesUnifiedConnection(row, needle);
+  });
 
   const safePage = clampPage(page, filtered.length, LIST_PAGE_SIZE);
   const visible = pageSlice(filtered, safePage, LIST_PAGE_SIZE);
 
-  const loading =
-    filter === "sources"
+  const loadingFor = (key: string) =>
+    key === "sources"
       ? sourceLoading
-      : filter === "hosts"
+      : key === "hosts"
         ? hostLoading
-        : filter === "http"
+        : key === "http"
           ? httpLoading
-          : filter === "smtp"
-            ? smtpLoading
-            : sourceLoading || hostLoading || httpLoading || smtpLoading;
+          : smtpLoading;
+  const loading =
+    types.length === 0
+      ? sourceLoading || hostLoading || httpLoading || smtpLoading
+      : types.some((key) => loadingFor(key));
 
   const errors: Array<{ label: string; message: string; retry: () => void }> = [];
   if (sourceError) errors.push({ label: "Data sources", message: sourceError, retry: () => void loadSources() });
@@ -136,7 +211,54 @@ export function UnifiedConnectionsPanel({
     [confirmDelete, openEdit, probes, testConnection, testingKey],
   );
 
-  const filterTotal = counts[filter];
+  const fields: FacetField[] = [
+    {
+      key: "type",
+      label: "Type",
+      ariaLabel: "Type filter",
+      options: (["sources", "hosts", "http", "smtp"] as const).map((key) => ({
+        value: key,
+        label: TYPE_LABELS[key],
+        count: typeCounts.get(key) ?? 0,
+      })),
+      selected: types,
+      onChange: changeTypes,
+    },
+    {
+      key: "scope",
+      label: "Scope",
+      ariaLabel: "Scope filter",
+      options: scopeOptions,
+      selected: scopes,
+      onChange: (next) => {
+        setScopes(next);
+        setPage(1);
+      },
+    },
+    {
+      key: "status",
+      label: "Status",
+      ariaLabel: "Status filter",
+      options: STATUS_OPTIONS.map((option) => ({
+        value: option.value,
+        label: option.label,
+        dot: STATUS_DOT[option.value],
+        count: statusCounts.get(option.value) ?? 0,
+      })),
+      selected: statuses,
+      onChange: (next) => {
+        setStatuses(next);
+        setPage(1);
+      },
+    },
+  ];
+
+  function resetFilters() {
+    setQuery("");
+    setScopes([]);
+    setStatuses([]);
+    changeTypes([]);
+  }
 
   return (
     <Panel
@@ -146,76 +268,49 @@ export function UnifiedConnectionsPanel({
         for (const item of errors) item.retry();
       }}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-        <ListSearch
-          label="Search connections"
-          value={query}
-          onChange={(value) => {
-            setQuery(value);
-            setPage(1);
+      <div className="p-3 pb-0">
+        <FacetedFilterBar
+          testId="connections-filter-bar"
+          fields={fields}
+          search={{
+            value: query,
+            onChange: (value) => {
+              setQuery(value);
+              setPage(1);
+            },
+            label: "Search connections",
+            placeholder: "Search connections",
           }}
+          shown={filtered.length}
+          total={allRows.length}
+          onReset={resetFilters}
+          resetDisabled={!filtersActive}
+          actions={
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <ShadButton size="sm" data-testid="new-connection-trigger">
+                  <Plus className="size-4" aria-hidden="true" />
+                  New connection
+                  <ChevronDown className="size-3.5 opacity-80" aria-hidden="true" />
+                </ShadButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => openCreate("sources")}>
+                  Data source
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openCreate("hosts")}>
+                  SSH host
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openCreate("http")}>
+                  HTTP connection
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openCreate("smtp")}>
+                  SMTP connection
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          }
         />
-        <div
-          role="group"
-          aria-label="Connection type filter"
-          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2/60 p-0.5"
-        >
-          {(["all", "sources", "hosts", "http", "smtp"] as const).map((key) => {
-            const active = filter === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                data-testid={`connection-filter-${key}`}
-                aria-pressed={active}
-                onClick={() => {
-                  onFilterChange(key);
-                  setPage(1);
-                }}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60",
-                  active
-                    ? "bg-surface text-foreground shadow-sm"
-                    : "text-fg-muted hover:text-foreground",
-                )}
-              >
-                {FILTER_LABELS[key]}
-                <span className="tabular-nums text-fg-muted">{counts[key]}</span>
-              </button>
-            );
-          })}
-        </div>
-        <span className="text-xs tabular-nums text-fg-muted">
-          {filtered.length} of {filterTotal}
-        </span>
-        <div className="ml-auto">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <ShadButton
-                size="sm"
-                data-testid="new-connection-trigger"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                New connection
-                <ChevronDown className="size-3.5 opacity-80" aria-hidden="true" />
-              </ShadButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => openCreate("sources")}>
-                Data source
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openCreate("hosts")}>
-                SSH host
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openCreate("http")}>
-                HTTP connection
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openCreate("smtp")}>
-                SMTP connection
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
       </div>
       <Table<UnifiedConnectionRow>
         size="middle"
@@ -233,18 +328,23 @@ export function UnifiedConnectionsPanel({
                   title={
                     activeErrorMessage && allRows.length === 0
                       ? "Connections could not be loaded"
-                      : query.trim()
-                        ? "No connections match this search"
-                        : filter === "all"
-                          ? "No connections yet"
-                          : `No ${FILTER_LABELS[filter].toLowerCase()} yet`
+                      : filtersActive
+                        ? "No connections match these filters"
+                        : "No connections yet"
                   }
                   hint={
                     activeErrorMessage && allRows.length === 0
                       ? "Use Retry above to load them again."
-                      : query.trim()
-                        ? "Clear the search or switch type filters to see every connection."
+                      : filtersActive
+                        ? "Clear the search or adjust the filters to see every connection."
                         : "Use + New connection to add a data source, SSH host, HTTP, or SMTP connection."
+                  }
+                  action={
+                    filtersActive ? (
+                      <Button size="small" onClick={resetFilters}>
+                        Clear filters
+                      </Button>
+                    ) : undefined
                   }
                 />
               }
