@@ -69,7 +69,9 @@ test("connections use one slide-over sheet and report probe health and latency",
   expect([200, 201]).toContain(created.status());
 
   await page.reload();
-  await page.getByTestId("connection-filter-sources").click();
+  await page.getByTestId("connections-filter-bar").getByLabel("Type filter").click();
+  await page.locator('[role="option"][data-value="sources"]').click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByLabel("Search connections").fill(name);
   const row = page.getByRole("row", { name: new RegExp(name) });
   await expect(row).toContainText("Not tested");
@@ -194,7 +196,7 @@ test("audit filters the page, expands detail JSON, and separates purge as a dang
   await row.getByRole("button", { name: "Collapse detail" }).click();
   await expect(row.locator("pre")).toBeHidden();
 
-  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByTestId("audit-filter-bar").getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page.getByText("Danger zone: purge history")).toBeVisible();
   await page.getByLabel("Cutoff time").fill("2020-01-01 00:00");
   await page.getByRole("button", { name: "Purge audit entries" }).click();

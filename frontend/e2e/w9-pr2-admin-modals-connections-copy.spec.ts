@@ -227,11 +227,14 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await maybeShot(page, "connections-unified-dark");
   await setTheme(page, "light");
 
-  await page.getByTestId("connection-filter-smtp").click();
+  await page.getByTestId("connections-filter-bar").getByLabel("Type filter").click();
+  await page.getByTestId("facet-popover").getByRole("button", { name: "Clear", exact: true }).click();
+  await page.locator('[role="option"][data-value="smtp"]').click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByRole("row").filter({ hasText: `E2E W9 SMTP ${suffix}` })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: `E2E W9 PG ${suffix}` })).toHaveCount(0);
 
   await page.goto("/connections?tab=data-sources");
   await expect(page).toHaveURL(/\/connections\?tab=sources$/);
-  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Data sources");
 });

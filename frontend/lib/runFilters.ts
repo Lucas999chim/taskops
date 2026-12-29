@@ -3,13 +3,13 @@ import type { DisplayKind, ListKind } from "@/lib/runDisplay";
 const OPERATOR_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 
 export type TimeRange = "1h" | "6h" | "24h" | "7d" | "30d" | "custom";
-export type TriggerFilter = "" | "scheduled" | "manual";
+export type TriggerFilter = "scheduled" | "manual";
 
 export type RunFilters = {
   kind: ListKind;
-  dagId: string;
-  status: string;
-  trigger: TriggerFilter;
+  dagIds: string[];
+  statuses: string[];
+  triggers: TriggerFilter[];
   range: TimeRange;
   from: string;
   to: string;
@@ -17,7 +17,7 @@ export type RunFilters = {
 
 export type NodeRunFilters = RunFilters & {
   node: string;
-  operator: string;
+  operators: string[];
 };
 
 const RANGE_MS: Record<Exclude<TimeRange, "custom">, number> = {
@@ -43,7 +43,6 @@ export const TIME_RANGE_OPTIONS: { label: string; value: TimeRange }[] = [
 ];
 
 export const RUN_STATUS_OPTIONS = [
-  { label: "All statuses", value: "" },
   { label: "Queued", value: "queued" },
   { label: "Running", value: "running" },
   { label: "Succeeded", value: "success" },
@@ -52,7 +51,6 @@ export const RUN_STATUS_OPTIONS = [
 ];
 
 export const NODE_STATUS_OPTIONS = [
-  { label: "All statuses", value: "" },
   { label: "Queued", value: "queued" },
   { label: "Running", value: "running" },
   { label: "Rescheduled", value: "rescheduled" },
@@ -61,36 +59,63 @@ export const NODE_STATUS_OPTIONS = [
   { label: "Cancelled", value: "cancelled" },
 ];
 
+export const TRIGGER_OPTIONS: { label: string; value: TriggerFilter }[] = [
+  { label: "Scheduled", value: "scheduled" },
+  { label: "Manual", value: "manual" },
+];
+
 export function defaultRunFilters(kind: ListKind = "formal"): RunFilters {
-  return { kind, dagId: "", status: "", trigger: "", range: DEFAULT_TIME_RANGE, from: "", to: "" };
+  return {
+    kind,
+    dagIds: [],
+    statuses: [],
+    triggers: [],
+    range: DEFAULT_TIME_RANGE,
+    from: "",
+    to: "",
+  };
 }
 
 export function defaultNodeRunFilters(): NodeRunFilters {
-  return { ...defaultRunFilters(), node: "", operator: "" };
+  return { ...defaultRunFilters(), node: "", operators: [] };
+}
+
+/** Read repeated or comma-separated values from a URLSearchParams-like object. */
+function multiValues(
+  params: { get(key: string): string | null; getAll?(key: string): string[] },
+  key: string,
+): string[] {
+  const raw = typeof params.getAll === "function" ? params.getAll(key) : [params.get(key) ?? ""];
+  const values: string[] = [];
+  for (const entry of raw) {
+    for (const part of String(entry ?? "").split(",")) {
+      const item = part.trim();
+      if (item && !values.includes(item)) values.push(item);
+    }
+  }
+  return values;
 }
 
 export function nodeFiltersFromParams(params: {
   get(key: string): string | null;
+  getAll?(key: string): string[];
 }): NodeRunFilters {
-  const filters: NodeRunFilters = { ...filtersFromParams(params), node: "", operator: "" };
+  const filters: NodeRunFilters = { ...filtersFromParams(params), node: "", operators: [] };
   const node = params.get("node");
   if (node) filters.node = node;
-  const operator = params.get("operator");
   // A plugin id is only known once the catalog loads, so validate the shared
   // id shape instead of the static built-in list. This keeps deep links such
   // as `/runs?tab=node-runs&operator=example_echo` working.
-  if (operator && OPERATOR_ID.test(operator)) {
-    filters.operator = operator;
-  }
+  filters.operators = multiValues(params, "operator").filter((value) => OPERATOR_ID.test(value));
   return filters;
 }
 
 export function activeRunFilterCount(filters: RunFilters): number {
   let count = 0;
   if (filters.kind !== "formal") count += 1;
-  if (filters.dagId) count += 1;
-  if (filters.status) count += 1;
-  if (filters.trigger) count += 1;
+  if (filters.dagIds.length > 0) count += 1;
+  if (filters.statuses.length > 0) count += 1;
+  if (filters.triggers.length > 0) count += 1;
   if (filters.range !== DEFAULT_TIME_RANGE) count += 1;
   return count;
 }
@@ -98,7 +123,7 @@ export function activeRunFilterCount(filters: RunFilters): number {
 export function activeNodeFilterCount(filters: NodeRunFilters): number {
   let count = activeRunFilterCount(filters);
   if (filters.node.trim()) count += 1;
-  if (filters.operator) count += 1;
+  if (filters.operators.length > 0) count += 1;
   return count;
 }
 
@@ -150,18 +175,17 @@ export function isoToLocalInput(
  */
 export function filtersFromParams(params: {
   get(key: string): string | null;
+  getAll?(key: string): string[];
 }): RunFilters {
   const filters = defaultRunFilters();
   const kind = params.get("kind");
   if (kind === "formal" || kind === "debug" || kind === "dry") filters.kind = kind;
-  const status = params.get("status");
-  if (status && RUN_STATUS_OPTIONS.some((option) => option.value === status)) {
-    filters.status = status;
-  }
-  const dagId = params.get("dag_id");
-  if (dagId && /^\d+$/.test(dagId)) filters.dagId = dagId;
-  const trigger = params.get("trigger");
-  if (trigger === "scheduled" || trigger === "manual") filters.trigger = trigger;
+  const allowedStatuses = new Set(RUN_STATUS_OPTIONS.map((option) => option.value));
+  filters.statuses = multiValues(params, "status").filter((value) => allowedStatuses.has(value));
+  filters.dagIds = multiValues(params, "dag_id").filter((value) => /^\d+$/.test(value));
+  filters.triggers = multiValues(params, "trigger").filter(
+    (value): value is TriggerFilter => value === "scheduled" || value === "manual",
+  );
   const from = params.get("started_from");
   const to = params.get("started_to");
   if (from || to) {
@@ -204,9 +228,9 @@ export function runRangeError(
 export function buildRunQuery(filters: RunFilters, now: number): string {
   const params = new URLSearchParams();
   params.set("kind", filters.kind);
-  if (filters.dagId) params.set("dag_id", filters.dagId);
-  if (filters.status) params.set("status", filters.status);
-  if (filters.trigger) params.set("trigger", filters.trigger);
+  for (const dagId of filters.dagIds) params.append("dag_id", dagId);
+  for (const status of filters.statuses) params.append("status", status);
+  for (const trigger of filters.triggers) params.append("trigger", trigger);
   const { startedFrom, startedTo } = rangeWindow(filters, now);
   if (startedFrom) params.set("started_from", startedFrom);
   if (startedTo) params.set("started_to", startedTo);
@@ -218,11 +242,11 @@ export function nodeFilterBody(
   now: number,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { kind: filters.kind };
-  if (filters.dagId) body.dag_id = Number(filters.dagId);
+  if (filters.dagIds.length > 0) body.dag_ids = filters.dagIds.map(Number);
   if (filters.node.trim()) body.node = filters.node.trim();
-  if (filters.operator) body.operator = filters.operator;
-  if (filters.status) body.status = filters.status;
-  if (filters.trigger) body.trigger = filters.trigger;
+  if (filters.operators.length > 0) body.operators = filters.operators;
+  if (filters.statuses.length > 0) body.statuses = filters.statuses;
+  if (filters.triggers.length > 0) body.triggers = filters.triggers;
   const { startedFrom, startedTo } = rangeWindow(filters, now);
   if (startedFrom) body.started_from = startedFrom;
   if (startedTo) body.started_to = startedTo;
@@ -231,9 +255,15 @@ export function nodeFilterBody(
 
 export function buildNodeRunQuery(filters: NodeRunFilters, now: number): string {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(nodeFilterBody(filters, now))) {
-    if (value !== undefined && value !== null) params.set(key, String(value));
-  }
+  params.set("kind", filters.kind);
+  for (const dagId of filters.dagIds) params.append("dag_id", dagId);
+  if (filters.node.trim()) params.set("node", filters.node.trim());
+  for (const operator of filters.operators) params.append("operator", operator);
+  for (const status of filters.statuses) params.append("status", status);
+  for (const trigger of filters.triggers) params.append("trigger", trigger);
+  const { startedFrom, startedTo } = rangeWindow(filters, now);
+  if (startedFrom) params.set("started_from", startedFrom);
+  if (startedTo) params.set("started_to", startedTo);
   return params.toString();
 }
 

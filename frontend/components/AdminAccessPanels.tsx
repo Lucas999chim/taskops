@@ -22,6 +22,11 @@ import {
   Tooltip,
 } from "@/components/ui/kit";
 import type { RowActionItem, TableColumnsType } from "@/components/ui/kit";
+import {
+  FacetedFilterBar,
+  optionCounts,
+  type FacetField,
+} from "@/components/ui/FacetedFilterBar";
 import { PERMISSION_GROUPS, permissionGroup } from "@/lib/adminAccess";
 import type { PermissionGroupKey } from "@/lib/adminAccess";
 import { apiFetch } from "@/lib/api";
@@ -153,6 +158,10 @@ export function UsersPanel() {
   );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [sources, setSources] = useState<string[]>([]);
+  const [admins, setAdmins] = useState<string[]>([]);
+  const [enabledStates, setEnabledStates] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     const epoch = getQueryCacheEpoch();
@@ -468,29 +477,113 @@ export function UsersPanel() {
     },
   ];
 
-  const { filtered, visible, page, setPage } = usePagedRows(
-    rows,
-    query,
-    (row, needle) => included(row.username, needle),
-  );
+  const sourceValue = (row: UserRow) => (row.auth_source === "ldap" ? "ldap" : "local");
+  const adminValue = (row: UserRow) => (row.is_global_admin ? "admin" : "standard");
+  const enabledValue = (row: UserRow) => (row.is_active ? "enabled" : "disabled");
+
+  const sourceCounts = useMemo(() => optionCounts(rows, sourceValue), [rows]);
+  const adminCounts = useMemo(() => optionCounts(rows, adminValue), [rows]);
+  const enabledCounts = useMemo(() => optionCounts(rows, enabledValue), [rows]);
+
+  const filtersActive =
+    Boolean(query.trim()) || sources.length > 0 || admins.length > 0 || enabledStates.length > 0;
+
+  function resetFilters() {
+    setQuery("");
+    setSources([]);
+    setAdmins([]);
+    setEnabledStates([]);
+    setPage(1);
+  }
+
+  const fields: FacetField[] = [
+    {
+      key: "source",
+      label: "Source",
+      ariaLabel: "Source filter",
+      options: [
+        { value: "local", label: "Local", count: sourceCounts.get("local") ?? 0 },
+        { value: "ldap", label: "LDAP", count: sourceCounts.get("ldap") ?? 0 },
+      ],
+      selected: sources,
+      onChange: (next) => {
+        setSources(next);
+        setPage(1);
+      },
+    },
+    {
+      key: "admin",
+      label: "Admin",
+      ariaLabel: "Admin filter",
+      options: [
+        { value: "admin", label: "Admin", count: adminCounts.get("admin") ?? 0 },
+        { value: "standard", label: "Standard", count: adminCounts.get("standard") ?? 0 },
+      ],
+      selected: admins,
+      onChange: (next) => {
+        setAdmins(next);
+        setPage(1);
+      },
+    },
+    {
+      key: "enabled",
+      label: "Enabled",
+      ariaLabel: "Enabled filter",
+      options: [
+        { value: "enabled", label: "Enabled", count: enabledCounts.get("enabled") ?? 0 },
+        { value: "disabled", label: "Disabled", count: enabledCounts.get("disabled") ?? 0 },
+      ],
+      selected: enabledStates,
+      onChange: (next) => {
+        setEnabledStates(next);
+        setPage(1);
+      },
+    },
+  ];
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (needle && !included(row.username, needle)) return false;
+      if (sources.length > 0 && !sources.includes(sourceValue(row))) return false;
+      if (admins.length > 0 && !admins.includes(adminValue(row))) return false;
+      if (enabledStates.length > 0 && !enabledStates.includes(enabledValue(row))) return false;
+      return true;
+    });
+  }, [admins, enabledStates, query, rows, sources]);
+  const safePage = clampPage(page, filtered.length, LIST_PAGE_SIZE);
+  const visible = pageSlice(filtered, safePage, LIST_PAGE_SIZE);
 
   return (
     <div className="p-4">
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <ListSearch label="Search users" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {filtered.length} of {rows.length}
-        </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Button onClick={() => { setLdapUsername(""); setAllowOpen(true); }}>
-            + Allow LDAP user
-          </Button>
-          <Button type="primary" onClick={() => setCreateOpen(true)}>
-            + Create local user
-          </Button>
-        </div>
-      </div>
+      <FacetedFilterBar
+        testId="users-filter-bar"
+        fields={fields}
+        search={{
+          value: query,
+          onChange: (value) => {
+            setQuery(value);
+            setPage(1);
+          },
+          label: "Search users",
+          placeholder: "Search users",
+        }}
+        shown={filtered.length}
+        total={rows.length}
+        onReset={resetFilters}
+        resetDisabled={!filtersActive}
+        actions={
+          <>
+            <Button onClick={() => { setLdapUsername(""); setAllowOpen(true); }}>
+              + Allow LDAP user
+            </Button>
+            <Button type="primary" onClick={() => setCreateOpen(true)}>
+              + Create local user
+            </Button>
+          </>
+        }
+      />
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<UserRow>
           rowKey="username"
@@ -499,7 +592,16 @@ export function UsersPanel() {
           dataSource={visible}
           pagination={false}
           locale={{
-            emptyText: query.trim() ? "No users match this search" : "No users yet",
+            emptyText: filtersActive ? (
+              <div className="flex flex-col items-center gap-2">
+                <span>No users match these filters</span>
+                <Button size="small" onClick={resetFilters}>
+                  Clear filters
+                </Button>
+              </div>
+            ) : (
+              "No users yet"
+            ),
           }}
         />
         <ListPager

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.multi_query import parse_int_list, split_multi
 from app.api.deps import (
     current_actor,
     forbid_run_read,
@@ -96,17 +97,21 @@ def list_runs(
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
     kind: ListKind = "formal",
-    dag_id: int | None = None,
-    status: str | None = None,
-    trigger: str | None = None,
+    dag_id: list[str] | None = Query(default=None),
+    task: list[str] | None = Query(default=None),
+    status: list[str] | None = Query(default=None),
+    trigger: list[str] | None = Query(default=None),
+    trigger_type: list[str] | None = Query(default=None),
     started_from: datetime | None = None,
     started_to: datetime | None = None,
 ) -> dict:
     """Runs of one list kind across tasks, newest id first. Defaults to formal.
 
     Structured filters are applied in the database so paging stays consistent:
-    ``dag_id``, ``status``, ``trigger`` (scheduled or manual), and an inclusive
-    ``started_from`` / ``started_to`` range on ``coalesce(started_at, created_at)``.
+    ``dag_id`` (alias ``task``), ``status``, ``trigger`` (alias ``trigger_type``,
+    scheduled or manual), and an inclusive ``started_from`` / ``started_to``
+    range on ``coalesce(started_at, created_at)``. Filters accept repeated or
+    comma-separated values: values in one field are OR-ed and fields are AND-ed.
     """
     actor = current_actor(request)
     if actor.service_account_id is not None:
@@ -116,30 +121,43 @@ def list_runs(
         validate_started_range(started_from, started_to)
     except RangeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    if dag_id is not None and not is_global_admin(actor):
-        if dag_id not in visible_dag_ids(session, actor):
+    dag_ids = parse_int_list(
+        split_multi([*(dag_id or []), *(task or [])]), name="dag_id"
+    )
+    statuses = split_multi(status)
+    triggers = split_multi([*(trigger or []), *(trigger_type or [])])
+    if dag_ids and not is_global_admin(actor):
+        visible = visible_dag_ids(session, actor)
+        if any(value not in visible for value in dag_ids):
             raise HTTPException(status_code=403, detail="forbidden")
+    wanted_statuses: list[RunStatus] = []
+    for value in statuses:
+        try:
+            wanted_statuses.append(RunStatus(value))
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="status must be one of queued, running, success, failed, cancelled",
+            ) from None
+    for value in triggers:
+        if value not in {"scheduled", "manual"}:
+            raise HTTPException(status_code=422, detail="trigger must be scheduled or manual")
     query = (
         select(Run, Dag.name, DagVersion.version)
         .join(Dag, Dag.id == Run.dag_id)
         .join(DagVersion, DagVersion.id == Run.dag_version_id)
         .where(Run.listed_as(kind))
     )
-    if dag_id is not None:
-        query = query.where(Run.dag_id == dag_id)
-    if status is not None:
-        try:
-            wanted = RunStatus(status)
-        except ValueError:
-            raise HTTPException(
-                status_code=422,
-                detail="status must be one of queued, running, success, failed, cancelled",
-            ) from None
-        query = query.where(Run.status == wanted)
-    if trigger is not None:
-        if trigger not in {"scheduled", "manual"}:
-            raise HTTPException(status_code=422, detail="trigger must be scheduled or manual")
-        query = query.where(Run.scheduled.is_(trigger == "scheduled"))
+    if len(dag_ids) == 1:
+        query = query.where(Run.dag_id == dag_ids[0])
+    elif dag_ids:
+        query = query.where(Run.dag_id.in_(dag_ids))
+    if len(wanted_statuses) == 1:
+        query = query.where(Run.status == wanted_statuses[0])
+    elif wanted_statuses:
+        query = query.where(Run.status.in_(wanted_statuses))
+    if len(triggers) == 1:
+        query = query.where(Run.scheduled.is_(triggers[0] == "scheduled"))
     started_expr = func.coalesce(Run.started_at, Run.created_at)
     if started_from is not None:
         query = query.where(started_expr >= naive_utc(started_from))
@@ -168,11 +186,14 @@ def list_node_runs(
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
     kind: ListKind = "formal",
-    dag_id: int | None = None,
+    dag_id: list[str] | None = Query(default=None),
+    task: list[str] | None = Query(default=None),
     node: str | None = None,
-    operator: str | None = None,
-    status: str | None = None,
-    trigger: str | None = None,
+    operator: list[str] | None = Query(default=None),
+    operator_type: list[str] | None = Query(default=None),
+    status: list[str] | None = Query(default=None),
+    trigger: list[str] | None = Query(default=None),
+    trigger_type: list[str] | None = Query(default=None),
     started_from: datetime | None = None,
     started_to: datetime | None = None,
 ) -> dict:
@@ -180,8 +201,10 @@ def list_node_runs(
 
     Retried nodes and Clear generations collapse to their newest writable
     attempt. ``node`` is a substring match on the node id or label; every other
-    filter is exact. ``started_at`` / ``finished_at`` come from the attempt log
-    and fall back to the attempt's created time.
+    filter is exact. Multi-value filters accept repeated or comma-separated
+    values: values in one field are OR-ed and fields are AND-ed.
+    ``started_at`` / ``finished_at`` come from the attempt log and fall back to
+    the attempt's created time.
     """
     actor = current_actor(request)
     if actor.service_account_id is not None:
@@ -191,20 +214,24 @@ def list_node_runs(
         validate_started_range(started_from, started_to)
     except RangeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    if (
-        dag_id is not None
-        and not is_global_admin(actor)
-        and dag_id not in visible_dag_ids(session, actor)
-    ):
-        raise HTTPException(status_code=403, detail="forbidden")
+    dag_ids = parse_int_list(
+        split_multi([*(dag_id or []), *(task or [])]), name="dag_id"
+    )
+    if dag_ids and not is_global_admin(actor):
+        visible = visible_dag_ids(session, actor)
+        if any(value not in visible for value in dag_ids):
+            raise HTTPException(status_code=403, detail="forbidden")
+    operators = split_multi([*(operator or []), *(operator_type or [])])
+    statuses = split_multi(status)
+    triggers = split_multi([*(trigger or []), *(trigger_type or [])])
     try:
         filters = node_run_filters(
             kind=kind,
-            dag_id=dag_id,
+            dag_ids=dag_ids,
             node=node,
-            operator=operator,
-            status=status,
-            trigger=trigger,
+            operators=operators,
+            statuses=statuses,
+            triggers=triggers,
             started_from=started_from,
             started_to=started_to,
         )
@@ -263,10 +290,14 @@ def batch_clear_node_runs(
             filters = node_run_filters(
                 kind=body.filter.kind,
                 dag_id=body.filter.dag_id,
+                dag_ids=body.filter.dag_ids,
                 node=body.filter.node,
                 operator=body.filter.operator,
+                operators=body.filter.operators,
                 status=body.filter.status,
+                statuses=body.filter.statuses,
                 trigger=body.filter.trigger,
+                triggers=body.filter.triggers,
                 started_from=body.filter.started_from,
                 started_to=body.filter.started_to,
             )
