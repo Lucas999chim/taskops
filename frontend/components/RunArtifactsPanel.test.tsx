@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
+  RunArtifactsBar,
   RunArtifactsPanel,
   artifactDownloadUrl,
   formatArtifactSize,
@@ -16,6 +17,8 @@ const ARTIFACTS: RunArtifact[] = [
     size_bytes: 12698,
     content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     modified_at: "2026-12-20T10:00:00Z",
+    producer_node_id: "export",
+    producer_node_name: "Export Orders",
   },
   {
     path: "export-1.csv",
@@ -23,6 +26,8 @@ const ARTIFACTS: RunArtifact[] = [
     size_bytes: 512,
     content_type: "text/csv",
     modified_at: "2026-12-20T10:01:02Z",
+    producer_node_id: null,
+    producer_node_name: null,
   },
 ];
 
@@ -55,6 +60,35 @@ describe("RunArtifactsPanel helpers", () => {
     ).toBeNull();
     expect(parseRunArtifacts({ artifacts: [] })).toEqual({
       artifacts: [],
+      truncated: false,
+    });
+  });
+
+  it("normalizes legacy rows without producer fields to null", () => {
+    const legacy = {
+      artifacts: [
+        {
+          path: "legacy.csv",
+          name: "legacy.csv",
+          size_bytes: 12,
+          content_type: "text/csv",
+          modified_at: "2026-12-20T10:01:02Z",
+        },
+      ],
+      truncated: false,
+    };
+    expect(parseRunArtifacts(legacy)).toEqual({
+      artifacts: [
+        {
+          path: "legacy.csv",
+          name: "legacy.csv",
+          size_bytes: 12,
+          content_type: "text/csv",
+          modified_at: "2026-12-20T10:01:02Z",
+          producer_node_id: null,
+          producer_node_name: null,
+        },
+      ],
       truncated: false,
     });
   });
@@ -97,6 +131,36 @@ describe("RunArtifactsPanel rendering", () => {
     expect(html).toContain('class="run-artifacts__table-wrap"');
     expect(html).toContain('class="run-artifacts__size" data-label="Size"');
     expect(html).toContain('class="run-artifacts__modified" data-label="Modified"');
+  });
+
+  it("shows the producer badge and a calm dash for legacy artifacts", () => {
+    const html = renderToStaticMarkup(
+      <RunArtifactsPanel
+        runId={7}
+        artifacts={ARTIFACTS}
+        loading={false}
+        error={null}
+        truncated={false}
+      />,
+    );
+    expect(html).toContain("Produced by");
+    expect(html).toContain("Export Orders");
+    expect(html).toContain('title="Produced by node export"');
+    expect(html).toContain('data-testid="artifact-producer-empty"');
+    expect(html).not.toContain("Unattributed");
+  });
+
+  it("renders the bottom download bar with a producer badge per attributed file", () => {
+    const html = renderToStaticMarkup(
+      <RunArtifactsBar runId={7} artifacts={ARTIFACTS} standalone />,
+    );
+    expect(html).toContain('data-testid="console-artifacts-bar"');
+    expect(html).toContain('data-testid="console-artifact-link"');
+    expect(html).toContain("Export Orders");
+    expect(html).toContain('data-testid="artifact-producer-badge"');
+    expect((html.match(/data-testid="console-artifact-link"/g) ?? []).length).toBe(2);
+    expect((html.match(/data-testid="artifact-producer-badge"/g) ?? []).length).toBe(1);
+    expect(html).not.toContain('data-testid="artifact-producer-badge">null');
   });
 
   it("shows a clean empty state when the run produced no files", () => {

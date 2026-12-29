@@ -869,9 +869,8 @@ export function TaskWorkspace() {
     applyTab(next);
   }
 
-  function viewRun(id: number) {
-    setViewRunId(id);
-    selectTab("run");
+  function openRunDetail(id: number) {
+    router.push(`/runs/${id}`);
   }
 
   function openCreateFolder() {
@@ -1725,7 +1724,7 @@ export function TaskWorkspace() {
                 <TaskHistoryPanel
                   key={displayedDetail.id}
                   taskId={displayedDetail.id}
-                  onViewRun={viewRun}
+                  onViewRun={openRunDetail}
                   active={effectiveTab === "history"}
                 />
               </div>

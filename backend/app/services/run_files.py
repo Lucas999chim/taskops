@@ -8,7 +8,7 @@ import os
 import shutil
 import stat
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -161,9 +161,18 @@ def resolve_run_artifact(dag_id: int, run_id: int, relative: str) -> Path:
 
 
 def list_run_artifacts(
-    dag_id: int, run_id: int, *, limit: int = MAX_RUN_ARTIFACTS
+    dag_id: int,
+    run_id: int,
+    *,
+    limit: int = MAX_RUN_ARTIFACTS,
+    node_id: str | None = None,
 ) -> dict:
-    """List regular files under a run directory, capped and sorted by path."""
+    """List regular files under a run directory, capped and sorted by path.
+
+    Each row reports the latest node that wrote the file. Runs recorded before
+    producer attribution existed report ``None`` for both producer fields.
+    ``node_id`` narrows the list to files last written by that node.
+    """
     payload: dict = {"run_id": run_id, "artifacts": [], "truncated": False}
     if limit <= 0:
         return payload
@@ -173,7 +182,7 @@ def list_run_artifacts(
         return payload
     if base is None:
         return payload
-    hidden = hidden_run_artifacts(base)
+    hidden, producers = _read_policy_manifest(base)
     artifacts: list[dict] = []
     state = {"truncated": False}
 
@@ -212,6 +221,10 @@ def list_run_artifacts(
             relative = "/".join((*prefix, name))
             if relative in hidden:
                 continue
+            producer = producers.get(relative)
+            producer_node_id = producer["node_id"] if producer is not None else None
+            if node_id is not None and producer_node_id != node_id:
+                continue
             if len(artifacts) >= limit:
                 state["truncated"] = True
                 return
@@ -224,6 +237,10 @@ def list_run_artifacts(
                     "modified_at": datetime.fromtimestamp(
                         info.st_mtime, tz=timezone.utc
                     ).isoformat(),
+                    "producer_node_id": producer_node_id,
+                    "producer_node_name": (
+                        producer["node_name"] if producer is not None else None
+                    ),
                 }
             )
 
@@ -235,102 +252,303 @@ def list_run_artifacts(
 
 def hidden_run_artifacts(run_dir: Path) -> set[str]:
     """Read normalized relative paths hidden from Run Artifacts downloads."""
-    manifest = run_dir / ARTIFACT_POLICY_FILENAME
-    try:
-        info = os.lstat(manifest)
-    except FileNotFoundError:
-        return set()
-    except OSError:
-        return set()
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        return set()
-    root = Path(os.path.realpath(run_dir))
-    resolved = Path(os.path.realpath(manifest))
-    if not _inside(root, resolved):
-        return set()
-    try:
-        raw = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(raw, dict):
-        return set()
-    entries = raw.get("hidden")
-    if not isinstance(entries, list):
-        return set()
-    hidden: set[str] = set()
-    for item in entries:
-        if not isinstance(item, str):
-            continue
-        try:
-            hidden.add("/".join(_segments(item)))
-        except RunFileError:
-            continue
+    hidden, _producers = _read_policy_manifest(run_dir)
     return hidden
 
 
-def set_run_artifact_downloadable(
-    run_dir: Path, relative: str, allow_download: bool
+def run_artifact_producers(run_dir: Path) -> dict[str, dict[str, str]]:
+    """Map normalized artifact paths to their recorded producer node."""
+    _hidden, producers = _read_policy_manifest(run_dir)
+    return {
+        path: {"node_id": entry["node_id"], "node_name": entry["node_name"]}
+        for path, entry in producers.items()
+    }
+
+
+def snapshot_run_artifacts(run_dir: Path) -> dict[str, str]:
+    """Fingerprint every regular artifact below ``run_dir`` by relative path."""
+    root = Path(os.path.realpath(run_dir))
+    if not root.is_dir():
+        return {}
+    snapshot: dict[str, str] = {}
+
+    def walk(directory: Path, prefix: tuple[str, ...]) -> None:
+        real_dir = Path(os.path.realpath(directory))
+        if real_dir != root and not real_dir.is_relative_to(root):
+            return
+        try:
+            with os.scandir(real_dir) as iterator:
+                entries = sorted(iterator, key=lambda item: item.name)
+        except OSError:
+            return
+        for entry in entries:
+            name = entry.name
+            if name.startswith(".") or name in _INTERNAL_DIR_NAMES:
+                continue
+            try:
+                if entry.is_symlink():
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    walk(Path(entry.path), (*prefix, name))
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+            except OSError:
+                continue
+            if name.endswith(".partial"):
+                continue
+            snapshot["/".join((*prefix, name))] = _artifact_fingerprint(info)
+
+    walk(root, ())
+    return snapshot
+
+
+def record_run_artifact_producer(
+    run_dir: Path, relative: str, *, node_id: str, node_name: str | None = None
 ) -> None:
-    """Update the artifact visibility manifest for one relative run path."""
-    set_run_artifacts_downloadable(run_dir, (relative,), allow_download)
+    """Mark one relative run path as written by ``node_id``."""
+    record_run_artifact_producers(
+        run_dir, (relative,), node_id=node_id, node_name=node_name
+    )
 
 
-def set_run_artifacts_downloadable(
-    run_dir: Path, relatives: Iterable[str], allow_download: bool
+def record_run_artifact_producers(
+    run_dir: Path,
+    relatives: Iterable[str],
+    *,
+    node_id: str,
+    node_name: str | None = None,
 ) -> None:
-    """Atomically hide or unhide relative paths in the run artifact manifest.
-
-    Uses an advisory file lock and temp-file ``os.replace`` so concurrent
-    nodes in the same run cannot clobber each other's policy entries.
-    """
-    normalized: list[str] = []
-    for relative in relatives:
-        normalized.append("/".join(_segments(relative)))
-    if not normalized:
+    """Record explicit producer writes; the latest writer always wins."""
+    producer = _producer_entry(node_id, node_name)
+    if producer is None:
         return
+    root = Path(os.path.realpath(run_dir))
+    if not root.is_dir():
+        return
+    entries: dict[str, str] = {}
+    for relative in relatives:
+        try:
+            normalized = "/".join(_segments(relative))
+            target = resolve_run_file(root, normalized, must_exist=True)
+        except RunFileError:
+            continue
+        fingerprint = artifact_fingerprint(target)
+        if fingerprint is not None:
+            entries[normalized] = fingerprint
+    if not entries:
+        return
+    _write_producer_entries(root, entries, producer, skip_recorded_fingerprint=False)
+
+
+def record_changed_run_artifacts(
+    run_dir: Path,
+    before: Mapping[str, str],
+    *,
+    node_id: str,
+    node_name: str | None = None,
+    after: Mapping[str, str] | None = None,
+) -> None:
+    """Attribute files that appeared or changed since ``before``.
+
+    Files whose recorded fingerprint already equals the observed fingerprint
+    are left untouched, so an overlapping node's scan never steals a file
+    another node already recorded (for example an explicit export operator).
+    """
+    producer = _producer_entry(node_id, node_name)
+    if producer is None:
+        return
+    root = Path(os.path.realpath(run_dir))
+    if not root.is_dir():
+        return
+    current = snapshot_run_artifacts(root) if after is None else after
+    changed = {
+        path: fingerprint
+        for path, fingerprint in current.items()
+        if before.get(path) != fingerprint
+    }
+    removed = {path for path in before if path not in current}
+    if not changed and not removed:
+        return
+
+    def mutate(
+        hidden: set[str], producers: dict[str, dict[str, str]]
+    ) -> tuple[set[str], dict[str, dict[str, str]], bool]:
+        updated = {
+            path: dict(entry)
+            for path, entry in producers.items()
+            if path not in removed
+        }
+        modified = len(updated) != len(producers)
+        for path, fingerprint in changed.items():
+            existing = updated.get(path)
+            if existing is not None and existing.get("fingerprint") == fingerprint:
+                continue
+            entry = {**producer, "fingerprint": fingerprint}
+            if existing != entry:
+                updated[path] = entry
+                modified = True
+        return hidden, updated, modified
+
+    _update_policy_manifest(root, mutate)
+
+
+def artifact_fingerprint(path: Path) -> str | None:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    return _artifact_fingerprint(info)
+
+
+def _artifact_fingerprint(info: os.stat_result) -> str:
+    return f"{info.st_size}:{info.st_mtime_ns}:{info.st_ino}"
+
+
+def _producer_entry(node_id: str, node_name: str | None) -> dict[str, str] | None:
+    if not isinstance(node_id, str) or not node_id:
+        return None
+    name = node_name if isinstance(node_name, str) and node_name else node_id
+    return {"node_id": node_id, "node_name": name}
+
+
+def _write_producer_entries(
+    root: Path,
+    entries: Mapping[str, str],
+    producer: Mapping[str, str],
+    *,
+    skip_recorded_fingerprint: bool,
+) -> None:
+    def mutate(
+        hidden: set[str], producers: dict[str, dict[str, str]]
+    ) -> tuple[set[str], dict[str, dict[str, str]], bool]:
+        updated = {path: dict(entry) for path, entry in producers.items()}
+        modified = False
+        for path, fingerprint in entries.items():
+            existing = updated.get(path)
+            if (
+                skip_recorded_fingerprint
+                and existing is not None
+                and existing.get("fingerprint") == fingerprint
+            ):
+                continue
+            entry = {
+                "node_id": producer["node_id"],
+                "node_name": producer["node_name"],
+                "fingerprint": fingerprint,
+            }
+            if existing != entry:
+                updated[path] = entry
+                modified = True
+        return hidden, updated, modified
+
+    _update_policy_manifest(root, mutate)
+
+
+def _read_policy_manifest(run_dir: Path) -> tuple[set[str], dict[str, dict[str, str]]]:
+    manifest = run_dir / ARTIFACT_POLICY_FILENAME
+    try:
+        info = os.lstat(manifest)
+    except OSError:
+        return set(), {}
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return set(), {}
+    root = Path(os.path.realpath(run_dir))
+    resolved = Path(os.path.realpath(manifest))
+    if not _inside(root, resolved):
+        return set(), {}
+    try:
+        raw = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set(), {}
+    if not isinstance(raw, dict):
+        return set(), {}
+    hidden: set[str] = set()
+    entries = raw.get("hidden")
+    if isinstance(entries, list):
+        for item in entries:
+            if not isinstance(item, str):
+                continue
+            try:
+                hidden.add("/".join(_segments(item)))
+            except RunFileError:
+                continue
+    producers: dict[str, dict[str, str]] = {}
+    raw_producers = raw.get("producers")
+    if isinstance(raw_producers, dict):
+        for key, value in raw_producers.items():
+            if not isinstance(key, str) or not isinstance(value, dict):
+                continue
+            try:
+                path = "/".join(_segments(key))
+            except RunFileError:
+                continue
+            node_id = value.get("node_id")
+            if not isinstance(node_id, str) or not node_id:
+                continue
+            node_name = value.get("node_name")
+            entry = {
+                "node_id": node_id,
+                "node_name": (
+                    node_name
+                    if isinstance(node_name, str) and node_name
+                    else node_id
+                ),
+            }
+            fingerprint = value.get("fingerprint")
+            if isinstance(fingerprint, str) and fingerprint:
+                entry["fingerprint"] = fingerprint
+            producers[path] = entry
+    return hidden, producers
+
+
+def _update_policy_manifest(
+    run_dir: Path,
+    mutate: Callable[
+        [set[str], dict[str, dict[str, str]]],
+        tuple[set[str], dict[str, dict[str, str]], bool],
+    ],
+) -> None:
     root = Path(os.path.realpath(run_dir))
     lock_path = root / _ARTIFACT_POLICY_LOCK_FILENAME
     manifest_path = root / ARTIFACT_POLICY_FILENAME
-    if (
-        allow_download
-        and not os.path.lexists(manifest_path)
-        and not os.path.lexists(lock_path)
-    ):
-        return
     lock_fd = _acquire_policy_lock(lock_path)
     try:
         manifest_exists = False
         try:
             info = os.lstat(manifest_path)
-            manifest_exists = not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(
-                info.st_mode
-            )
             if stat.S_ISLNK(info.st_mode):
                 raise RunFileError("path escapes the run directory")
+            manifest_exists = stat.S_ISREG(info.st_mode)
         except FileNotFoundError:
             manifest_exists = False
-        current = hidden_run_artifacts(root)
-        updated = set(current)
-        if allow_download:
-            updated.difference_update(normalized)
-        else:
-            updated.update(normalized)
-        if updated == current and (manifest_exists or not updated):
-            if not updated and not manifest_exists:
+        hidden, producers = _read_policy_manifest(root)
+        new_hidden, new_producers, changed = mutate(hidden, dict(producers))
+        if not changed:
+            if not manifest_exists:
                 _unlink_policy_lock_if_empty(lock_fd, lock_path)
             return
-        if not updated:
+        if not new_hidden and not new_producers:
             try:
                 manifest_path.unlink(missing_ok=True)
             except OSError:
                 pass
             _unlink_policy_lock_if_empty(lock_fd, lock_path)
             return
+        payload: dict[str, object] = {}
+        if new_hidden:
+            payload["hidden"] = sorted(new_hidden)
+        if new_producers:
+            payload["producers"] = {
+                key: new_producers[key] for key in sorted(new_producers)
+            }
         temp_path = root / f"{RESERVED_METADATA_PREFIX}artifact-policy.{uuid.uuid4().hex}.tmp"
-        payload = json.dumps({"hidden": sorted(updated)}, separators=(",", ":"))
         try:
             with temp_path.open("w", encoding="utf-8") as handle:
-                handle.write(payload)
+                handle.write(json.dumps(payload, separators=(",", ":")))
                 handle.flush()
                 os.fsync(handle.fileno())
             os.chmod(temp_path, 0o644)
@@ -346,6 +564,51 @@ def set_run_artifacts_downloadable(
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
         finally:
             os.close(lock_fd)
+
+
+def set_run_artifact_downloadable(
+    run_dir: Path, relative: str, allow_download: bool
+) -> None:
+    """Update the artifact visibility manifest for one relative run path."""
+    set_run_artifacts_downloadable(run_dir, (relative,), allow_download)
+
+
+def set_run_artifacts_downloadable(
+    run_dir: Path, relatives: Iterable[str], allow_download: bool
+) -> None:
+    """Atomically hide or unhide relative paths in the run artifact manifest.
+
+    Uses an advisory file lock and temp-file ``os.replace`` so concurrent
+    nodes in the same run cannot clobber each other's policy entries. Producer
+    attribution stored in the same manifest is preserved.
+    """
+    normalized: list[str] = []
+    for relative in relatives:
+        normalized.append("/".join(_segments(relative)))
+    if not normalized:
+        return
+    root = Path(os.path.realpath(run_dir))
+    lock_path = root / _ARTIFACT_POLICY_LOCK_FILENAME
+    manifest_path = root / ARTIFACT_POLICY_FILENAME
+    if (
+        allow_download
+        and not os.path.lexists(manifest_path)
+        and not os.path.lexists(lock_path)
+    ):
+        return
+    wanted = set(normalized)
+
+    def mutate(
+        hidden: set[str], producers: dict[str, dict[str, str]]
+    ) -> tuple[set[str], dict[str, dict[str, str]], bool]:
+        updated = set(hidden)
+        if allow_download:
+            updated.difference_update(wanted)
+        else:
+            updated.update(wanted)
+        return updated, producers, updated != hidden
+
+    _update_policy_manifest(root, mutate)
 
 
 def _acquire_policy_lock(lock_path: Path) -> int:

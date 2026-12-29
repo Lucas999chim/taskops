@@ -657,6 +657,8 @@ def _run_node(
             run_id=run_id,
         )
     operator = node.get("operator")
+    node_label = node.get("display_name") or node.get("label")
+    node_name = node_label if isinstance(node_label, str) and node_label else item.node_id
     if operator == START_OPERATOR:
         append_log(log_path, started_message("start"), level="INFO")
         append_log(log_path, "running start", level="INFO")
@@ -698,6 +700,7 @@ def _run_node(
             dag_id=dag_id,
             attempt_id=item.id,
             node_id=item.node_id,
+            node_name=node_name,
             config=config,
             visible=visible,
             log_path=log_path,

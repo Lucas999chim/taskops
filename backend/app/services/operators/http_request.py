@@ -25,6 +25,7 @@ from app.services.run_files import (
     RunFileError,
     publish_file,
     resolve_run_file,
+    record_run_artifact_producer,
     run_directory,
     set_run_artifact_downloadable,
 )
@@ -171,9 +172,16 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         run_dir = partial.parent
         if not request.allow_download:
             set_run_artifact_downloadable(run_dir, name, False)
-        publish_file(partial, partial.with_name(name))
+        final_path = partial.with_name(name)
+        publish_file(partial, final_path)
         if request.allow_download:
             set_run_artifact_downloadable(run_dir, name, True)
+        record_run_artifact_producer(
+            run_dir,
+            final_path.relative_to(run_dir).as_posix(),
+            node_id=ctx.node_id,
+            node_name=ctx.node_name or ctx.node_id,
+        )
         partial = None
         append_log(ctx.log_path, line, level="INFO")
     except credentials.HttpCallError as exc:

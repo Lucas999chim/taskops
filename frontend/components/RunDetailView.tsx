@@ -2,7 +2,13 @@
 
 import { AttemptLog } from "@/components/AttemptLog";
 import { LogSearchBar } from "@/components/LogSearchBar";
-import { RunArtifactsPanel, parseRunArtifacts, type RunArtifact } from "@/components/RunArtifactsPanel";
+import {
+  RunArtifactsBar,
+  RunArtifactsPanel,
+  parseRunArtifacts,
+  type RunArtifact,
+} from "@/components/RunArtifactsPanel";
+import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
@@ -32,7 +38,12 @@ import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { filterUserLogLines } from "@/lib/logLines";
 import { linesForNode, scrollLogTarget } from "@/lib/logSearch";
-import type { LogViewMode } from "@/lib/taskWorkspace";
+import {
+  isRunActive,
+  readRunLogs,
+  type LogViewMode,
+  type RunLogs,
+} from "@/lib/taskWorkspace";
 import { useLogSearch, type LogSearchTarget } from "@/lib/useLogSearch";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import {
@@ -179,6 +190,10 @@ export function RunDetailView({
   const [artifactsLoading, setArtifactsLoading] = useState(false);
   const [artifactsError, setArtifactsError] = useState<string | null>(null);
   const [artifactsReloadToken, setArtifactsReloadToken] = useState(0);
+  const [allLogs, setAllLogs] = useState<RunLogs | null>(null);
+  const [allLogsLoading, setAllLogsLoading] = useState(false);
+  const [allLogsError, setAllLogsError] = useState<string | null>(null);
+  const [allLogsReloadToken, setAllLogsReloadToken] = useState(0);
   const [logAttemptId, setLogAttemptId] = useState<number | null>(initialAttempt);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
@@ -205,7 +220,7 @@ export function RunDetailView({
   const [marking, setMarking] = useState(false);
   const [markRunOpen, setMarkRunOpen] = useState(false);
   const [markingRun, setMarkingRun] = useState(false);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initialNode);
   const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [fitToken, setFitToken] = useState(0);
@@ -401,6 +416,58 @@ export function RunDetailView({
       controller.abort();
     };
   }, [runId, runLoaded, runStatus, canDownloadArtifacts, artifactsReloadToken, visible]);
+
+  useEffect(() => {
+    if (!runLoaded || !visible || selectedNodeId !== null) return;
+    let stopped = false;
+    let timer = 0;
+    let startTimer = 0;
+    const controller = new AbortController();
+
+    async function poll() {
+      try {
+        const viewQuery = logView === "output" ? "?view=output" : "";
+        const response = await apiFetch(`/runs/${runId}/logs${viewQuery}`, {
+          signal: controller.signal,
+        });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        if (!response.ok) {
+          setAllLogsError(explainFailure(body, response.status));
+          return;
+        }
+        const next = readRunLogs(body);
+        if (!next) {
+          setAllLogsError("Log response has an unexpected format");
+          return;
+        }
+        setAllLogs(next);
+        setAllLogsError(null);
+        if (isRunActive(next.status)) {
+          timer = window.setTimeout(() => {
+            if (!stopped) void poll();
+          }, 1500);
+        }
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        setAllLogsError(error instanceof Error ? error.message : "Request failed");
+      }
+    }
+
+    startTimer = window.setTimeout(() => {
+      setAllLogsLoading(true);
+      setAllLogsError(null);
+      void poll().finally(() => {
+        if (!stopped) setAllLogsLoading(false);
+      });
+    }, 0);
+    return () => {
+      stopped = true;
+      window.clearTimeout(startTimer);
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [runId, runLoaded, runStatus, selectedNodeId, visible, logView, allLogsReloadToken]);
 
   useEffect(() => {
     if (logAttemptId === null) return;
@@ -610,7 +677,14 @@ export function RunDetailView({
   }
 
   const inProgress = run?.status === "queued" || run?.status === "running";
-  const visibleArtifacts = canDownloadArtifacts ? artifacts : [];
+  const visibleArtifacts = canDownloadArtifacts
+    ? selectedNodeId === null
+      ? artifacts
+      : artifacts.filter((artifact) => artifact.producer_node_id === selectedNodeId)
+    : [];
+  const inputRows = (run?.inputs ?? []).filter(
+    (row) => row && typeof row.name === "string" && row.name !== "",
+  );
   const legacyMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
   );
@@ -792,6 +866,28 @@ export function RunDetailView({
     openNodeAttempts(nodeId);
   }
 
+  function showAllNodes() {
+    setSelectedNodeId(null);
+    setConsoleTab("logs");
+    setLogNodeId(null);
+    setLogAttemptId(null);
+    setLogText("");
+    setLogOffset(0);
+    setLogEof(false);
+    setLogLoading(false);
+    setLogError(null);
+    setCopiedLog(false);
+    resetLogSearch();
+    setLogScrollTarget(null);
+    const params = new URLSearchParams(window.location.search);
+    params.delete("node");
+    params.delete("attempt");
+    params.set("console", "logs");
+    const next = params.toString();
+    const current = window.location.search.replace(/^\?/, "");
+    if (next !== current) router.replace(`/runs/${runId}?${next}`, { scroll: false });
+  }
+
   function toggleConsole() {
     setFitToken((value) => value + 1);
     if (consoleOpen) {
@@ -915,24 +1011,29 @@ export function RunDetailView({
               { key: "runs", label: "Runs", children: formalTotal === null ? "—" : String(formalTotal) },
             ]}
           />
-          {Array.isArray(run.inputs) && run.inputs.length > 0 ? (
-            <details className="run-detail-inputs">
-              <summary>{`Inputs (${run.inputs.length})`}</summary>
-              <Descriptions
-                size="small"
-                column={1}
-                style={{ marginTop: 8 }}
-                items={run.inputs
-                  .filter((row) => row && typeof row.name === "string" && row.name !== "")
-                  .map((row) => ({
-                    key: row.name,
-                    label: row.name,
-                    children: inputText(row),
-                  }))}
-              />
-            </details>
-          ) : null}
         </div>
+      ) : null}
+      {run && inputRows.length > 0 ? (
+        <section
+          className="run-detail-inputs"
+          data-testid="run-inputs"
+          aria-label="Run Inputs"
+        >
+          <span className="run-detail-inputs__title">Run Inputs</span>
+          <ul className="run-detail-inputs__list">
+            {inputRows.map((row) => (
+              <li
+                key={row.name}
+                className="run-detail-inputs__pill"
+                data-testid={`run-input-${row.name}`}
+                data-sensitive={row.sensitive === true ? "true" : undefined}
+              >
+                <span className="run-detail-inputs__name">{row.name}</span>
+                <span className="run-detail-inputs__value">{inputText(row)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       {run ? (
         <div className="run-detail-workspace" ref={workspaceRef}>
@@ -1010,9 +1111,17 @@ export function RunDetailView({
               <span className="run-detail-canvas__hint">
                 {snapshotNodeCount(run.definition) === 0
                   ? "This run has no DAG snapshot"
-                  : "Click a node to open its logs and XCom below"}
+                  : selectedNodeId === null
+                    ? "All logs below. Click a node to focus its logs, XCom and artifacts."
+                    : "Click a node to focus its logs, XCom and artifacts below."
+                }
               </span>
               <Space size={8}>
+                {selectedNodeId !== null ? (
+                  <Button size="small" data-testid="canvas-all-nodes" onClick={showAllNodes}>
+                    All nodes
+                  </Button>
+                ) : null}
                 <Button
                   size="small"
                   disabled={selectedNodeId === null}
@@ -1124,14 +1233,14 @@ export function RunDetailView({
               <div className="run-console__title">
                 {effectiveConsoleTab === "artifacts" ? (
                   <>
-                    <span>Run artifacts</span>
+                    <span>{selectedNodeId === null ? "Run artifacts" : "Node artifacts"}</span>
                     <span className="run-console__attempt">
                       {visibleArtifacts.length > 0
                         ? `${visibleArtifacts.length} file${visibleArtifacts.length === 1 ? "" : "s"}`
                         : "No files"}
                     </span>
                   </>
-                ) : logNodeLabel ? (
+                ) : selectedNodeId !== null && logNodeLabel ? (
                   <>
                     <span>{logNodeLabel}</span>
                     {openAttempt ? (
@@ -1142,12 +1251,26 @@ export function RunDetailView({
                       }`}</span>
                     ) : null}
                   </>
+                ) : effectiveConsoleTab === "logs" ? (
+                  <>
+                    <span>All logs</span>
+                    <span className="run-console__attempt">All nodes</span>
+                  </>
                 ) : (
                   <span className="run-console__attempt">No node selected</span>
                 )}
               </div>
               <div className="run-console__actions">
-                {effectiveConsoleTab !== "artifacts" ? (
+                {selectedNodeId !== null ? (
+                  <Button
+                    size="small"
+                    data-testid="back-to-all-logs"
+                    onClick={showAllNodes}
+                  >
+                    All logs / All artifacts
+                  </Button>
+                ) : null}
+                {selectedNodeId !== null && effectiveConsoleTab !== "artifacts" ? (
                   <>
                     {effectiveConsoleTab === "logs" && canViewTechnicalLogs ? (
                       <div
@@ -1247,13 +1370,31 @@ export function RunDetailView({
               <div
                 className={
                   effectiveConsoleTab === "logs"
-                    ? "run-console__body run-console__body--logs"
+                    ? selectedNodeId === null
+                      ? "run-console__body run-console__body--all-logs"
+                      : "run-console__body run-console__body--logs"
                     : effectiveConsoleTab === "artifacts"
                       ? "run-console__body run-console__body--artifacts"
                       : "run-console__body"
                 }
               >
                 {effectiveConsoleTab === "logs" ? (
+                  selectedNodeId === null ? (
+                    <TaskRunLogs
+                      runId={run?.id ?? null}
+                      logs={allLogs && allLogs.run_id === run?.id ? allLogs : null}
+                      loading={allLogsLoading}
+                      error={allLogsError}
+                      onRetry={() => setAllLogsReloadToken((value) => value + 1)}
+                      artifacts={visibleArtifacts}
+                      artifactsTruncated={artifactsTruncated}
+                      canDownloadArtifacts={canDownloadArtifacts}
+                      logView={logView}
+                      onLogViewChange={setLogView}
+                      embedded
+                      showArtifactsBar={false}
+                    />
+                  ) : (
                   <>
                     {logError ? (
                       <Alert type="error" showIcon style={{ marginBottom: 8 }} title={logError} />
@@ -1340,6 +1481,7 @@ export function RunDetailView({
                       </Typography.Paragraph>
                     ) : null}
                   </>
+                  )
                 ) : effectiveConsoleTab === "artifacts" && canDownloadArtifacts ? (
                   <RunArtifactsPanel
                     runId={runId}
@@ -1348,6 +1490,14 @@ export function RunDetailView({
                     error={artifactsError}
                     truncated={artifactsTruncated}
                     onRetry={() => setArtifactsReloadToken((value) => value + 1)}
+                    emptyTitle={
+                      selectedNodeId === null ? undefined : "No artifacts from this node"
+                    }
+                    emptyHint={
+                      selectedNodeId === null
+                        ? undefined
+                        : "Only files last written by the selected node appear here. Switch back to All logs / All artifacts to see every run artifact."
+                    }
                   />
                 ) : logNodeId === null ? (
                   <Empty
@@ -1373,6 +1523,16 @@ export function RunDetailView({
               </div>
             ) : null}
           </section>
+          {canDownloadArtifacts &&
+          visibleArtifacts.length > 0 &&
+          effectiveConsoleTab !== "artifacts" ? (
+            <RunArtifactsBar
+              runId={runId}
+              artifacts={visibleArtifacts}
+              truncated={artifactsTruncated}
+              standalone
+            />
+          ) : null}
         </div>
       ) : null}
       <Modal

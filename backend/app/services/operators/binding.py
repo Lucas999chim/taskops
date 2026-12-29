@@ -109,6 +109,8 @@ class AttemptCtx:
     # Built-in date and run context macros, injected into TASKOPS_CONTEXT_JSON
     # for Python-flavored operators and plugins.
     macros: Mapping[str, str] = field(default_factory=dict)
+    # Display label of the running node, recorded as the artifact producer.
+    node_name: str = ""
 
 
 @dataclass(frozen=True)

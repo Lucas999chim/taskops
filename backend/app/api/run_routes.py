@@ -431,21 +431,26 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     summary="List output files produced by one run",
 )
 def list_run_artifacts_route(
-    run_id: int, request: Request, session: Session = Depends(get_db)
+    run_id: int,
+    request: Request,
+    node_id: str | None = Query(default=None, min_length=1, max_length=256),
+    session: Session = Depends(get_db),
 ) -> dict:
     """List regular files in the run's shared artifact directory.
 
     Requires ``task.download_artifacts`` on the run's task. A missing or already-cleaned run
     directory returns an empty list with ``truncated: false``. Hidden files,
     internal metadata directories, symlinks, and in-progress ``.partial`` files
-    are omitted; at most 200 files are returned in path order.
+    are omitted; at most 200 files are returned in path order. Each file names
+    the node that last wrote it, or ``null`` for legacy runs without producer
+    records. ``node_id`` keeps only files attributed to that node.
     """
     actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
-    return list_run_artifacts(run.dag_id, run.id)
+    return list_run_artifacts(run.dag_id, run.id, node_id=node_id)
 
 
 @router.get(

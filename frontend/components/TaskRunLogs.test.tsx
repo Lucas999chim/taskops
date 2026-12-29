@@ -111,6 +111,8 @@ describe("TaskRunLogs search", () => {
       size_bytes: number;
       content_type: string;
       modified_at: string;
+      producer_node_id: string | null;
+      producer_node_name: string | null;
     }>,
     artifactsTruncated?: boolean,
   ) {
@@ -346,6 +348,8 @@ describe("TaskRunLogs search", () => {
         size_bytes: 2048,
         content_type: "text/csv",
         modified_at: "2026-12-20T10:00:06Z",
+        producer_node_id: "export",
+        producer_node_name: "Export Orders",
       },
     ]);
     expect(sayHeader.getAttribute("aria-expanded")).toBe("false");
@@ -358,6 +362,9 @@ describe("TaskRunLogs search", () => {
     const link = bar?.querySelector<HTMLAnchorElement>('[data-testid="console-artifact-link"]');
     expect(link?.getAttribute("href")).toBe("/api/runs/7/artifacts/exports/report.csv");
     expect(link?.getAttribute("download")).toBe("report.csv");
+    expect(link?.querySelector('[data-testid="artifact-producer-badge"]')?.textContent).toBe(
+      "Export Orders",
+    );
   });
 
   it("disables search controls when no run is selected", async () => {

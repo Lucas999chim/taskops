@@ -21,6 +21,7 @@ from app.services.operators.types import OperatorOutcome
 from app.services.run_files import (
     RunFileError,
     resolve_run_file,
+    record_run_artifact_producer,
     run_directory,
     set_run_artifact_downloadable,
 )
@@ -119,6 +120,13 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
             size = _move(sftp, transfer, local)
             if transfer.direction == "get" and transfer.allow_download:
                 set_run_artifact_downloadable(run_dir, relative, True)
+            if transfer.direction == "get":
+                record_run_artifact_producer(
+                    run_dir,
+                    relative,
+                    node_id=ctx.node_id,
+                    node_name=ctx.node_name or ctx.node_id,
+                )
             line = xcom_line(_payload(transfer, size))
         except XcomError as exc:
             append_log(ctx.log_path, exited_message(_OPERATOR, 1, exc.reason), level="ERROR")

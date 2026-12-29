@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 from app.models.dag_version import OPERATORS
 from app.services.operators.identity import OperatorIdentityError, hand_to_operator
-from app.services.run_files import RunFileError, run_directory
+from app.services.run_files import (
+    RunFileError,
+    record_changed_run_artifacts,
+    run_directory,
+    snapshot_run_artifacts,
+)
 from app.services.operators.bash import check as check_bash
 from app.services.operators.bash import execute as execute_bash
 from app.services.operators.binding import (
@@ -70,6 +76,8 @@ from app.services.operators.timedelta import execute as execute_timedelta
 from app.services.operators.trigger_task import check as check_trigger_task
 from app.services.operators.trigger_task import execute as execute_trigger_task
 from app.services.operators.types import OperatorOutcome
+
+logger = logging.getLogger("task_orchestrator.worker")
 
 _COMMAND = (ExpandSite(("command",), "command"),)
 _CODE = (
@@ -334,7 +342,22 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
         hand_to_operator(directory)
     except (RunFileError, OperatorIdentityError) as exc:
         return refused(ctx.log_path, ctx.operator, str(exc))
-    return binding.run(replace(ctx, run_dir=directory))
+    before = snapshot_run_artifacts(directory)
+    try:
+        return binding.run(replace(ctx, run_dir=directory))
+    finally:
+        if ctx.node_id:
+            try:
+                record_changed_run_artifacts(
+                    directory,
+                    before,
+                    node_id=ctx.node_id,
+                    node_name=ctx.node_name or ctx.node_id,
+                )
+            except (OSError, RunFileError):
+                logger.exception(
+                    "could not record artifact producer for node %s", ctx.node_id
+                )
 
 
 def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
