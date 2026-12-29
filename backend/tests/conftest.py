@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -16,42 +13,6 @@ from sqlalchemy.engine import make_url
 from app.config import get_settings
 
 _TEST_CREDENTIAL_KEY = Fernet.generate_key().decode()
-
-
-@pytest.fixture(scope="session", autouse=True)
-def artifact_trace_library(tmp_path_factory):
-    """Build the native run-artifact tracer when the environment has no build."""
-    if os.environ.get("TASKOPS_RUNATTR_LIB"):
-        yield
-        return
-    source = Path(__file__).resolve().parents[1] / "native" / "taskops_runattr.c"
-    compiler = shutil.which("cc") or shutil.which("gcc")
-    if compiler is None or not source.is_file():
-        yield
-        return
-    target = tmp_path_factory.mktemp("runattr") / "libtaskops_runattr.so"
-    subprocess.run(
-        [
-            compiler,
-            "-shared",
-            "-fPIC",
-            "-O2",
-            "-o",
-            str(target),
-            str(source),
-            "-ldl",
-        ],
-        check=True,
-    )
-    previous = os.environ.get("TASKOPS_RUNATTR_LIB")
-    os.environ["TASKOPS_RUNATTR_LIB"] = str(target)
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop("TASKOPS_RUNATTR_LIB", None)
-        else:
-            os.environ["TASKOPS_RUNATTR_LIB"] = previous
 
 
 @pytest.fixture()

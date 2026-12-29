@@ -378,6 +378,7 @@ def _build_plugin(
         seat=seat,
         check=partial(check_plugin, spec),
         run=partial(execute_plugin, spec),
+        staged_run_dir=True,
     )
     return LoadedPlugin(
         manifest=manifest,

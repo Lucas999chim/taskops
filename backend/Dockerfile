@@ -9,7 +9,6 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements-runtime.txt .
-COPY native/taskops_runattr.c /tmp/taskops_runattr.c
 RUN pip install --no-cache-dir -r requirements-runtime.txt \
     && find /opt/venv -type d \( -name __pycache__ -o -name tests -o -name testing \) -prune -exec rm -rf {} + \
     && find /opt/venv -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete \
@@ -21,16 +20,7 @@ RUN pip install --no-cache-dir -r requirements-runtime.txt \
         /opt/venv/lib/python3.13/site-packages/wheel \
         /opt/venv/lib/python3.13/site-packages/wheel-*.dist-info \
         /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.13 \
-        /opt/venv/bin/wheel \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev \
-    && mkdir -p /opt/runattr \
-    && gcc -shared -fPIC -O2 -Wall -Wextra -Werror \
-        -o /opt/runattr/libtaskops_runattr.so /tmp/taskops_runattr.c -ldl \
-    && rm -f /tmp/taskops_runattr.c \
-    && apt-get purge -y gcc libc6-dev \
-    && apt-get autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
+        /opt/venv/bin/wheel
 
 FROM python:3.13-slim-bookworm AS runtime
 
@@ -38,8 +28,7 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/opt/venv/bin:$PATH" \
-    TASKOPS_RUNATTR_LIB=/opt/runattr/libtaskops_runattr.so
+    PATH="/opt/venv/bin:$PATH"
 
 # Drop the base interpreter's pip in this layer: the runtime only needs to
 # import the preinstalled packages from /opt/venv. The bash operator runs
@@ -68,7 +57,6 @@ RUN groupadd --system --gid 10001 taskrunner \
 # The builder already pruned pip, caches, test trees, and bytecode from the
 # venv. Copying it here keeps .dist-info and the compiled extensions intact.
 COPY --from=builder /opt/venv /opt/venv
-COPY --from=builder /opt/runattr/libtaskops_runattr.so /opt/runattr/libtaskops_runattr.so
 
 COPY app ./app
 COPY alembic.ini ./alembic.ini

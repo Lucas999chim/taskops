@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Never
 
 from app.config import Settings, get_settings
-from app.services import artifact_trace
 from app.services.cancel_watch import CancelWatch, kill_process_group
 from app.services.logs import append_log
 from app.services.operators.identity import operator_env_overrides, operator_identity
@@ -100,7 +99,6 @@ def kept_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env.update(operator_env_overrides())
     if extra:
         env.update(extra)
-    artifact_trace.inject_env(env)
     return env
 
 

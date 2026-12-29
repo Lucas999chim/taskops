@@ -4,14 +4,11 @@ import logging
 from dataclasses import replace
 
 from app.models.dag_version import OPERATORS
-from app.services import artifact_trace
 from app.services.operators.identity import OperatorIdentityError, hand_to_operator
 from app.services.run_files import (
     RunFileError,
-    record_changed_run_artifacts,
-    record_run_artifact_producers,
+    StagedRunDirectory,
     run_directory,
-    snapshot_run_artifacts,
 )
 from app.services.operators.bash import check as check_bash
 from app.services.operators.bash import execute as execute_bash
@@ -155,6 +152,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_bash,
         run=execute_bash,
+        staged_run_dir=True,
     ),
     "python": Operator(
         id="python",
@@ -162,6 +160,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python,
         run=execute_python,
+        staged_run_dir=True,
     ),
     "python_branch": Operator(
         id="python_branch",
@@ -169,6 +168,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python_branch,
         run=execute_python_branch,
+        staged_run_dir=True,
     ),
     "python_sensor": Operator(
         id="python_sensor",
@@ -176,6 +176,7 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python_sensor,
         run=execute_python_sensor,
+        staged_run_dir=True,
     ),
     "ssh": Operator(
         id="ssh",
@@ -344,34 +345,26 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
         hand_to_operator(directory)
     except (RunFileError, OperatorIdentityError) as exc:
         return refused(ctx.log_path, ctx.operator, str(exc))
-    trace = artifact_trace.begin(directory) if ctx.node_id else None
-    before = None if trace is not None else snapshot_run_artifacts(directory)
+    if not binding.staged_run_dir:
+        return binding.run(replace(ctx, run_dir=directory))
+    staged = StagedRunDirectory(
+        directory,
+        node_id=ctx.node_id,
+        node_name=ctx.node_name or ctx.node_id,
+    )
     try:
-        if trace is None:
-            return binding.run(replace(ctx, run_dir=directory))
-        with trace:
-            return binding.run(replace(ctx, run_dir=directory))
+        view = staged.__enter__()
+    except (RunFileError, OperatorIdentityError) as exc:
+        return refused(ctx.log_path, ctx.operator, str(exc))
+    try:
+        return binding.run(replace(ctx, run_dir=view))
     finally:
-        if ctx.node_id:
-            try:
-                if trace is not None:
-                    record_run_artifact_producers(
-                        directory,
-                        trace.finish(),
-                        node_id=ctx.node_id,
-                        node_name=ctx.node_name or ctx.node_id,
-                    )
-                else:
-                    record_changed_run_artifacts(
-                        directory,
-                        before if before is not None else {},
-                        node_id=ctx.node_id,
-                        node_name=ctx.node_name or ctx.node_id,
-                    )
-            except (OSError, RunFileError):
-                logger.exception(
-                    "could not record artifact producer for node %s", ctx.node_id
-                )
+        try:
+            staged.__exit__(None, None, None)
+        except (OSError, RunFileError):
+            logger.exception(
+                "could not record artifact producer for node %s", ctx.node_id
+            )
 
 
 def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:

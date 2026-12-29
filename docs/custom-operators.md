@@ -226,8 +226,11 @@ when it is the whole trimmed line.
 ### Context
 
 `get_context()` returns `run_id`, `dag_id`, `attempt_id`, `node_id`, `mode`,
-and `workdir`. Outside a node the identity fields are `None` and `workdir` is
-the current directory.
+`workdir`, and `run_dir`. Outside a node the identity fields are `None` and
+`workdir` is the current directory. Inside a node, `run_dir` (also
+`TASKOPS_RUN_DIR`) is a per-attempt staged view whose new or changed files are
+promoted into the shared run folder when the node finishes; pass relative file
+paths to downstream nodes, never that attempt's literal absolute `run_dir` path.
 
 ### Local tests
 

@@ -250,6 +250,10 @@ class Operator:
     seat: Seat | None
     check: Callable[[dict, CheckEnv], str | None]
     run: Callable[[AttemptCtx], OperatorOutcome]
+    # Arbitrary-code operators receive a per-attempt staged view of ``run_dir``
+    # through ``ctx.run_dir`` / ``TASKOPS_RUN_DIR``; changed files are promoted
+    # atomically back to the shared run folder and attributed to this node.
+    staged_run_dir: bool = False
 
 
 def text_field(config: Mapping[str, object], key: str) -> str:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import logging
@@ -7,6 +8,7 @@ import mimetypes
 import os
 import shutil
 import stat
+import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
@@ -304,6 +306,519 @@ def snapshot_run_artifacts(run_dir: Path) -> dict[str, str]:
     return snapshot
 
 
+class StagedRunDirectory:
+    """A per-attempt copy-on-write view of a run directory.
+
+    The operator sees a private directory under the operator workdir (outside
+    the shared run folder) as ``TASKOPS_RUN_DIR``. Seeded files are copied so
+    an in-place rewrite never mutates a shared inode; on exit only new or
+    changed regular files are atomically promoted back into the flat shared
+    ``run_dir/<rel>`` layout and recorded for this node.
+    """
+
+    def __init__(
+        self,
+        run_dir: Path,
+        *,
+        node_id: str = "",
+        node_name: str | None = None,
+    ) -> None:
+        self.run_dir = Path(os.path.realpath(run_dir))
+        self.node_id = node_id
+        self.node_name = node_name
+        self.path: Path | None = None
+        self._initial_files: dict[str, str] = {}
+        self._initial_symlinks: dict[str, str] = {}
+        self._initial_dirs: set[str] = set()
+
+    def __enter__(self) -> Path:
+        if not self.run_dir.is_dir():
+            raise RunFileError("file is missing")
+        staging = _create_staging_directory()
+        try:
+            _seed_staging_directory(self.run_dir, staging)
+            _hand_staging_to_operator(staging)
+            (
+                self._initial_files,
+                self._initial_symlinks,
+                self._initial_dirs,
+            ) = _staging_tree(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        self.path = staging
+        return staging
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> bool:
+        staging = self.path
+        if staging is None:
+            return False
+        self.path = None
+        try:
+            try:
+                _promote_staged_directory(
+                    self.run_dir,
+                    staging,
+                    initial_files=self._initial_files,
+                    initial_symlinks=self._initial_symlinks,
+                    initial_dirs=self._initial_dirs,
+                    node_id=self.node_id,
+                    node_name=self.node_name,
+                )
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+        finally:
+            self._initial_files = {}
+            self._initial_symlinks = {}
+            self._initial_dirs = set()
+        return False
+
+
+_STAGING_PREFIX = "to-run-stage-"
+
+
+def _staging_root() -> Path:
+    root = Path(get_settings().operator_workdir_path())
+    root.mkdir(parents=True, exist_ok=True)
+    return Path(os.path.realpath(root))
+
+
+def _create_staging_directory() -> Path:
+    try:
+        return Path(tempfile.mkdtemp(prefix=_STAGING_PREFIX, dir=_staging_root()))
+    except OSError as exc:
+        raise RunFileError("could not create the run staging directory") from exc
+
+
+def _seed_staging_directory(source_root: Path, staging: Path) -> None:
+    def walk(source_dir: Path, target_dir: Path) -> None:
+        try:
+            with os.scandir(source_dir) as iterator:
+                entries = sorted(iterator, key=lambda item: item.name)
+        except OSError as exc:
+            raise RunFileError("could not read the run directory") from exc
+        for entry in entries:
+            name = entry.name
+            if name.startswith(RESERVED_METADATA_PREFIX) or name in _INTERNAL_DIR_NAMES:
+                continue
+            path = Path(entry.path)
+            try:
+                if entry.is_symlink():
+                    nested = target_dir / name
+                    try:
+                        os.symlink(os.readlink(path), nested)
+                    except OSError:
+                        pass
+                    continue
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                nested = target_dir / name
+                try:
+                    nested.mkdir(mode=0o755, exist_ok=True)
+                except OSError as exc:
+                    raise RunFileError("could not stage the run directory") from exc
+                walk(path, nested)
+            elif stat.S_ISREG(info.st_mode):
+                _copy_staged_file(path, target_dir / name)
+
+    walk(source_root, staging)
+
+
+def _copy_staged_file(source: Path, target: Path) -> None:
+    try:
+        source_fd = os.open(
+            source,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        )
+    except OSError as exc:
+        if exc.errno in {errno.ENOENT, errno.ELOOP}:
+            return
+        raise RunFileError("could not stage the run directory") from exc
+    try:
+        try:
+            info = os.fstat(source_fd)
+        except OSError as exc:
+            raise RunFileError("could not stage the run directory") from exc
+        if not stat.S_ISREG(info.st_mode):
+            return
+        try:
+            target_fd = os.open(
+                target,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o644,
+            )
+        except OSError as exc:
+            raise RunFileError("could not stage the run directory") from exc
+        try:
+            while True:
+                chunk = os.read(source_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(target_fd, view)
+                    view = view[written:]
+        except OSError as exc:
+            raise RunFileError("could not stage the run directory") from exc
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
+
+
+def _hand_staging_to_operator(staging: Path) -> None:
+    from app.services.operators.identity import OperatorIdentityError, operator_identity
+
+    try:
+        identity = operator_identity()
+    except OperatorIdentityError:
+        raise
+    if identity is None or os.geteuid() != 0:
+        return
+    try:
+        for current, dirs, files in os.walk(staging, topdown=True, followlinks=False):
+            os.lchown(current, identity.uid, identity.gid)
+            for name in (*dirs, *files):
+                candidate = Path(current) / name
+                if candidate.is_symlink():
+                    continue
+                os.lchown(candidate, identity.uid, identity.gid)
+    except OSError as exc:
+        raise RunFileError("could not stage the run directory") from exc
+
+
+def _staging_tree(
+    root: Path,
+) -> tuple[dict[str, str], dict[str, str], set[str]]:
+    files: dict[str, str] = {}
+    symlinks: dict[str, str] = {}
+    dirs: set[str] = set()
+
+    def walk(directory: Path, prefix: tuple[str, ...]) -> None:
+        try:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda item: item.name)
+        except OSError:
+            return
+        for entry in entries:
+            name = entry.name
+            if name.startswith(RESERVED_METADATA_PREFIX) or name in _INTERNAL_DIR_NAMES:
+                continue
+            relative = "/".join((*prefix, name))
+            try:
+                if entry.is_symlink():
+                    try:
+                        symlinks[relative] = os.readlink(entry.path)
+                    except OSError:
+                        continue
+                    continue
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                dirs.add(relative)
+                walk(Path(entry.path), (*prefix, name))
+            elif stat.S_ISREG(info.st_mode):
+                files[relative] = _artifact_fingerprint(info)
+
+    walk(root, ())
+    return files, symlinks, dirs
+
+
+def _is_attributable_artifact(relative: str) -> bool:
+    parts = relative.split("/")
+    if any(part.startswith(".") or part in _INTERNAL_DIR_NAMES for part in parts):
+        return False
+    return not parts[-1].endswith(".partial")
+
+
+def _ensure_promote_directory(
+    root: Path, staging_root: Path, parts: list[str]
+) -> Path | None:
+    current = root
+    staged = staging_root
+    for part in parts:
+        if part in {"", ".", ".."} or part.startswith(RESERVED_METADATA_PREFIX):
+            return None
+        staged = staged / part
+        candidate = current / part
+        try:
+            info = os.lstat(candidate)
+        except FileNotFoundError:
+            try:
+                candidate.mkdir(mode=0o755)
+            except OSError:
+                return None
+            try:
+                source_info = os.lstat(staged)
+                if stat.S_ISDIR(source_info.st_mode) and not stat.S_ISLNK(
+                    source_info.st_mode
+                ):
+                    os.chmod(candidate, stat.S_IMODE(source_info.st_mode) & 0o777)
+                    if os.geteuid() == 0:
+                        os.chown(candidate, source_info.st_uid, source_info.st_gid)
+            except OSError:
+                pass
+        except OSError:
+            return None
+        else:
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                return None
+        real = Path(os.path.realpath(candidate))
+        if real != root and not real.is_relative_to(root):
+            return None
+        current = real
+    return current
+
+
+def _existing_promote_directory(root: Path, parts: list[str]) -> Path | None:
+    current = root
+    for part in parts:
+        if part in {"", ".", ".."} or part.startswith(RESERVED_METADATA_PREFIX):
+            return None
+        candidate = current / part
+        try:
+            info = os.lstat(candidate)
+        except OSError:
+            return None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            return None
+        real = Path(os.path.realpath(candidate))
+        if real != root and not real.is_relative_to(root):
+            return None
+        current = real
+    return current
+
+
+def _move_staged_file(source: Path, target: Path) -> None:
+    try:
+        os.replace(source, target)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    temp = target.parent / f"{RESERVED_METADATA_PREFIX}promote-{uuid.uuid4().hex}.tmp"
+    try:
+        source_fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        raise OSError(exc.errno, exc.strerror) from exc
+    try:
+        source_info = os.fstat(source_fd)
+        try:
+            target_fd = os.open(
+                temp,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o644,
+            )
+        except OSError:
+            raise
+        try:
+            while True:
+                chunk = os.read(source_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(target_fd, view)
+                    view = view[written:]
+            os.fsync(target_fd)
+            try:
+                os.fchmod(target_fd, stat.S_IMODE(source_info.st_mode) & 0o777)
+            except OSError:
+                pass
+            if os.geteuid() == 0:
+                try:
+                    os.fchown(target_fd, source_info.st_uid, source_info.st_gid)
+                except OSError:
+                    pass
+        finally:
+            os.close(target_fd)
+        os.replace(temp, target)
+    except BaseException:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(source_fd)
+
+
+def _replace_with_symlink(source: Path, target: Path) -> bool:
+    try:
+        link_target = os.readlink(source)
+    except OSError:
+        return False
+    temp = target.parent / f"{RESERVED_METADATA_PREFIX}promote-{uuid.uuid4().hex}.tmp"
+    try:
+        os.symlink(link_target, temp)
+        os.replace(temp, target)
+        return True
+    except OSError:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
+def _promote_staged_directory(
+    root: Path,
+    staging: Path,
+    *,
+    initial_files: Mapping[str, str],
+    initial_symlinks: Mapping[str, str],
+    initial_dirs: set[str],
+    node_id: str,
+    node_name: str | None,
+) -> None:
+    current_files, current_symlinks, current_dirs = _staging_tree(staging)
+    changed_files = {
+        relative: fingerprint
+        for relative, fingerprint in current_files.items()
+        if initial_files.get(relative) != fingerprint
+    }
+    changed_symlinks = {
+        relative: link_target
+        for relative, link_target in current_symlinks.items()
+        if initial_symlinks.get(relative) != link_target
+    }
+    removed_entries = (set(initial_files) | set(initial_symlinks)) - (
+        set(current_files) | set(current_symlinks)
+    )
+    removed_producers = set(initial_files) - set(current_files)
+    new_dirs = sorted(
+        current_dirs - initial_dirs,
+        key=lambda item: (item.count("/"), item),
+    )
+    removed_dirs = sorted(
+        initial_dirs - current_dirs,
+        key=lambda item: (-item.count("/"), item),
+    )
+    if (
+        not changed_files
+        and not changed_symlinks
+        and not removed_entries
+        and not new_dirs
+        and not removed_dirs
+    ):
+        return
+    lock_path = root / _ARTIFACT_POLICY_LOCK_FILENAME
+    lock_fd = _acquire_policy_lock(lock_path)
+    try:
+        promoted: dict[str, str] = {}
+        deleted: set[str] = set()
+        for relative in new_dirs:
+            _ensure_promote_directory(root, staging, relative.split("/"))
+        for relative in sorted(changed_files):
+            parts = relative.split("/")
+            parent = _ensure_promote_directory(root, staging, parts[:-1])
+            if parent is None:
+                continue
+            target = parent / parts[-1]
+            try:
+                info = os.lstat(target)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue
+            else:
+                if not (
+                    stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode)
+                ):
+                    continue
+            try:
+                _move_staged_file(staging / Path(relative), target)
+            except OSError:
+                continue
+            fingerprint = artifact_fingerprint(target)
+            if fingerprint is not None:
+                promoted[relative] = fingerprint
+        for relative in sorted(changed_symlinks):
+            parts = relative.split("/")
+            parent = _ensure_promote_directory(root, staging, parts[:-1])
+            if parent is None:
+                continue
+            target = parent / parts[-1]
+            try:
+                info = os.lstat(target)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue
+            else:
+                if stat.S_ISDIR(info.st_mode):
+                    continue
+            if _replace_with_symlink(staging / Path(relative), target):
+                deleted.add(relative)
+        for relative in sorted(removed_entries):
+            parts = relative.split("/")
+            parent = _existing_promote_directory(root, parts[:-1])
+            if parent is None:
+                continue
+            target = parent / parts[-1]
+            try:
+                info = os.lstat(target)
+            except OSError:
+                continue
+            if not (stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                continue
+            try:
+                target.unlink()
+            except OSError:
+                continue
+            deleted.add(relative)
+        for relative in sorted(removed_producers - deleted):
+            parts = relative.split("/")
+            parent = _existing_promote_directory(root, parts[:-1])
+            if parent is None:
+                continue
+            if not os.path.lexists(parent / parts[-1]):
+                deleted.add(relative)
+        for relative in removed_dirs:
+            directory = _existing_promote_directory(root, relative.split("/"))
+            if directory is None:
+                continue
+            try:
+                info = os.lstat(directory)
+                if stat.S_ISDIR(info.st_mode):
+                    os.rmdir(directory)
+            except OSError:
+                pass
+        attributable = {
+            relative: fingerprint
+            for relative, fingerprint in promoted.items()
+            if _is_attributable_artifact(relative)
+        }
+        producer = _producer_entry(node_id, node_name) if node_id else None
+
+        def mutate(
+            hidden: set[str], producers: dict[str, dict[str, str]]
+        ) -> tuple[set[str], dict[str, dict[str, str]], bool]:
+            updated = {
+                path: dict(entry)
+                for path, entry in producers.items()
+                if path not in deleted
+            }
+            modified = len(updated) != len(producers)
+            if producer is not None:
+                for path, fingerprint in attributable.items():
+                    entry = {**producer, "fingerprint": fingerprint}
+                    if updated.get(path) != entry:
+                        updated[path] = entry
+                        modified = True
+            return hidden, updated, modified
+
+        _commit_policy_manifest_locked(root, lock_path, lock_fd, mutate)
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+
 def record_run_artifact_producer(
     run_dir: Path, relative: str, *, node_id: str, node_name: str | None = None
 ) -> None:
@@ -514,56 +1029,68 @@ def _update_policy_manifest(
 ) -> None:
     root = Path(os.path.realpath(run_dir))
     lock_path = root / _ARTIFACT_POLICY_LOCK_FILENAME
-    manifest_path = root / ARTIFACT_POLICY_FILENAME
     lock_fd = _acquire_policy_lock(lock_path)
     try:
-        manifest_exists = False
-        try:
-            info = os.lstat(manifest_path)
-            if stat.S_ISLNK(info.st_mode):
-                raise RunFileError("path escapes the run directory")
-            manifest_exists = stat.S_ISREG(info.st_mode)
-        except FileNotFoundError:
-            manifest_exists = False
-        hidden, producers = _read_policy_manifest(root)
-        new_hidden, new_producers, changed = mutate(hidden, dict(producers))
-        if not changed:
-            if not manifest_exists:
-                _unlink_policy_lock_if_empty(lock_fd, lock_path)
-            return
-        if not new_hidden and not new_producers:
-            try:
-                manifest_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            _unlink_policy_lock_if_empty(lock_fd, lock_path)
-            return
-        payload: dict[str, object] = {}
-        if new_hidden:
-            payload["hidden"] = sorted(new_hidden)
-        if new_producers:
-            payload["producers"] = {
-                key: new_producers[key] for key in sorted(new_producers)
-            }
-        temp_path = root / f"{RESERVED_METADATA_PREFIX}artifact-policy.{uuid.uuid4().hex}.tmp"
-        try:
-            with temp_path.open("w", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, separators=(",", ":")))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(temp_path, 0o644)
-            os.replace(temp_path, manifest_path)
-        except OSError:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+        _commit_policy_manifest_locked(root, lock_path, lock_fd, mutate)
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
         finally:
             os.close(lock_fd)
+
+
+def _commit_policy_manifest_locked(
+    root: Path,
+    lock_path: Path,
+    lock_fd: int,
+    mutate: Callable[
+        [set[str], dict[str, dict[str, str]]],
+        tuple[set[str], dict[str, dict[str, str]], bool],
+    ],
+) -> None:
+    manifest_path = root / ARTIFACT_POLICY_FILENAME
+    manifest_exists = False
+    try:
+        info = os.lstat(manifest_path)
+        if stat.S_ISLNK(info.st_mode):
+            raise RunFileError("path escapes the run directory")
+        manifest_exists = stat.S_ISREG(info.st_mode)
+    except FileNotFoundError:
+        manifest_exists = False
+    hidden, producers = _read_policy_manifest(root)
+    new_hidden, new_producers, changed = mutate(hidden, dict(producers))
+    if not changed:
+        if not manifest_exists:
+            _unlink_policy_lock_if_empty(lock_fd, lock_path)
+        return
+    if not new_hidden and not new_producers:
+        try:
+            manifest_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _unlink_policy_lock_if_empty(lock_fd, lock_path)
+        return
+    payload: dict[str, object] = {}
+    if new_hidden:
+        payload["hidden"] = sorted(new_hidden)
+    if new_producers:
+        payload["producers"] = {
+            key: new_producers[key] for key in sorted(new_producers)
+        }
+    temp_path = root / f"{RESERVED_METADATA_PREFIX}artifact-policy.{uuid.uuid4().hex}.tmp"
+    try:
+        with temp_path.open("w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, separators=(",", ":")))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp_path, 0o644)
+        os.replace(temp_path, manifest_path)
+    except OSError:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def set_run_artifact_downloadable(

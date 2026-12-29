@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from app.config import get_settings
 from app.database import get_session_factory
 from app.models.run import Run, RunStatus
 from app.services.run_files import (
     ARTIFACT_POLICY_FILENAME,
+    StagedRunDirectory,
     record_changed_run_artifacts,
     record_run_artifact_producer,
+    run_artifact_producers,
     run_directory,
     set_run_artifact_downloadable,
     snapshot_run_artifacts,
@@ -395,6 +400,198 @@ def test_run_detail_inputs_keep_sensitive_values_masked(client):
     assert inputs["region"]["sensitive"] is False
     assert inputs["region"]["value"] == "eu-west"
     assert inputs["token"] == {"name": "token", "type": "string", "sensitive": True}
+
+
+def test_parallel_overlapping_nodes_keep_own_artifact_attribution(
+    client, monkeypatch, tmp_path: Path
+):
+    node_env = {
+        "NODE_LEVEL_CONCURRENCY": "1",
+        "NODE_CANCEL_POLL_MS": "50",
+        "CANCEL_KILL_GRACE_SECONDS": "0",
+        "TIMEOUT_KILL_GRACE_SECONDS": "1",
+        "NODE_LEASE_TTL_SECONDS": "60",
+        "NODE_MAX_PARALLEL_PER_RUN": "4",
+        "WORKER_NODE_SLOTS": "4",
+        "NODE_MAX_PARALLEL_GLOBAL": "16",
+    }
+    for key, value in node_env.items():
+        monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+    sync = tmp_path / "sync"
+    sync.mkdir()
+    writer_a = "\n".join(
+        [
+            "import os, time",
+            "from pathlib import Path",
+            f"sync = Path({str(sync)!r})",
+            "root = Path(os.environ['TASKOPS_RUN_DIR'])",
+            "(sync / 'a_started').write_text('1', encoding='utf-8')",
+            "deadline = time.monotonic() + 20",
+            "while not (sync / 'b_written').exists():",
+            "    if time.monotonic() > deadline:",
+            "        raise RuntimeError('timed out waiting for b_written')",
+            "    time.sleep(0.02)",
+            "(root / 'a.csv').write_text('a\\n', encoding='utf-8')",
+        ]
+    )
+    writer_b = "\n".join(
+        [
+            "import os, time",
+            "from pathlib import Path",
+            f"sync = Path({str(sync)!r})",
+            "root = Path(os.environ['TASKOPS_RUN_DIR'])",
+            "deadline = time.monotonic() + 20",
+            "while not (sync / 'a_started').exists():",
+            "    if time.monotonic() > deadline:",
+            "        raise RuntimeError('timed out waiting for a_started')",
+            "    time.sleep(0.02)",
+            "(root / 'b.csv').write_text('b\\n', encoding='utf-8')",
+            "(sync / 'b_written').write_text('1', encoding='utf-8')",
+            "deadline = time.monotonic() + 20",
+            "while not (sync / 'release_b').exists():",
+            "    if time.monotonic() > deadline:",
+            "        raise RuntimeError('timed out waiting for release_b')",
+            "    time.sleep(0.02)",
+        ]
+    )
+    definition = {
+        "nodes": [
+            _node("start", "Start", "start", {}),
+            _node("writer_a", "Writer A", "python", {"code": writer_a}),
+            _node("writer_b", "Writer B", "python", {"code": writer_b}),
+        ],
+        "edges": [
+            {"source": "start", "target": "writer_a"},
+            {"source": "start", "target": "writer_b"},
+        ],
+    }
+    dag_id, _version_id = _publish(client, "artifact-parallel-overlap", definition)
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert triggered.status_code == 201, triggered.text
+    run_id = int(triggered.json()["id"])
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def drive() -> None:
+        try:
+            while not stop.is_set():
+                worked = poll_once()
+                if stop.is_set():
+                    break
+                if not worked:
+                    time.sleep(0.02)
+        except BaseException as exc:  # noqa: BLE001 - surfaced below
+            errors.append(exc)
+
+    driver = threading.Thread(target=drive, daemon=True)
+    driver.start()
+    released = False
+    finished: dict = {}
+    body: dict = {}
+    deadline = time.monotonic() + 45
+    try:
+        while time.monotonic() < deadline:
+            body = client.get(f"/runs/{run_id}").json()
+            assert body["node_mode"] is True
+            statuses = {row["node_id"]: row["status"] for row in body["attempts"]}
+            if statuses.get("writer_a") == "success":
+                assert statuses.get("writer_b") == "running", statuses
+                (sync / "release_b").write_text("1", encoding="utf-8")
+                released = True
+                break
+            if body["status"] in {"success", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert released, f"writer_a did not finish while writer_b ran: {body}"
+        while time.monotonic() < deadline:
+            body = client.get(f"/runs/{run_id}").json()
+            if body["status"] in {"success", "failed", "cancelled"}:
+                finished = body
+                break
+            time.sleep(0.02)
+        assert finished, f"run {run_id} did not finish: {body}"
+    finally:
+        if not released:
+            (sync / "release_b").write_text("1", encoding="utf-8")
+        stop.set()
+        driver.join(timeout=15)
+    assert not driver.is_alive(), "poll_once driver did not stop"
+    assert not errors, errors[0]
+    assert finished["status"] == "success", finished
+    root = run_directory(dag_id, run_id)
+    assert (root / "a.csv").read_text(encoding="utf-8") == "a\n"
+    assert (root / "b.csv").read_text(encoding="utf-8") == "b\n"
+    rows = {row["path"]: row for row in _artifacts(client, run_id)["artifacts"]}
+    assert sorted(rows) == ["a.csv", "b.csv"]
+    assert rows["a.csv"]["producer_node_id"] == "writer_a"
+    assert rows["a.csv"]["producer_node_name"] == "Writer A"
+    assert rows["b.csv"]["producer_node_id"] == "writer_b"
+    assert rows["b.csv"]["producer_node_name"] == "Writer B"
+    flat = sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and not path.name.startswith(".taskops-")
+    )
+    assert flat == ["a.csv", "b.csv"]
+    assert [path.name for path in root.iterdir() if path.is_dir()] == []
+    assert list(get_settings().operator_workdir_path().glob("to-run-stage-*")) == []
+
+
+def test_staged_run_directory_protects_shared_inode_and_preserves_hidden_policy(
+    tmp_path: Path,
+):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    existing = run_dir / "shared.csv"
+    existing.write_text("v1\n", encoding="utf-8")
+    original_inode = existing.stat().st_ino
+    set_run_artifact_downloadable(run_dir, "shared.csv", False)
+
+    with StagedRunDirectory(run_dir, node_id="node_b", node_name="Node B") as staged:
+        assert staged != run_dir
+        assert not (staged / ARTIFACT_POLICY_FILENAME).exists()
+        (staged / "shared.csv").write_text("v2\n", encoding="utf-8")
+        (staged / "new.csv").write_text("new\n", encoding="utf-8")
+        (staged / "escape.csv").symlink_to(tmp_path / "outside.txt")
+        # The shared file, inode, and policy manifest stay untouched while the
+        # node is still running.
+        assert existing.read_text(encoding="utf-8") == "v1\n"
+        assert existing.stat().st_ino == original_inode
+        manifest = json.loads(
+            (run_dir / ARTIFACT_POLICY_FILENAME).read_text(encoding="utf-8")
+        )
+        assert manifest["hidden"] == ["shared.csv"]
+
+    assert existing.read_text(encoding="utf-8") == "v2\n"
+    assert existing.stat().st_ino != original_inode
+    assert (run_dir / "new.csv").read_text(encoding="utf-8") == "new\n"
+    assert (run_dir / "escape.csv").is_symlink()
+    assert os.readlink(run_dir / "escape.csv") == str(tmp_path / "outside.txt")
+    assert not (tmp_path / "outside.txt").exists()
+    assert not staged.exists()
+    manifest = json.loads(
+        (run_dir / ARTIFACT_POLICY_FILENAME).read_text(encoding="utf-8")
+    )
+    assert manifest["hidden"] == ["shared.csv"]
+    assert manifest["producers"]["shared.csv"]["node_id"] == "node_b"
+    assert manifest["producers"]["new.csv"]["node_id"] == "node_b"
+
+
+def test_staged_run_directory_promotes_failed_attempt_artifacts(tmp_path: Path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    with pytest.raises(RuntimeError, match="boom"):
+        with StagedRunDirectory(
+            run_dir, node_id="node_fail", node_name="Node Fail"
+        ) as staged:
+            (staged / "debug.txt").write_text("partial\n", encoding="utf-8")
+            raise RuntimeError("boom")
+    assert (run_dir / "debug.txt").read_text(encoding="utf-8") == "partial\n"
+    assert run_artifact_producers(run_dir)["debug.txt"] == {
+        "node_id": "node_fail",
+        "node_name": "Node Fail",
+    }
 
 
 def test_scan_attribution_deduplicates_overlapping_node_windows(tmp_path: Path):
