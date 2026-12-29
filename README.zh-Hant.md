@@ -396,18 +396,18 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 TaskOps 採用 13 粒原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為三組顯示：
 
-- **View & Outputs（4）**：`task.view`、`task.download_artifacts`、`task.view_xcom`、`task.view_logs`
-- **Execution & Operations（5）**：`task.trigger`、`task.select_version`、`task.cancel`、`task.clear`、`task.mark_success`
-- **Authoring & Admin（4）**：`task.edit`、`task.publish`、`task.delete`、`task.manage_access`
+- **Tasks（7）**：`task.view`（View tasks & runs）、`task.trigger`（Run task）、`task.select_version`（Choose run version）、`task.edit`（Edit design & settings）、`task.publish`（Publish & manage versions）、`task.delete`（Delete task）、`task.manage_access`（Manage task access）
+- **Runs（6）**：`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
 
-4 個內建系統 Role 預設權限：
+5 個內建系統 Role 預設權限：
 
 - **Viewer**：`task.view`、`task.download_artifacts`
 - **Runner**：`task.view`、`task.download_artifacts`、`task.trigger`
 - **Operator**：`task.view`、`task.download_artifacts`、`task.view_xcom`、`task.view_logs`、`task.trigger`、`task.cancel`、`task.clear`、`task.mark_success`
 - **Editor**：以上全部，另加 `task.select_version`、`task.edit`、`task.publish`
+- **Service Account**：`task.view`、`task.trigger`；API Client 只會對明確授權的任務即時套用此 Role 的權限集合
 
-Global Admin 可透過 `PATCH /roles/{id}` 直接修改 4 個內建系統 Role 的權限勾選（嘗試改名回傳 `409` `system role name cannot be changed`，刪除維持 `409` `system role is protected`）。當系統 Role 權限異於預設值時，`GET /roles` 會回傳 `default_permissions` 與 `is_customized: true`，介面亦會顯示 **Customized** 徽章與 **Reset** 按鈕（呼叫 `POST /roles/{id}/reset` 並寫入 `role_reset` 稽核紀錄）。由舊有 8 權限模型升級會透過 `system_settings`（`rbac_atomic_permissions_version = 2`）執行一次性冪等回填（零資料庫 migration），之後重啟服務或呼叫 `GET /roles` 均不會覆寫管理員的自訂權限。
+Global Admin 可透過 `PATCH /roles/{id}` 直接修改 5 個內建系統 Role 的權限勾選（嘗試改名回傳 `409` `system role name cannot be changed`，刪除維持 `409` `system role is protected`）。當系統 Role 權限異於預設值時，`GET /roles` 會回傳 `default_permissions` 與 `is_customized: true`，介面亦會顯示 **Customized** 徽章與 **Reset** 按鈕（呼叫 `POST /roles/{id}/reset` 並寫入 `role_reset` 稽核紀錄）。由舊有 8 權限模型升級，以及新增 Service Account 角色的預設回填，分別透過 `system_settings` 的 `rbac_atomic_permissions_version = 2` 與 `rbac_service_account_role_version = 1` 執行一次性冪等升級（零資料庫 migration），之後重啟服務或呼叫 `GET /roles` 均不會覆寫管理員的自訂權限。
 
 ## Operators
 

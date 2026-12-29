@@ -7,8 +7,9 @@ developer does not manage another user's runs.
 admin may manage users and allowlist, cancel or clear any run, and read every audit.
 Business writes stay append-only. Only admin may purge audit rows.
 
-A service account is not a fifth role. Machine actors set service_account_id
-and auth_source "service". Their role string is not listed in CAPABILITIES.
+Machine actors set service_account_id and auth_source "service". Their role
+string is not listed in CAPABILITIES; task authorization resolves the live
+Service Account system role on tasks explicitly granted to the account.
 """
 
 from __future__ import annotations

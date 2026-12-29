@@ -44,6 +44,7 @@ from app.services.access import (
     is_global_admin,
     is_service_account,
     require_task_perm,
+    service_account_permissions,
     visible_dag_ids,
 )
 from app.services.audit_log import RUN_CANCELLED, RUN_COMPLETED, append_audit
@@ -254,8 +255,6 @@ def _can_select_with_permissions(
     actor: Actor,
     permissions: frozenset[str],
 ) -> bool:
-    if is_service_account(actor):
-        return False
     if is_global_admin(actor) or actor.role == "developer":
         return True
     return "task.select_version" in permissions
@@ -291,9 +290,16 @@ def _is_published(session: Session, dag_id: int) -> bool:
     return is_formally_published(session, dag_id)
 
 
-def _require_service_task(session: Session, actor: Actor, dag_id: int) -> None:
+def _require_service_task(
+    session: Session,
+    actor: Actor,
+    dag_id: int,
+    permission: str = "task.view",
+) -> None:
     account_id = actor.service_account_id
     if account_id is None or not granted_published_task(session, account_id, dag_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if permission not in service_account_permissions(session):
         raise HTTPException(status_code=403, detail="forbidden")
 
 

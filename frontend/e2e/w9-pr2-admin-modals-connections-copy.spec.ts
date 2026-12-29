@@ -100,14 +100,15 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await expect(page.getByRole("heading", { name: "Variables" })).toBeVisible();
   await expect(page.getByText(/Centralized Variables shared by every operator/i)).toHaveCount(0);
 
-  // 3. LDAP Allowlist uses right-side + Add user modal (no inline input).
+  // 3. LDAP allowlist lives inside Users and uses the + Allow LDAP user modal.
   await page.goto("/admin?tab=users");
   await expect(page.getByRole("tab")).toHaveCount(10);
   await expect(page.getByText(/Strict allow-list/i)).toHaveCount(0);
   await expect(page.getByLabel("LDAP username")).toHaveCount(0);
-  await page.getByRole("button", { name: "+ Add user" }).click();
+  await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toHaveCount(0);
+  await page.getByRole("button", { name: "+ Allow LDAP user" }).click();
   const allowlistDialog = page.getByRole("dialog");
-  await expect(allowlistDialog.getByRole("heading", { name: "Add LDAP user" })).toBeVisible();
+  await expect(allowlistDialog.getByRole("heading", { name: "Allow LDAP user" })).toBeVisible();
   const ldapUser = `w9-ldap-${suffix}`;
   await allowlistDialog.getByLabel("LDAP username").fill(ldapUser);
   await setTheme(page, "light");
@@ -115,10 +116,13 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await setTheme(page, "dark");
   await maybeShot(page, "allowlist-modal-dark");
   await setTheme(page, "light");
-  await allowlistDialog.getByRole("button", { name: "Add user", exact: true }).click();
+  await allowlistDialog.getByRole("button", { name: "Allow user", exact: true }).click();
   await expect(allowlistDialog).toBeHidden();
-  await page.getByLabel("Search whitelist").fill(ldapUser);
-  await expect(page.getByRole("row").filter({ hasText: ldapUser })).toBeVisible();
+  await page.getByLabel("Search users").fill(ldapUser);
+  const allowlistRow = page.getByRole("row").filter({ hasText: ldapUser });
+  await expect(allowlistRow).toBeVisible();
+  await expect(allowlistRow).toContainText("LDAP");
+  await expect(allowlistRow).toContainText("Pending");
 
   // 4. Teams compact row + Manage members modal with visible Team admin switch labels (OFF & ON).
   await page.getByRole("tab", { name: "Teams" }).click();
@@ -168,6 +172,8 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await page.getByRole("button", { name: "Create service account", exact: true }).click();
   const secretDialog = page.getByRole("dialog");
   await expect(secretDialog.getByRole("heading", { name: `Secret created for ${clientName}` })).toBeVisible();
+  await expect(secretDialog.getByText("Client ID", { exact: true })).toHaveCount(0);
+  await expect(secretDialog.getByRole("button", { name: "Copy Client secret" })).toBeVisible();
   await expect(secretDialog.getByRole("button", { name: "Close" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.mouse.click(12, 12);

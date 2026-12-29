@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import (
     current_actor,
-    forbid_run_mutate,
     forbid_run_read,
     require,
     require_session,
@@ -41,6 +40,7 @@ from app.services.access import (
     can_view_technical_logs,
     is_global_admin,
     require_task_perm,
+    task_permissions,
     visible_dag_ids,
 )
 from app.services.clear import clear_run
@@ -237,10 +237,7 @@ def batch_clear_node_runs(
     while the rest of the batch continues. ``dry_run`` returns the preview
     counts without writing anything.
     """
-    actor = current_actor(request)
-    if actor.service_account_id is not None:
-        raise HTTPException(status_code=403, detail="forbidden")
-    actor = require(request, "read_runs")
+    actor = _run_reader(request)
 
     capped = False
     if body.targets is not None:
@@ -367,7 +364,12 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="run not found")
     if actor.service_account_id is not None:
         forbid_run_read(actor, run)
-        permissions: frozenset[str] = frozenset()
+        run_dag = session.get(Dag, run.dag_id)
+        permissions: frozenset[str] = (
+            task_permissions(session, actor, run_dag)
+            if run_dag is not None
+            else frozenset()
+        )
     else:
         _dag, permissions = require_task_perm(
             session, actor, run.dag_id, "task.view"
@@ -411,10 +413,7 @@ def list_run_artifacts_route(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    if actor.service_account_id is not None:
-        forbid_run_read(actor, run)
-    else:
-        require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
+    require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
     return list_run_artifacts(run.dag_id, run.id)
 
 
@@ -441,10 +440,7 @@ def download_run_artifact(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    if actor.service_account_id is not None:
-        forbid_run_read(actor, run)
-    else:
-        require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
+    require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
     try:
         path = resolve_run_artifact(run.dag_id, run.id, artifact_path)
     except RunFileError as exc:
@@ -488,11 +484,13 @@ def get_run_logs(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    if actor.service_account_id is not None:
-        forbid_run_read(actor, run)
-        permissions: frozenset[str] = frozenset()
-    else:
-        _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+    _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+    if (
+        actor.service_account_id is not None
+        and run.triggered_by != actor.username
+        and "task.view_logs" not in permissions
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     effective_view = _resolve_log_view(view, can_tech)
     payload = run_logs_payload(
@@ -519,10 +517,7 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    if actor.service_account_id is not None:
-        forbid_run_read(actor, run)
-    else:
-        require_task_perm(session, actor, run.dag_id, "task.view_xcom")
+    require_task_perm(session, actor, run.dag_id, "task.view_xcom")
     return {
         "run_id": run.id,
         "attempts": [
@@ -549,7 +544,18 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     if actor.service_account_id is not None:
-        forbid_run_mutate(actor, run)
+        run_dag = session.get(Dag, run.dag_id)
+        permissions = (
+            task_permissions(session, actor, run_dag)
+            if run_dag is not None
+            else frozenset()
+        )
+        # Explicit task.cancel works on any run of a granted task. Legacy API
+        # clients could also cancel their own runs with task.trigger.
+        if "task.cancel" not in permissions and not (
+            run.triggered_by == actor.username and "task.trigger" in permissions
+        ):
+            raise HTTPException(status_code=403, detail="forbidden")
     else:
         require_task_perm(session, actor, run.dag_id, "task.cancel")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
@@ -562,10 +568,7 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
 
 @router.post("/runs/{run_id}/clear")
 def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: Session = Depends(get_db)) -> dict:
-    actor = current_actor(request)
-    if actor.service_account_id is not None:
-        raise HTTPException(status_code=403, detail="forbidden")
-    require(request, "read_runs")
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -632,10 +635,7 @@ def mark_run_success_route(
     placeholder attempt is synced so it cannot keep a failed status. The audit
     row records the previous status, the marked nodes, and the frozen attempts.
     """
-    actor = current_actor(request)
-    if actor.service_account_id is not None:
-        raise HTTPException(status_code=403, detail="forbidden")
-    require(request, "read_runs")
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -671,10 +671,7 @@ def mark_success(
     changes; downstream nodes are not queued. The
     audit row records the previous status and the attempts that were frozen.
     """
-    actor = current_actor(request)
-    if actor.service_account_id is not None:
-        raise HTTPException(status_code=403, detail="forbidden")
-    require(request, "read_runs")
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -745,10 +742,13 @@ def read_attempt_log(
     attempt = session.get(Attempt, attempt_id)
     if run is None or attempt is None or attempt.run_id != run.id:
         raise HTTPException(status_code=404, detail="attempt not found")
-    if actor.service_account_id is not None:
-        forbid_run_read(actor, run)
-    else:
-        require_task_perm(session, actor, run.dag_id, "task.view")
+    _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+    if (
+        actor.service_account_id is not None
+        and run.triggered_by != actor.username
+        and "task.view_logs" not in permissions
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
     if offset < 0:
         raise HTTPException(status_code=400, detail="offset must be a byte offset >= 0")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)

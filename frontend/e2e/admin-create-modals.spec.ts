@@ -38,7 +38,7 @@ test("admin create forms open in modals, reset on escape, and add rows", async (
   dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Create role" })).toBeVisible();
   await dialog.getByLabel("Custom role name").fill(`E2E modal role ${suffix}`);
-  await dialog.getByRole("checkbox", { name: "Trigger" }).check();
+  await dialog.getByRole("checkbox", { name: "Run task" }).check();
   await dialog.getByRole("button", { name: "Create role" }).click();
   await expect(page.getByText(`E2E modal role ${suffix}`)).toBeVisible({ timeout: 20_000 });
 
@@ -56,5 +56,6 @@ test("admin create forms open in modals, reset on escape, and add rows", async (
   await expect(page.getByRole("tab", { name: "Users" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab", { name: "LDAP Mapping" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Users directory" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "+ Allow LDAP user" })).toBeVisible();
 });

@@ -633,7 +633,7 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
     """
     actor = current_actor(request)
     if actor.service_account_id is not None:
-        _require_service_task(session, actor, dag_id)
+        _require_service_task(session, actor, dag_id, "task.view")
     else:
         require_visible_task_perm(session, actor, dag_id, "task.view")
     dag = session.get(Dag, dag_id)

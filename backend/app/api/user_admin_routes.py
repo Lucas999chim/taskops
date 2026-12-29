@@ -19,6 +19,7 @@ from app.models.access import (
     TeamMember,
 )
 from app.models.auth_session import AuthSession
+from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.user_identity import UserIdentity
 from app.schemas import (
     LocalUserCreate,
@@ -94,7 +95,12 @@ def list_users(request: Request, session: Session = Depends(get_db)) -> list[dic
         row.username: row.id
         for row in session.scalars(select(LocalUser)).all()
     }
-    return [
+    whitelist_rows = session.scalars(
+        select(LoginWhitelistEntry).order_by(LoginWhitelistEntry.id.asc())
+    ).all()
+    whitelist_ids = {entry.username: entry.id for entry in whitelist_rows}
+    identity_usernames = {row.username for row in rows}
+    merged: list[dict] = [
         {
             "username": row.username,
             "auth_source": row.auth_source,
@@ -103,9 +109,31 @@ def list_users(request: Request, session: Session = Depends(get_db)) -> list[dic
             "first_login_at": row.first_login_at.isoformat() if row.first_login_at else None,
             "last_login_at": row.last_login_at.isoformat() if row.last_login_at else None,
             "local_user_id": local_ids.get(row.username),
+            "whitelist_entry_id": whitelist_ids.get(row.username),
+            "pending_allowlist": False,
         }
         for row in rows
     ]
+    for entry in whitelist_rows:
+        if entry.username in identity_usernames:
+            continue
+        # Pending LDAP allowlist entries appear once in Users without a
+        # directory identity until their first successful sign-in.
+        merged.append(
+            {
+                "username": entry.username,
+                "auth_source": "ldap",
+                "is_active": True,
+                "is_global_admin": False,
+                "first_login_at": None,
+                "last_login_at": None,
+                "local_user_id": None,
+                "whitelist_entry_id": entry.id,
+                "pending_allowlist": True,
+            }
+        )
+    merged.sort(key=lambda item: (item["username"].lower(), item["username"]))
+    return merged
 
 
 @router.patch("/users/{username}")
@@ -225,6 +253,27 @@ def create_local_user(
     username = body.username.strip()
     if username == get_settings().local_admin_username:
         raise HTTPException(status_code=409, detail="username is reserved")
+    ldap_identity = session.scalar(
+        select(UserIdentity.id).where(
+            UserIdentity.username == username,
+            UserIdentity.auth_source == "ldap",
+        )
+    )
+    if ldap_identity is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="username is already used by an LDAP account",
+        )
+    allowlisted = session.scalar(
+        select(LoginWhitelistEntry.id).where(LoginWhitelistEntry.username == username)
+    )
+    if allowlisted is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="username is already on the LDAP allowlist",
+        )
+    if identity(session, username) is not None:
+        raise HTTPException(status_code=409, detail="username already exists")
     team_ids = sorted({team_id for team_id in body.team_ids})
     teams: list[Team] = []
     for team_id in team_ids:

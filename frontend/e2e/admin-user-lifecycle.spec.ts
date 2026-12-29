@@ -168,11 +168,13 @@ test("API client tasks can be edited after creation", async ({ page }) => {
   const row = page.getByRole("row").filter({ hasText: account.name });
   await row.getByRole("button", { name: `Actions for ${account.name}` }).click();
   await page.getByRole("menuitem", { name: "Edit tasks", exact: true }).click();
-  await page.getByRole("combobox", { name: "Allowed tasks" }).click();
-  await page.getByRole("option", { name: task.name }).click();
-  await page.getByRole("heading", { name: /Allowed tasks for/ }).click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(row).toContainText(task.name);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: `Tasks access for ${account.name}` })).toBeVisible();
+  await dialog.getByLabel("Search tasks").fill(task.name);
+  await dialog.getByRole("checkbox", { name: task.name, exact: true }).check();
+  await expect(dialog.getByText("1 selected")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row).toContainText("1 task");
 });
 
 test("role Save stays disabled until permissions change", async ({ page }) => {
@@ -200,7 +202,7 @@ test("role Save stays disabled until permissions change", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
 
-  await row.getByRole("checkbox", { name: "Trigger" }).check();
+  await row.getByRole("checkbox", { name: "Run task" }).check();
   await openMenu();
   const save = page.getByRole("menuitem", { name: "Save", exact: true });
   await expect(save).not.toHaveAttribute("aria-disabled", "true");

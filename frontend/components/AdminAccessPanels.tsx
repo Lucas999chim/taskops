@@ -17,9 +17,13 @@ import {
   Select,
   Switch,
   Table,
+  Tabs,
   Tag,
+  Tooltip,
 } from "@/components/ui/kit";
 import type { RowActionItem, TableColumnsType } from "@/components/ui/kit";
+import { PERMISSION_GROUPS, permissionGroup } from "@/lib/adminAccess";
+import type { PermissionGroupKey } from "@/lib/adminAccess";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau } from "@/lib/runDisplay";
 import { clampPage, pageSlice } from "@/lib/pagination";
@@ -31,37 +35,6 @@ import {
 } from "@/lib/queryCache";
 
 const LIST_PAGE_SIZE = 10;
-
-const PERMISSION_GROUPS = [
-  {
-    label: "View & Outputs",
-    permissions: [
-      ["task.view", "View"],
-      ["task.download_artifacts", "Download artifacts"],
-      ["task.view_xcom", "View XCom"],
-      ["task.view_logs", "View logs"],
-    ],
-  },
-  {
-    label: "Execution & Operations",
-    permissions: [
-      ["task.trigger", "Trigger"],
-      ["task.select_version", "Select version"],
-      ["task.cancel", "Cancel"],
-      ["task.clear", "Clear"],
-      ["task.mark_success", "Mark success"],
-    ],
-  },
-  {
-    label: "Authoring & Admin",
-    permissions: [
-      ["task.edit", "Edit"],
-      ["task.publish", "Publish"],
-      ["task.delete", "Delete"],
-      ["task.manage_access", "Manage access"],
-    ],
-  },
-] as const;
 
 type RoleRow = {
   id: number;
@@ -90,6 +63,8 @@ type UserRow = {
   first_login_at: string | null;
   last_login_at: string | null;
   local_user_id: number | null;
+  whitelist_entry_id?: number | null;
+  pending_allowlist?: boolean;
 };
 type AclRow = {
   id?: number;
@@ -162,6 +137,9 @@ export function UsersPanel() {
     () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
   );
   const [createOpen, setCreateOpen] = useState(false);
+  const [allowOpen, setAllowOpen] = useState(false);
+  const [ldapUsername, setLdapUsername] = useState("");
+  const [allowSaving, setAllowSaving] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [accountLevel, setAccountLevel] = useState<"standard" | "admin">("standard");
@@ -245,6 +223,45 @@ export function UsersPanel() {
     }
   }
 
+  async function allowLdapUser() {
+    const value = ldapUsername.trim();
+    if (!value) {
+      message.error("Enter an LDAP username");
+      return;
+    }
+    setAllowSaving(true);
+    try {
+      const response = await apiFetch("/login-whitelist", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: value }),
+      });
+      if (!response.ok) {
+        message.error(explain(await readJson(response), response.status));
+        return;
+      }
+      message.success("LDAP user allowed");
+      setLdapUsername("");
+      setAllowOpen(false);
+      await load();
+    } finally {
+      setAllowSaving(false);
+    }
+  }
+
+  async function removeAllowlist(row: UserRow) {
+    if (row.whitelist_entry_id === null || row.whitelist_entry_id === undefined) return;
+    const response = await apiFetch(`/login-whitelist/${row.whitelist_entry_id}`, {
+      method: "DELETE",
+    });
+    if (!response.ok) {
+      message.error(explain(await readJson(response), response.status));
+      return;
+    }
+    message.success(`${row.username} removed from allowlist`);
+    await load();
+  }
+
   async function setEnabled(row: UserRow, enabled: boolean) {
     const response = await apiFetch(`/users/${encodeURIComponent(row.username)}`, {
       method: "PATCH",
@@ -321,7 +338,14 @@ export function UsersPanel() {
     {
       title: "Username",
       key: "username",
-      render: (_value, row) => <span className="font-mono text-xs">{row.username}</span>,
+      width: 230,
+      render: (_value, row) => (
+        <Tooltip title={row.username}>
+          <span className="block max-w-[220px] truncate font-mono text-xs">
+            {row.username}
+          </span>
+        </Tooltip>
+      ),
     },
     {
       title: "Source",
@@ -334,14 +358,23 @@ export function UsersPanel() {
       ),
     },
     {
-      title: "Access",
+      title: "Admin",
       key: "access",
-      width: 130,
+      width: 120,
       render: (_value, row) => {
+        if (row.pending_allowlist) {
+          return <span className="text-xs text-fg-muted">—</span>;
+        }
         const isBuiltinAdmin =
           row.auth_source === "local" && row.local_user_id === null && row.is_global_admin;
         if (isBuiltinAdmin) {
-          return <Tag color="gold">Global Admin</Tag>;
+          return (
+            <Tooltip title="Built-in admin (locked)">
+              <span>
+                <Tag color="gold">Built-in</Tag>
+              </span>
+            </Tooltip>
+          );
         }
         return (
           <Switch
@@ -355,30 +388,37 @@ export function UsersPanel() {
     {
       title: "First login",
       key: "first_login",
-      width: 170,
+      width: 190,
       render: (_value, row) => (
-        <span className="text-xs tabular-nums">{formatInMacau(row.first_login_at)}</span>
+        <span className="whitespace-nowrap text-xs tabular-nums">
+          {row.pending_allowlist ? <Tag color="blue">Pending</Tag> : formatInMacau(row.first_login_at)}
+        </span>
       ),
     },
     {
       title: "Last login",
       key: "last_login",
-      width: 170,
+      width: 190,
       render: (_value, row) => (
-        <span className="text-xs tabular-nums">{formatInMacau(row.last_login_at)}</span>
+        <span className="whitespace-nowrap text-xs tabular-nums">
+          {formatInMacau(row.last_login_at)}
+        </span>
       ),
     },
     {
       title: "Enabled",
       key: "enabled",
-      width: 100,
-      render: (_value, row) => (
-        <Switch
-          aria-label={`Enabled for ${row.username}`}
-          checked={row.is_active}
-          onChange={(checked) => void setEnabled(row, checked)}
-        />
-      ),
+      width: 96,
+      render: (_value, row) =>
+        row.pending_allowlist ? (
+          <span className="text-xs text-fg-muted">—</span>
+        ) : (
+          <Switch
+            aria-label={`Enabled for ${row.username}`}
+            checked={row.is_active}
+            onChange={(checked) => void setEnabled(row, checked)}
+          />
+        ),
     },
     {
       title: "Actions",
@@ -386,30 +426,45 @@ export function UsersPanel() {
       width: 72,
       align: "right",
       className: "px-3",
-      render: (_value, row) =>
-        row.local_user_id === null ? null : (
-          <RowActionsMenu
-            label={`Actions for ${row.username}`}
-            items={[
-              {
-                key: "reset-password",
-                label: "Reset password",
-                onSelect: () => openResetPassword(row),
+      render: (_value, row) => {
+        const items: RowActionItem[] = [];
+        if (row.local_user_id !== null) {
+          items.push(
+            {
+              key: "reset-password",
+              label: "Reset password",
+              onSelect: () => openResetPassword(row),
+            },
+            {
+              key: "delete",
+              label: "Delete",
+              danger: true,
+              confirm: {
+                title: `Delete ${row.username}?`,
+                okText: "Delete",
+                cancelText: "Cancel",
               },
-              {
-                key: "delete",
-                label: "Delete",
-                danger: true,
-                confirm: {
-                  title: `Delete ${row.username}?`,
-                  okText: "Delete",
-                  cancelText: "Cancel",
-                },
-                onSelect: () => remove(row),
-              },
-            ]}
-          />
-        ),
+              onSelect: () => remove(row),
+            },
+          );
+        }
+        if (row.whitelist_entry_id !== null && row.whitelist_entry_id !== undefined) {
+          items.push({
+            key: "remove-allowlist",
+            label: "Remove from allowlist",
+            danger: true,
+            confirm: {
+              title: `Remove ${row.username} from the allowlist?`,
+              description: `${row.username} will not be able to sign in again. An open session stays valid until logout.`,
+              okText: "Remove",
+              cancelText: "Cancel",
+            },
+            onSelect: () => removeAllowlist(row),
+          });
+        }
+        if (items.length === 0) return null;
+        return <RowActionsMenu label={`Actions for ${row.username}`} items={items} />;
+      },
     },
   ];
 
@@ -427,13 +482,14 @@ export function UsersPanel() {
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {rows.length}
         </span>
-        <Button
-          type="primary"
-          className="ml-auto"
-          onClick={() => setCreateOpen(true)}
-        >
-          + Create local user
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button onClick={() => { setLdapUsername(""); setAllowOpen(true); }}>
+            + Allow LDAP user
+          </Button>
+          <Button type="primary" onClick={() => setCreateOpen(true)}>
+            + Create local user
+          </Button>
+        </div>
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<UserRow>
@@ -518,6 +574,38 @@ export function UsersPanel() {
               options={teams.map((team) => ({ value: team.id, label: team.name }))}
               onChange={(value) => setTeamIds(Array.isArray(value) ? value : [])}
               style={{ width: "100%" }}
+            />
+          </label>
+        </form>
+      </Modal>
+      <Modal
+        title="Allow LDAP user"
+        open={allowOpen}
+        okText="Allow user"
+        cancelText="Cancel"
+        confirmLoading={allowSaving}
+        onCancel={() => {
+          if (!allowSaving) setAllowOpen(false);
+        }}
+        onOk={() => void allowLdapUser()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void allowLdapUser();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            LDAP username
+            <Input
+              aria-label="LDAP username"
+              placeholder="LDAP username"
+              maxLength={255}
+              autoFocus
+              value={ldapUsername}
+              onChange={(event) => setLdapUsername(event.target.value)}
             />
           </label>
         </form>
@@ -1009,6 +1097,8 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [permissionTab, setPermissionTab] = useState<PermissionGroupKey>("tasks");
+  const [createPermissionTab, setCreatePermissionTab] = useState<PermissionGroupKey>("tasks");
   const [savedRoles, setSavedRoles] = useState<Record<number, string[]>>(() => {
     const cached = getQueryCache<RoleRow[]>("admin:roles");
     return cached
@@ -1042,6 +1132,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   function openCreateRole() {
     setName("");
     setPicked(["task.view"]);
+    setCreatePermissionTab("tasks");
     setCreateOpen(true);
   }
 
@@ -1124,37 +1215,25 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       title: "Permissions",
       key: "permissions",
       render: (_value, row) => (
-        <div className="grid gap-2 md:grid-cols-3">
-          {PERMISSION_GROUPS.map((group) => (
-            <div
-              key={group.label}
-              className="rounded-md border border-border/70 bg-surface-2/40 px-2.5 py-2"
+        <div className="flex flex-col gap-1.5">
+          {permissionGroup(permissionTab).permissions.map(([key, label]) => (
+            <Checkbox
+              key={key}
+              checked={row.permissions.includes(key)}
+              disabled={!canManage}
+              onChange={(event) => {
+                const next = event.target.checked
+                  ? Array.from(new Set([...row.permissions, key]))
+                  : row.permissions.filter((item) => item !== key);
+                setRoles((current) =>
+                  current.map((item) =>
+                    item.id === row.id ? { ...item, permissions: next } : item,
+                  ),
+                );
+              }}
             >
-              <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-fg-muted">
-                {group.label}
-              </div>
-              <div className="flex flex-col gap-1">
-                {group.permissions.map(([key, label]) => (
-                  <Checkbox
-                    key={key}
-                    checked={row.permissions.includes(key)}
-                    disabled={!canManage}
-                    onChange={(event) => {
-                      const next = event.target.checked
-                        ? Array.from(new Set([...row.permissions, key]))
-                        : row.permissions.filter((item) => item !== key);
-                      setRoles((current) =>
-                        current.map((item) =>
-                          item.id === row.id ? { ...item, permissions: next } : item,
-                        ),
-                      );
-                    }}
-                  >
-                    <span className="text-xs">{label}</span>
-                  </Checkbox>
-                ))}
-              </div>
-            </div>
+              <span className="text-xs">{label}</span>
+            </Checkbox>
           ))}
         </div>
       ),
@@ -1229,6 +1308,22 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           </Button>
         ) : null}
       </div>
+      <Tabs
+        activeKey={permissionTab}
+        onChange={(key) => setPermissionTab(key as PermissionGroupKey)}
+        className="mb-3"
+        items={PERMISSION_GROUPS.map((group) => ({
+          key: group.key,
+          label: (
+            <span>
+              {group.label}
+              <span aria-hidden="true" className="ml-1 text-xs text-fg-muted">
+                ({group.permissions.length})
+              </span>
+            </span>
+          ),
+        }))}
+      />
       <div className="overflow-x-auto rounded-lg border border-border">
         <Table<RoleRow>
           rowKey="id"
@@ -1281,16 +1376,21 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           </label>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1 text-xs text-fg-secondary">Permissions</legend>
-            <div className="grid gap-2 sm:grid-cols-3">
-              {PERMISSION_GROUPS.map((group) => (
-                <div
-                  key={group.label}
-                  className="rounded-md border border-border/70 bg-surface-2/40 px-2.5 py-2"
-                >
-                  <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-fg-muted">
+            <Tabs
+              activeKey={createPermissionTab}
+              onChange={(key) => setCreatePermissionTab(key as PermissionGroupKey)}
+              items={PERMISSION_GROUPS.map((group) => ({
+                key: group.key,
+                label: (
+                  <span>
                     {group.label}
-                  </div>
-                  <div className="flex flex-col gap-1">
+                    <span aria-hidden="true" className="ml-1 text-xs text-fg-muted">
+                      ({group.permissions.length})
+                    </span>
+                  </span>
+                ),
+                children: (
+                  <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-surface-2/40 p-2.5">
                     {group.permissions.map(([key, label]) => (
                       <Checkbox
                         key={key}
@@ -1307,9 +1407,9 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                       </Checkbox>
                     ))}
                   </div>
-                </div>
-              ))}
-            </div>
+                ),
+              }))}
+            />
           </fieldset>
         </form>
       </Modal>

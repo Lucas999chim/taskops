@@ -1,6 +1,7 @@
 """Machine identity for external systems.
 
-A service account is not a user and not an RBAC role. The raw client secret
+A service account is a machine identity, not a human user. Its task grants
+are evaluated with the live Service Account system role. The raw client secret
 and the raw access token are never stored. Disabling the account is the
 switch that rejects new exchanges and already issued tokens. Revoking a
 secret stops new exchanges of that secret and revokes every token already

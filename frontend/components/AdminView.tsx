@@ -19,18 +19,20 @@ import { useSession } from "@/components/SessionGate";
 import {
   App,
   Button,
+  Checkbox,
   Input,
   Modal,
   Popconfirm,
   RowActionsMenu,
-  Select,
   Switch,
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
+import { taskAccessBadge } from "@/lib/adminAccess";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { clampPage, pageSlice } from "@/lib/pagination";
@@ -81,6 +83,8 @@ const ADMIN_TAB_KEYS = [
 
 const ADMIN_TAB_ALIASES = {
   ldap: "users",
+  allowlist: "users",
+  "ldap-allowlist": "users",
   branding: "appearance",
 } as const satisfies Record<string, (typeof ADMIN_TAB_KEYS)[number]>;
 
@@ -124,17 +128,12 @@ export function AdminView() {
             key: "users",
             label: "Users",
             children: (
-              <div className="flex flex-col gap-4">
-                <Section
-                  title="Users directory"
-                  description="Login timestamps are shown in Macau time."
-                >
-                  <UsersPanel />
-                </Section>
-                <Section title="LDAP Allowlist">
-                  <LoginWhitelist />
-                </Section>
-              </div>
+              <Section
+                title="Users directory"
+                description="Local accounts, LDAP identities, and pending LDAP allowlist entries. Login timestamps are shown in Macau time."
+              >
+                <UsersPanel />
+              </Section>
             ),
           },
           {
@@ -226,223 +225,6 @@ export function AdminView() {
   );
 }
 
-type WhitelistRow = { id: number; username: string };
-
-function LoginWhitelist() {
-  const { message } = App.useApp();
-  const [rows, setRows] = useState<WhitelistRow[]>(
-    () => getQueryCache<WhitelistRow[]>("admin:login-whitelist") ?? [],
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(
-    () => getQueryCache<WhitelistRow[]>("admin:login-whitelist") === undefined,
-  );
-  const [addOpen, setAddOpen] = useState(false);
-  const [username, setUsername] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [query, setQuery] = useState("");
-
-  const load = useCallback(async () => {
-    const epoch = getQueryCacheEpoch();
-    if (getQueryCache("admin:login-whitelist") === undefined) setLoading(true);
-    setError(null);
-    try {
-      const response = await apiFetch("/login-whitelist");
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok || !Array.isArray(body)) {
-        invalidateQueryCacheForStatus("admin:login-whitelist", response.status);
-        setRows([]);
-        setError(explain(body, response.status));
-        return;
-      }
-      const next = body.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const record = item as Record<string, unknown>;
-        if (typeof record.id !== "number" || typeof record.username !== "string") return [];
-        return [{ id: record.id, username: record.username }];
-      });
-      setQueryCache("admin:login-whitelist", next, { epoch });
-      setRows(next);
-    } catch (cause: unknown) {
-      setRows([]);
-      setError(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
-
-  async function addUser() {
-    const value = username.trim();
-    if (!value) {
-      message.error("Enter an LDAP username");
-      return;
-    }
-    setSaving(true);
-    try {
-      const response = await apiFetch("/login-whitelist", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: value }),
-      });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(
-          response.status === 409 ? "This username is already on the whitelist" : explain(body, response.status),
-        );
-        return;
-      }
-      setUsername("");
-      setAddOpen(false);
-      message.success("User added to the whitelist");
-      await load();
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function removeUser(id: number) {
-    try {
-      const response = await apiFetch(`/login-whitelist/${id}`, { method: "DELETE" });
-      if (!response.ok && response.status !== 204) {
-        const body: unknown = await response.json().catch(() => null);
-        message.error(explain(body, response.status));
-        return;
-      }
-      message.success("User removed");
-      await load();
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    }
-  }
-
-  const whitelistColumns: TableColumnsType<WhitelistRow> = [
-    { title: "Username", dataIndex: "username" },
-    {
-      title: "Actions",
-      key: "actions",
-      width: 72,
-      align: "right",
-      className: "px-3",
-      render: (_value: unknown, row) => (
-        <RowActionsMenu
-          label={`Actions for ${row.username}`}
-          items={[
-            {
-              key: "remove",
-              label: "Remove",
-              danger: true,
-              confirm: {
-                title: `Remove ${row.username} from the whitelist`,
-                description: `${row.username} will not be able to sign in again. An open session stays valid until logout.`,
-                okText: "Remove",
-                cancelText: "Cancel",
-              },
-              onSelect: () => removeUser(row.id),
-            },
-          ]}
-        />
-      ),
-    },
-  ];
-
-  const { filtered, visible, page, setPage } = usePagedRows(
-    rows,
-    query,
-    (row, needle) => row.username.toLowerCase().includes(needle),
-  );
-
-  return (
-    <div className="p-4">
-      {error ? (
-        <Typography.Paragraph type="danger" className="mb-3">
-          {error}
-        </Typography.Paragraph>
-      ) : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <ListSearch label="Search whitelist" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {filtered.length} of {rows.length}
-        </span>
-        <Button
-          type="primary"
-          className="ml-auto"
-          onClick={() => {
-            setUsername("");
-            setAddOpen(true);
-          }}
-        >
-          + Add user
-        </Button>
-      </div>
-      <div className="overflow-hidden rounded-lg border border-border">
-        <Table<WhitelistRow>
-          size="middle"
-          rowKey="id"
-          columns={whitelistColumns}
-          dataSource={visible}
-          loading={loading}
-          pagination={false}
-          locale={{
-            emptyText: query.trim()
-              ? "No allowlist entries match this search"
-              : "No allowlisted LDAP users yet. Pre-provisioned team/ACL members can still sign in.",
-          }}
-        />
-        <ListPager
-          page={page}
-          total={filtered.length}
-          pageSize={LIST_PAGE_SIZE}
-          disabled={false}
-          onChange={setPage}
-        />
-      </div>
-      <Modal
-        title="Add LDAP user"
-        open={addOpen}
-        okText="Add user"
-        cancelText="Cancel"
-        confirmLoading={saving}
-        onCancel={() => {
-          if (saving) return;
-          setAddOpen(false);
-          setUsername("");
-        }}
-        onOk={() => void addUser()}
-        destroyOnHidden
-      >
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void addUser();
-          }}
-        >
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            LDAP username
-            <Input
-              aria-label="LDAP username"
-              placeholder="LDAP username"
-              maxLength={255}
-              autoFocus
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-            />
-          </label>
-        </form>
-      </Modal>
-    </div>
-  );
-}
-
 type PublishedTask = { id: number; name: string };
 type ServiceSecret = { id: number; created_at: string; revoked_at: string | null };
 type ServiceTask = { id: number; name: string };
@@ -454,7 +236,81 @@ type ServiceAccountRow = {
   tasks: ServiceTask[];
   secrets: ServiceSecret[];
 };
-type RevealedSecret = { clientId: string; clientSecret: string; account: string };
+type RevealedSecret = { clientSecret: string; account: string };
+
+function TaskAccessPicker({
+  tasks,
+  value,
+  onChange,
+}: {
+  tasks: PublishedTask[];
+  value: number[];
+  onChange: (next: number[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return tasks;
+    return tasks.filter((task) => task.name.toLowerCase().includes(needle));
+  }, [query, tasks]);
+
+  function toggle(id: number, checked: boolean) {
+    if (checked) {
+      onChange(value.includes(id) ? value : [...value, id]);
+    } else {
+      onChange(value.filter((item) => item !== id));
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Input
+        aria-label="Search tasks"
+        placeholder="Search tasks"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+        <span className="tabular-nums">{value.length} selected</span>
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            type="text"
+            size="small"
+            onClick={() => onChange(Array.from(new Set([...value, ...tasks.map((task) => task.id)])))}
+          >
+            Select all
+          </Button>
+          <Button type="text" size="small" onClick={() => onChange([])}>
+            Clear
+          </Button>
+        </div>
+      </div>
+      <div
+        data-testid="task-access-list"
+        className="h-64 overflow-y-auto rounded-md border border-border bg-surface p-2"
+      >
+        {filtered.length === 0 ? (
+          <div className="px-1 py-8 text-center text-xs text-fg-muted">
+            No tasks match this search
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {filtered.map((task) => (
+              <Checkbox
+                key={task.id}
+                checked={value.includes(task.id)}
+                onChange={(event) => toggle(task.id, event.target.checked)}
+                className="w-full rounded px-1.5 py-1 hover:bg-surface-2"
+              >
+                <span className="min-w-0 flex-1 truncate text-xs">{task.name}</span>
+              </Checkbox>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function ServiceAccounts() {
   const { message, modal } = App.useApp();
@@ -558,6 +414,15 @@ function ServiceAccounts() {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function copyClientId(row: ServiceAccountRow) {
+    const ok = await copyText(row.client_id);
+    if (ok) {
+      message.success("Client ID copied");
+    } else {
+      message.error("Could not copy Client ID");
     }
   }
 
@@ -692,7 +557,7 @@ function ServiceAccounts() {
         message.error(explain(body, response.status));
         return;
       }
-      message.success("Allowed tasks updated");
+      message.success("Tasks access updated");
       setTaskAccount(null);
       await load();
     } finally {
@@ -702,11 +567,46 @@ function ServiceAccounts() {
 
   const columns: TableColumnsType<ServiceAccountRow> = [
     { title: "Name", dataIndex: "name" },
-    { title: "Client ID", dataIndex: "client_id" },
     {
-      title: "Tasks",
+      title: "Client ID",
+      key: "client_id",
+      render: (_value: unknown, row) => (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Tooltip title={row.client_id}>
+            <span className="block max-w-[220px] truncate font-mono text-xs">
+              {row.client_id}
+            </span>
+          </Tooltip>
+          <Button
+            type="text"
+            size="small"
+            className="h-7 w-7 shrink-0 px-0"
+            icon={<Copy />}
+            aria-label={`Copy Client ID for ${row.name}`}
+            title="Copy Client ID"
+            onClick={() => void copyClientId(row)}
+          />
+        </div>
+      ),
+    },
+    {
+      title: "Tasks Access",
       key: "tasks",
-      render: (_value: unknown, row) => (row.tasks.length ? row.tasks.map((task) => task.name).join(", ") : "None"),
+      render: (_value: unknown, row) => (
+        <Tooltip
+          title={
+            row.tasks.length === 0
+              ? "No tasks assigned"
+              : row.tasks.map((task) => task.name).join(", ")
+          }
+        >
+          <span>
+            <Tag color={row.tasks.length > 0 ? "blue" : "default"}>
+              {taskAccessBadge(row.tasks.length)}
+            </Tag>
+          </span>
+        </Tooltip>
+      ),
     },
     {
       title: "Enabled",
@@ -810,6 +710,7 @@ function ServiceAccounts() {
         okText="Create service account"
         cancelText="Cancel"
         confirmLoading={saving}
+        width={560}
         onCancel={() => {
           if (!saving) setCreateOpen(false);
         }}
@@ -834,19 +735,10 @@ function ServiceAccounts() {
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            Allowed tasks
-            <Select<number>
-              aria-label="Tasks"
-              mode="multiple"
-              showSearch
-              placeholder="Tasks"
-              value={dagIds}
-              options={tasks.map((task) => ({ value: task.id, label: task.name }))}
-              onChange={(value) => setDagIds(Array.isArray(value) ? value : [])}
-              style={{ width: "100%" }}
-            />
-          </label>
+          <div className="flex flex-col gap-1 text-xs text-fg-secondary">
+            <span>Tasks access</span>
+            <TaskAccessPicker tasks={tasks} value={dagIds} onChange={setDagIds} />
+          </div>
         </form>
       </Modal>
       <div className="overflow-hidden rounded-lg border border-border">
@@ -872,23 +764,22 @@ function ServiceAccounts() {
         />
       </div>
       <Modal
-        title={taskAccount ? `Allowed tasks for ${taskAccount.name}` : "Allowed tasks"}
+        title={taskAccount ? `Tasks access for ${taskAccount.name}` : "Tasks access"}
         open={taskAccount !== null}
         okText="Save"
         cancelText="Cancel"
         confirmLoading={savingTasks}
+        width={560}
         onCancel={() => {
           if (!savingTasks) setTaskAccount(null);
         }}
         onOk={() => void saveTasks()}
+        destroyOnHidden
       >
-        <Select<number>
-          aria-label="Allowed tasks"
-          mode="multiple"
-          style={{ width: "100%" }}
-          placeholder="Choose published tasks"
+        <TaskAccessPicker
+          key={taskAccount?.id ?? "closed"}
+          tasks={tasks}
           value={taskDraft}
-          options={tasks.map((task) => ({ value: task.id, label: task.name }))}
           onChange={setTaskDraft}
         />
       </Modal>
@@ -990,13 +881,13 @@ function ServiceAccounts() {
 }
 
 function SecretModal({ secret, onClose }: { secret: RevealedSecret; onClose: () => void }) {
-  const [copied, setCopied] = useState<"client" | "secret" | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  async function copy(kind: "client" | "secret", value: string) {
-    const ok = await copyText(value);
+  async function copy() {
+    const ok = await copyText(secret.clientSecret);
     if (!ok) return;
-    setCopied(kind);
-    window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1600);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
   }
 
   return (
@@ -1006,7 +897,7 @@ function SecretModal({ secret, onClose }: { secret: RevealedSecret; onClose: () 
       closable={false}
       keyboard={false}
       mask={{ closable: false }}
-      width={660}
+      width={560}
       footer={
         <Button type="primary" onClick={onClose}>
           I saved it
@@ -1018,20 +909,12 @@ function SecretModal({ secret, onClose }: { secret: RevealedSecret; onClose: () 
           Copy this secret now. It is shown once: after this dialog is closed, it cannot be viewed
           again. Rotating the secret does not restore the previous one.
         </Typography.Paragraph>
-        <div className="flex flex-col gap-2">
-          <SecretRow
-            label="Client ID"
-            value={secret.clientId}
-            copied={copied === "client"}
-            onCopy={() => void copy("client", secret.clientId)}
-          />
-          <SecretRow
-            label="Client secret"
-            value={secret.clientSecret}
-            copied={copied === "secret"}
-            onCopy={() => void copy("secret", secret.clientSecret)}
-          />
-        </div>
+        <SecretRow
+          label="Client secret"
+          value={secret.clientSecret}
+          copied={copied}
+          onCopy={() => void copy()}
+        />
       </div>
     </Modal>
   );
@@ -1116,8 +999,8 @@ function readPublishedTask(item: unknown): PublishedTask[] {
 function readRevealed(body: unknown, account: string): RevealedSecret | null {
   if (!body || typeof body !== "object") return null;
   const record = body as Record<string, unknown>;
-  if (typeof record.client_id !== "string" || typeof record.client_secret !== "string") return null;
-  return { clientId: record.client_id, clientSecret: record.client_secret, account: String(record.name ?? account) };
+  if (typeof record.client_secret !== "string") return null;
+  return { clientSecret: record.client_secret, account: String(record.name ?? account) };
 }
 
 function Section({

@@ -396,11 +396,10 @@ The response keeps run id 1 and moves it back to `queued`. A version that has no
 
 ## Capability-Based RBAC (13 Atomic Permissions)
 
-TaskOps enforces task-level access using 13 atomic permissions grouped into three categories in **Admin → Roles**:
+TaskOps enforces task-level access using 13 atomic permissions grouped into two tabs in **Admin → Roles**:
 
-- **View & Outputs (4)**: `task.view`, `task.download_artifacts`, `task.view_xcom`, `task.view_logs`
-- **Execution & Operations (5)**: `task.trigger`, `task.select_version`, `task.cancel`, `task.clear`, `task.mark_success`
-- **Authoring & Admin (4)**: `task.edit`, `task.publish`, `task.delete`, `task.manage_access`
+- **Tasks (7)**: `task.view` (View tasks & runs), `task.trigger` (Run task), `task.select_version` (Choose run version), `task.edit` (Edit design & settings), `task.publish` (Publish & manage versions), `task.delete` (Delete task), `task.manage_access` (Manage task access)
+- **Runs (6)**: `task.view_logs` (View technical logs), `task.view_xcom` (View XCom outputs), `task.download_artifacts` (Download artifacts), `task.cancel` (Cancel runs), `task.clear` (Clear & rerun nodes), `task.mark_success` (Mark runs / nodes success)
 
 Built-in system role defaults:
 
@@ -408,8 +407,9 @@ Built-in system role defaults:
 - **Runner**: `task.view`, `task.download_artifacts`, `task.trigger`
 - **Operator**: `task.view`, `task.download_artifacts`, `task.view_xcom`, `task.view_logs`, `task.trigger`, `task.cancel`, `task.clear`, `task.mark_success`
 - **Editor**: all permissions above plus `task.select_version`, `task.edit`, `task.publish`
+- **Service Account**: `task.view`, `task.trigger`; API clients evaluate this live role on tasks explicitly granted to them
 
-Global Admins can edit the permission checkboxes on the 4 built-in system roles via `PATCH /roles/{id}` (renaming returns `409` `system role name cannot be changed`; deletion remains `409` `system role is protected`). When a system role differs from its default set, `GET /roles` reports `is_customized: true` alongside `default_permissions`, and the UI displays a **Customized** badge and a **Reset** action calling `POST /roles/{id}/reset` (audited as `role_reset`). Upgrading from the legacy 8-permission model runs once idempotently via `system_settings` (`rbac_atomic_permissions_version = 2`) with no database migration; subsequent restarts and `GET /roles` calls never overwrite admin customizations.
+Global Admins can edit the permission checkboxes on the 5 built-in system roles via `PATCH /roles/{id}` (renaming returns `409` `system role name cannot be changed`; deletion remains `409` `system role is protected`). When a system role differs from its default set, `GET /roles` reports `is_customized: true` alongside `default_permissions`, and the UI displays a **Customized** badge and a **Reset** action calling `POST /roles/{id}/reset` (audited as `role_reset`). Upgrading from the legacy 8-permission model and adding the Service Account role each run once idempotently via `system_settings` markers (`rbac_atomic_permissions_version = 2`, `rbac_service_account_role_version = 1`) with no database migration; subsequent restarts and `GET /roles` calls never overwrite admin customizations.
 
 ## Operators
 
