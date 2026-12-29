@@ -1,11 +1,26 @@
 import {
   expect,
   request as playwrightRequest,
-  test,
+  test as base,
   type APIResponse,
   type Locator,
   type Page,
 } from "@playwright/test";
+
+const test = base.extend<{ trackCleanup: (url: string) => void }>({
+  // Every spec shares one Postgres database. Track fixtures created through the
+  // API and remove them after each test so global variables cannot leak into
+  // other specs that assert exact visible-variable counts.
+  trackCleanup: async ({ page }, provide) => {
+    const urls: string[] = [];
+    await provide((url) => {
+      urls.push(url);
+    });
+    for (const url of urls.reverse()) {
+      await page.request.delete(url).catch(() => undefined);
+    }
+  },
+});
 
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
@@ -18,12 +33,12 @@ async function signIn(page: Page, username = ADMIN_USERNAME, password = ADMIN_PA
   await expect(page).not.toHaveURL(/\/login/);
 }
 
-async function json(response: APIResponse) {
+async function json<T = unknown>(response: APIResponse): Promise<T> {
   expect(
     response.ok(),
     `${response.url()} ${response.status()} ${await response.text()}`,
   ).toBeTruthy();
-  return response.status() === 204 ? null : response.json();
+  return (response.status() === 204 ? null : await response.json()) as T;
 }
 
 async function openMenu(row: Locator, label: string) {
@@ -195,6 +210,7 @@ test("table headers, dashboard metrics and group titles use sentence case while 
 
 test("all nine tables expose a single overflow menu trigger and the expected actions", async ({
   page,
+  trackCleanup,
 }) => {
   test.setTimeout(120_000);
   await signIn(page);
@@ -208,34 +224,42 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   const connectionName = `e2e-menu-source-${suffix}`;
   const variableKey = `E2E_MENU_VAR_${suffix.replace(/[^0-9A-Za-z]/g, "_")}`;
 
-  await json(
+  const user = await json<{ id: number }>(
     await page.request.post("/api/local-users", {
       data: { username, password: "secret123", is_global_admin: false },
     }),
   );
-  const seededTeam = (await json(
+  trackCleanup(`/api/local-users/${user.id}`);
+  const seededTeam = await json<{ id: number }>(
     await page.request.post("/api/teams", { data: { name: teamName } }),
-  )) as { id: number };
+  );
+  trackCleanup(`/api/teams/${seededTeam.id}`);
   await json(
     await page.request.post(`/api/teams/${seededTeam.id}/members`, {
       data: { username },
     }),
   );
-  await json(await page.request.post("/api/folders", { data: { name: folderName } }));
-  await json(
+  const folder = await json<{ id: number }>(
+    await page.request.post("/api/folders", { data: { name: folderName } }),
+  );
+  trackCleanup(`/api/folders/${folder.id}`);
+  const role = await json<{ id: number }>(
     await page.request.post("/api/roles", {
       data: { name: roleName, permissions: ["task.view"] },
     }),
   );
-  await json(
+  trackCleanup(`/api/roles/${role.id}`);
+  const client = await json<{ id: number }>(
     await page.request.post("/api/service-accounts", {
       data: { name: clientName, dag_ids: [] },
     }),
   );
-  await json(
+  trackCleanup(`/api/service-accounts/${client.id}`);
+  const whitelist = await json<{ id: number }>(
     await page.request.post("/api/login-whitelist", { data: { username: ldapUser } }),
   );
-  await json(
+  trackCleanup(`/api/login-whitelist/${whitelist.id}`);
+  const connection = await json<{ id: number }>(
     await page.request.post("/api/data-sources", {
       data: {
         name: connectionName,
@@ -246,7 +270,8 @@ test("all nine tables expose a single overflow menu trigger and the expected act
       },
     }),
   );
-  await json(
+  trackCleanup(`/api/data-sources/${connection.id}`);
+  const variable = await json<{ id: number }>(
     await page.request.post("/api/variables", {
       data: {
         key: variableKey,
@@ -257,6 +282,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
       },
     }),
   );
+  trackCleanup(`/api/variables/${variable.id}`);
 
   // 1. Admin -> Users
   await page.goto("/admin?tab=users");
@@ -372,22 +398,27 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await page.keyboard.press("Escape");
 });
 
-test("switches keep aria-labels and drop redundant On/Off and role wording", async ({ page }) => {
+test("switches keep aria-labels and drop redundant On/Off and role wording", async ({
+  page,
+  trackCleanup,
+}) => {
   test.setTimeout(90_000);
   await signIn(page);
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const username = `e2e-switch-${suffix}`;
   const clientName = `E2E switch client ${suffix}`;
-  await json(
+  const user = await json<{ id: number }>(
     await page.request.post("/api/local-users", {
       data: { username, password: "secret123", is_global_admin: false },
     }),
   );
-  await json(
+  trackCleanup(`/api/local-users/${user.id}`);
+  const client = await json<{ id: number }>(
     await page.request.post("/api/service-accounts", {
       data: { name: clientName, dag_ids: [] },
     }),
   );
+  trackCleanup(`/api/service-accounts/${client.id}`);
 
   await page.goto("/admin?tab=users");
   await page.getByLabel("Search users").fill(username);
@@ -445,6 +476,7 @@ test("switches keep aria-labels and drop redundant On/Off and role wording", asy
 
 test("row action menus are portaled, unclipped on the last row and readable in both themes", async ({
   page,
+  trackCleanup,
 }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1100, height: 620 });
@@ -452,7 +484,7 @@ test("row action menus are portaled, unclipped on the last row and readable in b
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const prefix = `E2E_PORTAL_${stamp.replace(/[^0-9A-Za-z]/g, "_")}`;
   for (let index = 1; index <= 8; index += 1) {
-    await json(
+    const variable = await json<{ id: number }>(
       await page.request.post("/api/variables", {
         data: {
           key: `${prefix}_${index}`,
@@ -463,6 +495,7 @@ test("row action menus are portaled, unclipped on the last row and readable in b
         },
       }),
     );
+    trackCleanup(`/api/variables/${variable.id}`);
   }
 
   await page.goto("/variables");
@@ -552,6 +585,7 @@ test("row action menus are portaled, unclipped on the last row and readable in b
 
 test("row menu CRUD flows keep working for users, teams, roles and the allowlist", async ({
   page,
+  trackCleanup,
 }) => {
   test.setTimeout(150_000);
   await signIn(page);
@@ -562,20 +596,26 @@ test("row menu CRUD flows keep working for users, teams, roles and the allowlist
   const roleName = `E2E crud role ${suffix}`;
   const ldapUser = `e2e-crud-ldap-${suffix}`;
 
-  await json(
+  const user = await json<{ id: number }>(
     await page.request.post("/api/local-users", {
       data: { username, password: "secret123", is_global_admin: false },
     }),
   );
-  await json(await page.request.post("/api/teams", { data: { name: teamName } }));
-  await json(
+  trackCleanup(`/api/local-users/${user.id}`);
+  const team = await json<{ id: number }>(
+    await page.request.post("/api/teams", { data: { name: teamName } }),
+  );
+  trackCleanup(`/api/teams/${team.id}`);
+  const role = await json<{ id: number }>(
     await page.request.post("/api/roles", {
       data: { name: roleName, permissions: ["task.view"] },
     }),
   );
-  await json(
+  trackCleanup(`/api/roles/${role.id}`);
+  const whitelist = await json<{ id: number }>(
     await page.request.post("/api/login-whitelist", { data: { username: ldapUser } }),
   );
+  trackCleanup(`/api/login-whitelist/${whitelist.id}`);
 
   // Users: Reset password through the menu, verify the new password works, then Delete.
   await page.goto("/admin?tab=users");
@@ -666,6 +706,7 @@ test("row menu CRUD flows keep working for users, teams, roles and the allowlist
 
 test("row menu CRUD flows keep working for API clients, connections and audit entries", async ({
   page,
+  trackCleanup,
 }) => {
   test.setTimeout(150_000);
   await signIn(page);
@@ -674,12 +715,13 @@ test("row menu CRUD flows keep working for API clients, connections and audit en
   const connectionName = `e2e-crud-source-${suffix}`;
   const variableKey = `E2E_CRUD_AUDIT_${suffix.replace(/[^0-9A-Za-z]/g, "_")}`;
 
-  await json(
+  const client = await json<{ id: number }>(
     await page.request.post("/api/service-accounts", {
       data: { name: clientName, dag_ids: [] },
     }),
   );
-  await json(
+  trackCleanup(`/api/service-accounts/${client.id}`);
+  const connection = await json<{ id: number }>(
     await page.request.post("/api/data-sources", {
       data: {
         name: connectionName,
@@ -690,7 +732,8 @@ test("row menu CRUD flows keep working for API clients, connections and audit en
       },
     }),
   );
-  await json(
+  trackCleanup(`/api/data-sources/${connection.id}`);
+  const variable = await json<{ id: number }>(
     await page.request.post("/api/variables", {
       data: {
         key: variableKey,
@@ -701,6 +744,7 @@ test("row menu CRUD flows keep working for API clients, connections and audit en
       },
     }),
   );
+  trackCleanup(`/api/variables/${variable.id}`);
 
   // API client: Manage secrets opens from the menu; Delete uses the controlled modal.
   await page.goto("/admin?tab=api");
@@ -756,12 +800,16 @@ test("row menu CRUD flows keep working for API clients, connections and audit en
   await expect(deleteAuditDialog).toContainText("This cannot be undone");
   await deleteAuditDialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(deleteAuditDialog).toHaveCount(0);
+  // Refresh after the delete commits so the shared API cannot serve the
+  // pre-delete page from the automatic reload.
+  await page.getByRole("button", { name: "Refresh" }).click();
   await expect(auditRow).toHaveCount(0, { timeout: 15_000 });
 });
 
 test("rows without available actions do not render an empty overflow trigger", async ({
   page,
   browser,
+  trackCleanup,
 }) => {
   test.setTimeout(120_000);
   await signIn(page);
@@ -771,20 +819,22 @@ test("rows without available actions do not render an empty overflow trigger", a
   const globalKey = `E2E_RO_GLOBAL_${suffix.replace(/[^0-9A-Za-z]/g, "_")}`;
   const teamKey = `E2E_RO_TEAM_${suffix.replace(/[^0-9A-Za-z]/g, "_")}`;
 
-  await json(
+  const team = await json<{ id: number }>(
+    await page.request.post("/api/teams", { data: { name: teamName } }),
+  );
+  trackCleanup(`/api/teams/${team.id}`);
+  const user = await json<{ id: number }>(
     await page.request.post("/api/local-users", {
       data: { username: teamAdmin, password: "secret123", is_global_admin: false },
     }),
   );
-  const team = (await json(
-    await page.request.post("/api/teams", { data: { name: teamName } }),
-  )) as { id: number };
+  trackCleanup(`/api/local-users/${user.id}`);
   await json(
     await page.request.post(`/api/teams/${team.id}/members`, {
       data: { username: teamAdmin, is_team_admin: true },
     }),
   );
-  await json(
+  const globalVariable = await json<{ id: number }>(
     await page.request.post("/api/variables", {
       data: {
         key: globalKey,
@@ -795,7 +845,8 @@ test("rows without available actions do not render an empty overflow trigger", a
       },
     }),
   );
-  await json(
+  trackCleanup(`/api/variables/${globalVariable.id}`);
+  const teamVariable = await json<{ id: number }>(
     await page.request.post("/api/variables", {
       data: {
         key: teamKey,
@@ -806,6 +857,7 @@ test("rows without available actions do not render an empty overflow trigger", a
       },
     }),
   );
+  trackCleanup(`/api/variables/${teamVariable.id}`);
 
   const context = await browser.newContext({
     baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:43123",
