@@ -16,8 +16,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     require,
 )
+from app.config import get_settings
 from app.database import get_db
+from app.models.access import LocalUser
+from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
+from app.models.user_identity import UserIdentity
 from app.schemas import LoginWhitelistCreate
 from app.services.audit_log import (
     LOGIN_WHITELIST_ADDED,
@@ -46,6 +50,28 @@ def create_login_whitelist_entry(
     session: Session = Depends(get_db),
 ) -> dict:
     actor = require(request, "manage_roles")
+    local_user = session.scalar(
+        select(LocalUser.id).where(LocalUser.username == body.username)
+    )
+    local_admin = session.scalar(
+        select(LocalAdmin.id).where(LocalAdmin.username == body.username)
+    )
+    local_identity = session.scalar(
+        select(UserIdentity.id).where(
+            UserIdentity.username == body.username,
+            UserIdentity.auth_source == "local",
+        )
+    )
+    if (
+        body.username == get_settings().local_admin_username
+        or local_user is not None
+        or local_admin is not None
+        or local_identity is not None
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="username is already used by a local account",
+        )
     row = LoginWhitelistEntry(username=body.username)
     session.add(row)
     try:

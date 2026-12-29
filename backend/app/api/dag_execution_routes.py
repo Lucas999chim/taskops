@@ -35,6 +35,7 @@ from app.services.access import (
     can_view_technical_logs,
     require_task_perm,
     require_visible_task_perm,
+    service_account_permissions,
 )
 from app.services.service_accounts import has_service_task_grant
 from app.services.system_settings import scheduler_maintenance
@@ -75,7 +76,7 @@ def get_input_schema(
             raise HTTPException(status_code=403, detail="forbidden")
         if dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
-        _require_service_task(session, actor, dag_id)
+        _require_service_task(session, actor, dag_id, "task.view")
     else:
         require_visible_task_perm(session, actor, dag_id, "task.view")
     try:
@@ -187,6 +188,8 @@ def trigger_dag_route(
     if actor.service_account_id is not None:
         if payload.dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
+        if "task.trigger" not in service_account_permissions(session):
+            raise HTTPException(status_code=403, detail="forbidden")
         target = session.get(Dag, dag_id)
         if (
             target is not None
@@ -197,7 +200,7 @@ def trigger_dag_route(
             # ("Task is disabled.") with a trigger_rejected audit, not a 403.
             pass
         else:
-            _require_service_task(session, actor, dag_id)
+            _require_service_task(session, actor, dag_id, "task.trigger")
         # The request session must not hold a read lock across the trigger write.
         session.rollback()
     else:

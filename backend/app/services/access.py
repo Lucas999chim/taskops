@@ -111,8 +111,14 @@ EditorPermissions: frozenset[str] = frozenset(
         "task.publish",
     }
 )
+ServiceAccountPermissions: frozenset[str] = frozenset(
+    {
+        "task.view",
+        "task.trigger",
+    }
+)
 
-# Default permission sets for the four protected system roles. Global Admins
+# Default permission sets for the five protected system roles. Global Admins
 # may customize permissions on these roles in Admin -> Roles; Reset restores
 # the defaults defined here.
 SYSTEM_ROLES: dict[str, frozenset[str]] = {
@@ -120,12 +126,22 @@ SYSTEM_ROLES: dict[str, frozenset[str]] = {
     "Runner": RunnerPermissions,
     "Operator": OperatorPermissions,
     "Editor": EditorPermissions,
+    "Service Account": ServiceAccountPermissions,
 }
-SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
+SYSTEM_ROLE_ORDER = (
+    "Viewer",
+    "Runner",
+    "Operator",
+    "Editor",
+    "Service Account",
+)
+LEGACY_SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
 
-# Zero-migration one-time upgrade marker stored in ``system_settings``.
+# Zero-migration one-time upgrade markers stored in ``system_settings``.
 RBAC_ATOMIC_PERMISSIONS_VERSION_KEY = "rbac_atomic_permissions_version"
 RBAC_ATOMIC_PERMISSIONS_VERSION = 2
+RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY = "rbac_service_account_role_version"
+RBAC_SERVICE_ACCOUNT_ROLE_VERSION = 1
 
 _CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
     "task.view": ("task.download_artifacts",),
@@ -182,8 +198,8 @@ def is_service_account(actor: Actor) -> bool:
     return actor.service_account_id is not None
 
 
-def _current_rbac_atomic_version(session: Session) -> int:
-    raw = get_setting(session, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY, 0)
+def _current_setting_version(session: Session, key: str) -> int:
+    raw = get_setting(session, key, 0)
     if isinstance(raw, bool):
         return 0
     if isinstance(raw, int):
@@ -191,6 +207,10 @@ def _current_rbac_atomic_version(session: Session) -> int:
     if isinstance(raw, str) and raw.strip().isdigit():
         return int(raw.strip())
     return 0
+
+
+def _current_rbac_atomic_version(session: Session) -> int:
+    return _current_setting_version(session, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY)
 
 
 def _backfill_custom_role_permissions(permissions: Iterable[str]) -> list[str]:
@@ -209,11 +229,13 @@ def is_system_role_customized(role: RbacRole) -> bool:
 
 
 def ensure_system_roles(session: Session) -> None:
-    """Seed missing system roles and run the one-time 8 -> 13 permission upgrade.
+    """Seed missing system roles and run the one-time permission upgrades.
 
-    After ``rbac_atomic_permissions_version`` reaches ``2``, existing system
-    role permissions are never overwritten, so Global Admin customizations
-    persist across restarts and ``GET /roles`` calls.
+    After ``rbac_atomic_permissions_version`` reaches ``2``, existing human
+    system role permissions are never overwritten, so Global Admin
+    customizations persist across restarts and ``GET /roles`` calls. The
+    Service Account role is added by a separate one-time marker so its default
+    backfill cannot touch the other four system roles.
     """
     existing = {
         row.name: row
@@ -236,8 +258,9 @@ def ensure_system_roles(session: Session) -> None:
 
     if _current_rbac_atomic_version(session) < RBAC_ATOMIC_PERMISSIONS_VERSION:
         # One-time idempotent upgrade from the 8-permission model to 13 atomic
-        # permissions without any Alembic migration.
-        for name in SYSTEM_ROLE_ORDER:
+        # permissions without any Alembic migration. Only the four legacy
+        # human system roles are backfilled here.
+        for name in LEGACY_SYSTEM_ROLE_ORDER:
             wanted = sorted(SYSTEM_ROLES[name])
             row = existing[name]
             if sorted(perm for perm in (row.permissions or []) if perm in ALL_PERMISSIONS) != wanted:
@@ -266,12 +289,38 @@ def ensure_system_roles(session: Session) -> None:
         )
         changed = True
 
+    if (
+        _current_setting_version(session, RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY)
+        < RBAC_SERVICE_ACCOUNT_ROLE_VERSION
+    ):
+        # One-time Service Account default backfill. Never touches the four
+        # human system roles and never reruns after the marker is persisted.
+        service_role = existing["Service Account"]
+        wanted = sorted(ServiceAccountPermissions)
+        current = sorted(
+            perm
+            for perm in (service_role.permissions or [])
+            if perm in ALL_PERMISSIONS
+        )
+        if current != wanted:
+            service_role.permissions = wanted
+            changed = True
+        if not service_role.is_system:
+            service_role.is_system = True
+            changed = True
+        set_setting(
+            session,
+            RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY,
+            RBAC_SERVICE_ACCOUNT_ROLE_VERSION,
+        )
+        changed = True
+
     if changed:
         session.flush()
 
 
 def bootstrap_rbac() -> None:
-    """Create the four protected roles once per database."""
+    """Create the five protected system roles once per database."""
     from app.database import get_session_factory
 
     session = get_session_factory()()
@@ -301,6 +350,11 @@ def system_role(session: Session, name: str) -> RbacRole:
     if row is None:  # pragma: no cover - ensure_system_roles guarantees it
         raise AccessInputError(f"system role {name} is missing")
     return row
+
+
+def service_account_permissions(session: Session) -> frozenset[str]:
+    """Live permission set of the Service Account system role."""
+    return role_permission_set(system_role(session, "Service Account"))
 
 
 def subject_team_ids(session: Session, username: str) -> list[int]:
@@ -359,15 +413,18 @@ def task_permissions_many(
     if is_global_admin(actor):
         return {dag.id: ALL_PERMISSIONS for dag in tasks}
     if is_service_account(actor):
-        # Service accounts are rejected by the list endpoints; keeping the
-        # published-grant check per task preserves the single-task semantics.
+        # Service accounts receive the live Service Account system role
+        # permissions only on published tasks explicitly granted to them.
         from app.services.service_accounts import granted_published_task
 
         if actor.service_account_id is None:
             return {dag.id: frozenset() for dag in tasks}
+        permissions = service_account_permissions(session)
+        if not permissions:
+            return {dag.id: frozenset() for dag in tasks}
         return {
             dag.id: (
-                frozenset({"task.view", "task.trigger"})
+                permissions
                 if granted_published_task(session, actor.service_account_id, dag.id)
                 else frozenset()
             )
@@ -511,6 +568,8 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
         from app.models.service_account import ServiceAccountGrant
 
         if actor.service_account_id is None:
+            return set()
+        if "task.view" not in service_account_permissions(session):
             return set()
         query = (
             select(ServiceAccountGrant.dag_id)
@@ -702,14 +761,13 @@ def can_select_run_version(
     """True when the actor may run a published version other than active.
 
     Runners, operators, viewers, custom roles without ``task.select_version``,
-    and service accounts are locked to the active version. Global admins,
-    legacy developers, and holders of an effective ``task.select_version`` on
-    this task may pick any published non-archived version.
-    ``actor is None`` is the scheduler/system path, which always uses active.
+    and service accounts without that permission are locked to the active
+    version. Global admins, legacy developers, and holders of an effective
+    ``task.select_version`` on this task may pick any published non-archived
+    version. ``actor is None`` is the scheduler/system path, which always uses
+    active.
     """
     if actor is None:
-        return False
-    if is_service_account(actor):
         return False
     if is_global_admin(actor) or actor.role == "developer":
         return True
@@ -724,14 +782,15 @@ def can_view_technical_logs(
 ) -> bool:
     """True only for global admins or holders of effective ``task.view_logs``.
 
-    Callers without ``task.view_logs`` and service accounts cannot view or
-    download technical logs or internal error details.
+    Callers without ``task.view_logs``, including service accounts using the
+    default Service Account role, cannot view or download technical logs or
+    internal error details.
     """
     if actor is None:
         return False
     if is_global_admin(actor):
         return True
-    if is_service_account(actor) or not actor.username:
+    if not actor.username:
         return False
     dag = session.get(Dag, dag_id)
     if dag is None:
@@ -750,7 +809,7 @@ def can_view_technical_logs_many(
         return {dag_id: False for dag_id in ids}
     if is_global_admin(actor):
         return {dag_id: True for dag_id in ids}
-    if is_service_account(actor) or not actor.username:
+    if not actor.username:
         return {dag_id: False for dag_id in ids}
     dags = []
     for batch in chunks(ids):

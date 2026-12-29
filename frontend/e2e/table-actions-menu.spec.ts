@@ -180,10 +180,10 @@ test("table headers, dashboard metrics and group titles use sentence case while 
   await expectNoUppercaseHeaders("Admin users");
 
   await page.getByRole("tab", { name: "Roles" }).click();
-  for (const title of ["View & Outputs", "Execution & Operations", "Authoring & Admin"]) {
-    const groupTitle = page.getByText(title, { exact: true }).first();
+  for (const title of ["Tasks", "Runs"]) {
+    const groupTitle = page.getByRole("tab", { name: title, exact: true });
     await expect(groupTitle).toBeVisible();
-    expect(await computedTextTransform(groupTitle), `${title} group title`).toBe("none");
+    expect(await computedTextTransform(groupTitle), `${title} permission tab`).toBe("none");
   }
   await expectNoUppercaseHeaders("Admin roles");
 
@@ -346,15 +346,15 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await expectDestructiveItemIsLastAndRed(page, "Delete");
   await page.keyboard.press("Escape");
 
-  // 6. Admin -> LDAP Allowlist
+  // 6. Admin -> Users includes pending LDAP allowlist entries.
   await page.getByRole("tab", { name: "Users" }).click();
-  await page.getByLabel("Search whitelist").fill(ldapUser);
+  await page.getByLabel("Search users").fill(ldapUser);
   const whitelistRow = page.getByRole("row").filter({ hasText: ldapUser });
   await expect(whitelistRow).toBeVisible({ timeout: 20_000 });
   await expectSingleOverflowTrigger(page, whitelistRow, `Actions for ${ldapUser}`);
   await openMenu(whitelistRow, `Actions for ${ldapUser}`);
-  await expectMenuItems(page, ["Remove"]);
-  await expectDestructiveItemIsLastAndRed(page, "Remove");
+  await expectMenuItems(page, ["Remove from allowlist"]);
+  await expectDestructiveItemIsLastAndRed(page, "Remove from allowlist");
   await page.keyboard.press("Escape");
 
   // 7. Admin -> Audit Log (the variable creation above produced an audit entry).
@@ -443,13 +443,13 @@ test("switches keep aria-labels and drop redundant On/Off and role wording", asy
   expect(userRowText).not.toMatch(/\b(On|Off|Standard user)\b/);
   expect(userRowText).not.toContain("Global Admin");
 
-  // Built-in admin keeps the read-only Global Admin tag and no admin switch.
+  // Built-in admin keeps the read-only Built-in tag and no admin switch.
   await page.getByLabel("Search users").fill("admin");
   const builtinRow = page
     .getByRole("row")
     .filter({ has: page.getByRole("cell", { name: "admin", exact: true }) });
   await expect(builtinRow).toBeVisible();
-  await expect(builtinRow).toContainText("Global Admin");
+  await expect(builtinRow).toContainText("Built-in");
   await expect(builtinRow.getByRole("switch", { name: "Global admin for admin" })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "API Clients" }).click();
@@ -688,16 +688,16 @@ test("row menu CRUD flows keep working for users, teams, roles and the allowlist
   await deleteRoleDialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(roleRow).toHaveCount(0, { timeout: 15_000 });
 
-  // LDAP Allowlist: Remove through the menu.
+  // Pending LDAP allowlist entry: Remove through the Users menu.
   await page.getByRole("tab", { name: "Users" }).click();
-  await page.getByLabel("Search whitelist").fill(ldapUser);
+  await page.getByLabel("Search users").fill(ldapUser);
   const whitelistRow = page.getByRole("row").filter({ hasText: ldapUser });
   await expect(whitelistRow).toBeVisible({ timeout: 20_000 });
   await openMenu(whitelistRow, `Actions for ${ldapUser}`);
-  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Remove from allowlist", exact: true }).click();
   const removeDialog = page.getByRole("dialog");
   await expect(
-    removeDialog.getByRole("heading", { name: `Remove ${ldapUser} from the whitelist` }),
+    removeDialog.getByRole("heading", { name: `Remove ${ldapUser} from the allowlist?` }),
   ).toBeVisible();
   await expect(removeDialog).toContainText("will not be able to sign in again");
   await removeDialog.getByRole("button", { name: "Remove", exact: true }).click();

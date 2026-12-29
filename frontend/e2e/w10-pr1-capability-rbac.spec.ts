@@ -137,12 +137,14 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
     }),
   );
 
-  // 1. Admin -> Roles shows all 3 permission groups cleanly with no Delete on system roles.
+  // 1. Admin -> Roles shows the Tasks and Runs permission tabs with no Delete on system roles.
   await page.goto("/admin");
   await page.getByRole("tab", { name: "Roles" }).click();
-  await expect(page.getByText("View & Outputs").first()).toBeVisible();
-  await expect(page.getByText("Execution & Operations").first()).toBeVisible();
-  await expect(page.getByText("Authoring & Admin").first()).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Runs", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toContainText("(7)");
+  await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(6)");
+  await expect(page.getByRole("checkbox", { name: "Run task" }).first()).toBeVisible();
 
   const runnerRow = page
     .getByRole("row")
@@ -165,8 +167,9 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
   }
   await page.getByRole("button", { name: "Light theme" }).click();
 
-  // 2. Global Admin checks "View logs" on Runner and saves.
-  const viewLogsCheckbox = runnerRow.getByRole("checkbox", { name: "View logs" });
+  // 2. Global Admin checks "View technical logs" on Runner and saves.
+  await page.getByRole("tab", { name: "Runs", exact: true }).click();
+  const viewLogsCheckbox = runnerRow.getByRole("checkbox", { name: "View technical logs" });
   await expect(viewLogsCheckbox).toBeEnabled();
   await viewLogsCheckbox.check();
   await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
