@@ -168,7 +168,7 @@ test("run detail log console searches keywords and jumps to errors", async ({ pa
   const { runId } = await createFailedRun(page);
 
   await page.goto(`/runs/${runId}`);
-  await expect(page.locator("[data-status='failed']").first()).toBeVisible({
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed", {
     timeout: 30_000,
   });
   await page.locator(".react-flow__node").filter({ hasText: "work-step" }).click();
@@ -219,7 +219,7 @@ test("run detail log console keeps the last line visible when pinned to the bott
   const { runId } = await createFailedRun(page, longCommand);
 
   await page.goto(`/runs/${runId}`);
-  await expect(page.locator("[data-status='failed']").first()).toBeVisible({
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed", {
     timeout: 30_000,
   });
   await page.locator(".react-flow__node").filter({ hasText: "work-step" }).click();

@@ -229,7 +229,9 @@ test("Mark Success overrides a failed node and finishes the run", async ({ page 
   const runId = (await triggered.json()).id as number;
 
   await page.goto(`/runs/${runId}`);
-  await expect(page.locator("[data-status='failed']").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed", {
+    timeout: 30_000,
+  });
   await page.locator(".react-flow__node").filter({ hasText: "say-hi" }).click();
 
   const mark = page.getByRole("button", { name: "Mark Success" });
@@ -249,7 +251,9 @@ test("Mark Success overrides a failed node and finishes the run", async ({ page 
   await expect(page.getByText("Node status updated to Succeeded.")).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.locator("[data-status='success']").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success", {
+    timeout: 20_000,
+  });
   await expect(dialog).toHaveCount(0);
 
   const detail = await (await page.request.get(`/api/runs/${runId}`)).json();
@@ -284,7 +288,9 @@ test("node Mark Success is state-only and leaves downstream cancelled", async ({
   expect(downstreamBefore.status).toBe("cancelled");
 
   await page.goto(`/runs/${runId}`);
-  await expect(page.locator("[data-status='failed']").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed", {
+    timeout: 30_000,
+  });
   const downstream = page.locator(".react-flow__node").filter({ hasText: "after-fail" });
   await expect(downstream.locator(".operator-node__status")).toContainText(/cancelled/i);
   await page.locator(".react-flow__node").filter({ hasText: "fail-step" }).click();
@@ -375,7 +381,9 @@ test("Mark Run Success marks the run, every node, and the placeholder", async ({
   expect(detail.attempts.some((row: { status: string }) => row.status === "queued")).toBe(false);
 
   await page.reload();
-  await expect(page.locator("[data-status='success']").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success", {
+    timeout: 20_000,
+  });
   await expect(page.getByRole("button", { name: "Mark Run Success" })).toHaveCount(0);
 });
 
@@ -399,7 +407,9 @@ test("Mark Success buttons stay hidden from a Viewer", async ({ page }) => {
   await logOut(page);
   await signIn(page, viewer, "secret123");
   await page.goto(`/runs/${runId}`);
-  await expect(page.locator("[data-status='failed']").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed", {
+    timeout: 30_000,
+  });
   await page.locator(".react-flow__node").filter({ hasText: "say-hi" }).click();
 
   await expect(page.getByRole("button", { name: "Mark Success" })).toHaveCount(0);

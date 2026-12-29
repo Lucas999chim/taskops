@@ -918,7 +918,7 @@ export function RunDetailView({
         tags={
           run ? (
             <Space size={8}>
-              <StatusTag status={run.status} />
+              <StatusTag status={run.status} testId="run-status" />
               {run.node_mode && inProgress && !stopping ? (
                 <Tag color="blue">
                   {`Running ${runningNodes} / ${run.node_max_parallel ?? 0}`}

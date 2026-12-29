@@ -34,7 +34,15 @@ function describe(status: string): { label: string; tone: Tone } {
   return { label: label || "Unknown", tone: "neutral" };
 }
 
-export function StatusTag({ status, className }: { status: string; className?: string }) {
+export function StatusTag({
+  status,
+  className,
+  testId,
+}: {
+  status: string;
+  className?: string;
+  testId?: string;
+}) {
   const { label, tone } = describe(status);
   const colorTone =
     tone === "succeeded" ? "success" : tone === "neutral" ? "queued" : tone;
@@ -47,6 +55,7 @@ export function StatusTag({ status, className }: { status: string; className?: s
   return (
     <span
       data-status={status}
+      data-testid={testId}
       style={style}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-2 py-px text-xs font-medium whitespace-nowrap align-middle",

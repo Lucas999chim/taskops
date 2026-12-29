@@ -163,7 +163,7 @@ test("Trigger Task shows in the designer and Run Detail links parent and child r
   await expect(page.getByTestId("snapshot-triggered-run-link")).toBeVisible();
 
   // Wait until the parent run completes after its short poke interval.
-  await expect(page.locator('[data-status="success"]').first()).toBeVisible({
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success", {
     timeout: 40_000,
   });
 
