@@ -4,10 +4,12 @@ import logging
 from dataclasses import replace
 
 from app.models.dag_version import OPERATORS
+from app.services import artifact_trace
 from app.services.operators.identity import OperatorIdentityError, hand_to_operator
 from app.services.run_files import (
     RunFileError,
     record_changed_run_artifacts,
+    record_run_artifact_producers,
     run_directory,
     snapshot_run_artifacts,
 )
@@ -342,18 +344,30 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
         hand_to_operator(directory)
     except (RunFileError, OperatorIdentityError) as exc:
         return refused(ctx.log_path, ctx.operator, str(exc))
-    before = snapshot_run_artifacts(directory)
+    trace = artifact_trace.begin(directory) if ctx.node_id else None
+    before = None if trace is not None else snapshot_run_artifacts(directory)
     try:
-        return binding.run(replace(ctx, run_dir=directory))
+        if trace is None:
+            return binding.run(replace(ctx, run_dir=directory))
+        with trace:
+            return binding.run(replace(ctx, run_dir=directory))
     finally:
         if ctx.node_id:
             try:
-                record_changed_run_artifacts(
-                    directory,
-                    before,
-                    node_id=ctx.node_id,
-                    node_name=ctx.node_name or ctx.node_id,
-                )
+                if trace is not None:
+                    record_run_artifact_producers(
+                        directory,
+                        trace.finish(),
+                        node_id=ctx.node_id,
+                        node_name=ctx.node_name or ctx.node_id,
+                    )
+                else:
+                    record_changed_run_artifacts(
+                        directory,
+                        before if before is not None else {},
+                        node_id=ctx.node_id,
+                        node_name=ctx.node_name or ctx.node_id,
+                    )
             except (OSError, RunFileError):
                 logger.exception(
                     "could not record artifact producer for node %s", ctx.node_id
