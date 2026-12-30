@@ -533,7 +533,7 @@ def test_team_admin_cannot_manage_connections_or_evade_team_delete_guard(client)
     assert [row["name"] for row in refused.json()["detail"]["connections"]] == ["team-db"]
 
 
-def test_can_select_version_follows_task_edit_and_publish_permissions(client):
+def test_can_select_version_follows_task_select_version_permission(client):
     task = publish_task(client, "select-version-rbac")
     created = client.post(
         f"/dags/{task}/versions",

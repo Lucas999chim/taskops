@@ -456,19 +456,34 @@ test("node runs faceted filter bar fits 1280 and 1440 without horizontal overflo
 
     const table = panel.locator("table").first();
     await expect(table).toBeVisible();
+    const before = await table.boundingBox();
+    expect(before, "table box before filtering").not.toBeNull();
     await panel.getByLabel("Status filter").click();
     await page.locator('[role="option"][data-value="failed"]').click();
     await page.keyboard.press("Escape");
     await expect(panel.getByTestId("active-filter-chips")).toContainText("Status: Failed");
     const filtered = await bar.boundingBox();
+    expect(filtered?.height ?? 999).toBeLessThanOrEqual(120);
     expect(filtered?.width ?? 9999).toBeLessThanOrEqual(size.width);
     const overflow = await bar.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+    const filteredTable = await table.boundingBox();
+    expect(filteredTable, "table box after status filter").not.toBeNull();
+    expect(filteredTable!.y).toBe(before!.y);
+    expect(filteredTable!.height).toBeGreaterThan(0);
+    expect(filteredTable!.height).toBeLessThanOrEqual(size.height);
 
     await panel
       .getByRole("group", { name: "Time range" })
       .getByRole("button", { name: "24h" })
       .click();
     await expect(panel.getByTestId("active-filter-chips")).toContainText("Status: Failed");
+    const rangeBar = await bar.boundingBox();
+    expect(rangeBar?.height ?? 999).toBeLessThanOrEqual(120);
+    const rangeTable = await table.boundingBox();
+    expect(rangeTable, "table box after time range change").not.toBeNull();
+    expect(rangeTable!.y).toBe(before!.y);
+    expect(rangeTable!.height).toBeGreaterThan(0);
+    expect(rangeTable!.height).toBeLessThanOrEqual(size.height);
   }
 });

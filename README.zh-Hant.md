@@ -4,7 +4,7 @@
 
 JDBC 任務編排平台的骨架。它包含一個 FastAPI 程序、一個獨立的 worker 程序，以及一個 Next.js 外殼。
 
-Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`file_compress`、`http`、`http_sensor`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh` 與 `timedelta`；`short_circuit` 的 xcom／template 模式以內聯方式執行（sql 模式為可執行節點），`trigger_task` 於節點模式的 inline control lane 執行，`start`、`branch` 與 `empty` 為內聯控制節點。等候與感測器在 poke 之間 reschedule 並釋放 worker 插槽。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
+Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`file_compress`、`http`、`http_sensor`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh` 與 `timedelta`；`short_circuit` 的 xcom／template 模式以內聯方式執行（sql 模式為可執行節點），`trigger_task` 於節點模式的 inline control lane 執行，`start`、`branch` 與 `empty` 為內聯控制節點。等候與感測器在 poke 之間 reschedule 並釋放 worker 插槽。登入方式為一個本地緊急 admin，加上受 LDAP 白名單允許的 LDAP 使用者；權限由 Teams 與 Folder／Task ACL 授予，全域管理員由 `user_identities.is_global_admin` 決定。
 
 資料庫為 PostgreSQL 16。不使用 Celery。
 
@@ -294,7 +294,7 @@ success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 
 
 debug、try-run 與 dry-run 不計入 `concurrency`。`PATCH /dags/{id}` 帶 `{"concurrency": N}` 可以變更上限（`N >= 1`）。仍然具有 `single_run` 的資料庫，無論 `true` 或 `false` 都會遷移為 `concurrency = 1`。
 
-角色維持四個值：`viewer`、`operator`、`developer` 與 `admin`。`developer` 取代了舊名 `editor`。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急 admin，不是第五個角色。LDAP 群組會映射至這四個角色。沒有映射的群組會被拒絕。
+存取遵循統一模型：LDAP 使用者必須獲 LDAP 白名單允許（否則拒絕），全域管理員由 `user_identities.is_global_admin` 識別，所有非管理員資源存取透過 Teams 加上 Folder／Task ACL 授予（未授權時預設拒絕）。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急管理員。任務權限透過 13 粒原子權限與 5 個內建系統 Role 管理，不再使用 LDAP 群組角色映射。
 
 業務 audit 寫入維持 insert-only。ORM 事件與 PostgreSQL trigger 會拒絕 `UPDATE` 與 `DELETE`。admin 可以 `DELETE /audits/{id}`，或以 `{"before": "<iso timestamp>"}` 呼叫 `POST /audits/purge`。該路徑會為該語句設定 `audit_purge_guard.flag`，然後清除它。其他角色會收到 403。
 
@@ -394,12 +394,12 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 ## 原子權限與系統角色（RBAC）
 
-TaskOps 採用 13 粒原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為三組顯示：
+TaskOps 採用 13 粒原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為兩組顯示：
 
 - **Tasks（7）**：`task.view`（View tasks & runs）、`task.trigger`（Run task）、`task.select_version`（Choose run version）、`task.edit`（Edit design & settings）、`task.publish`（Publish & manage versions）、`task.delete`（Delete task）、`task.manage_access`（Manage task access）
 - **Runs（6）**：`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
 
-5 個內建系統 Role 預設權限：
+5 個內建系統 Role（`Viewer`、`Runner`、`Operator`、`Editor`、`Service Account`）預設權限：
 
 - **Viewer**：`task.view`、`task.download_artifacts`
 - **Runner**：`task.view`、`task.download_artifacts`、`task.trigger`

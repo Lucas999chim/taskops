@@ -120,17 +120,24 @@ async function createUser(page: Page, username: string) {
 }
 
 async function waitForRun(page: Page, runId: number, want: string) {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    const body = (await json(await page.request.get(`/api/runs/${runId}`))) as {
-      status: string;
-    };
-    if (body.status === want) return;
-    if (body.status === "failed" || body.status === "cancelled") {
-      throw new Error(`run ${runId} ended ${body.status}, wanted ${want}`);
-    }
-    await page.waitForTimeout(500);
-  }
-  throw new Error(`run ${runId} did not reach ${want}`);
+  await expect
+    .poll(
+      async () => {
+        const body = (await json(await page.request.get(`/api/runs/${runId}`))) as {
+          status: string;
+        };
+        if (
+          want !== "failed" &&
+          want !== "cancelled" &&
+          (body.status === "failed" || body.status === "cancelled")
+        ) {
+          throw new Error(`run ${runId} ended ${body.status}, wanted ${want}`);
+        }
+        return body.status;
+      },
+      { timeout: 45_000 },
+    )
+    .toBe(want);
 }
 
 async function triggerAndWait(
@@ -416,6 +423,65 @@ test("dragging a task to another folder updates the header badge immediately", a
       { timeout: 10_000 },
     )
     .toBe(to.id);
+
+  expect(errors).toEqual([]);
+});
+
+test("switching tasks clears the previous run log from the console", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watchErrors(page);
+  await signIn(page);
+  const suffix = `${Date.now()}-switch`;
+  const first = await seedTask(page, `${suffix}-a`);
+  const second = await seedTask(page, `${suffix}-b`);
+
+  // Task A: run from its Run tab and stream the log for this task only.
+  await page.goto(`/tasks/${first.dagId}`);
+  await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  const firstGreeting = page.locator("label").filter({ hasText: "greeting" }).locator("input");
+  await firstGreeting.fill("first");
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText(/^Run \d+$/).first()).toBeVisible({ timeout: 20_000 });
+  const firstRunLabel = (await page.getByText(/^Run \d+$/).first().textContent()) ?? "";
+  const firstRun = Number.parseInt(firstRunLabel.replace("Run ", ""), 10);
+  expect(firstRun).toBeGreaterThan(0);
+  await waitForRun(page, firstRun, "success");
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.locator(".attempt-log").last()).toContainText(
+    `hello-workspace-${suffix}-a`,
+    { timeout: 30_000 },
+  );
+
+  // Switch tasks from the explorer without leaving the workspace: Task B must
+  // start with a clean console, never Task A's run header or log lines.
+  await page.getByRole("link", { name: second.name, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${second.dagId}`));
+  await expect(page.getByRole("heading", { name: second.name })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(/^Run \d+$/)).toHaveCount(0);
+  await expect(
+    page.getByText("Run the task, or pick a run in History, to stream its node logs here."),
+  ).toBeVisible();
+  await expect(page.locator(".attempt-log")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(`hello-workspace-${suffix}-a`);
+
+  // Running Task B shows only Task B's log; the stale Task A output stays gone.
+  const secondGreeting = page.locator("label").filter({ hasText: "greeting" }).locator("input");
+  await secondGreeting.fill("second");
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText(/^Run \d+$/).first()).toBeVisible({ timeout: 20_000 });
+  const secondRunLabel = (await page.getByText(/^Run \d+$/).first().textContent()) ?? "";
+  const secondRun = Number.parseInt(secondRunLabel.replace("Run ", ""), 10);
+  expect(secondRun).toBeGreaterThan(0);
+  expect(secondRun).not.toBe(firstRun);
+  await waitForRun(page, secondRun, "success");
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.locator(".attempt-log").last()).toContainText(
+    `hello-workspace-${suffix}-b`,
+    { timeout: 30_000 },
+  );
+  await expect(page.locator("body")).not.toContainText(`hello-workspace-${suffix}-a`);
 
   expect(errors).toEqual([]);
 });

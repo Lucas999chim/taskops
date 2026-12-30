@@ -365,7 +365,7 @@ def test_runner_and_operator_cannot_run_non_active_but_editor_and_admin_can(clie
     assert admin_detail["can_select_version"] is True
 
 
-def test_custom_roles_with_edit_or_publish_can_select_versions(client):
+def test_custom_roles_require_task_select_version_to_select_versions(client):
     folder_id = create_folder(client, "Version roles")
     created = client.post(
         "/dags",

@@ -4,7 +4,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker handles `bash`, `python`, `python_branch`, `python_sensor`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `file_compress`, `http`, `http_sensor`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta`; `short_circuit` runs inline in xcom/template mode (its sql mode is executable), `trigger_task` runs on the inline node-mode control lane, and `start`, `branch`, and `empty` are inline control nodes. Reschedule waits and sensors release their worker slot between pokes. Login is a local emergency admin plus LDAP group mappings.
+The worker handles `bash`, `python`, `python_branch`, `python_sensor`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `file_compress`, `http`, `http_sensor`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta`; `short_circuit` runs inline in xcom/template mode (its sql mode is executable), `trigger_task` runs on the inline node-mode control lane, and `start`, `branch`, and `empty` are inline control nodes. Reschedule waits and sensors release their worker slot between pokes. Login is a local emergency admin plus LDAP users permitted by the LDAP allowlist; authorization uses `user_identities.is_global_admin` and Teams plus Folder/Task ACLs.
 
 PostgreSQL 16 is the database. There is no Celery.
 
@@ -296,7 +296,7 @@ Success and failure are only reachable from `running`. Cancel is allowed only fr
 
 Debug, try-run, and dry-run do not count toward `concurrency`. `PATCH /dags/{id}` with `{"concurrency": N}` changes the limit (`N >= 1`). Databases that still have `single_run` migrate both `true` and `false` to `concurrency = 1`.
 
-Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. `LOCAL_ADMIN_USERNAME` is the single local emergency admin and is not a fifth role. LDAP groups map onto those four roles. A group with no mapping is denied.
+Access follows the unified model: LDAP users must be permitted by the LDAP allowlist (denied otherwise), global admins are identified by `user_identities.is_global_admin`, and all non-admin resource access is granted through Teams plus Folder and Task ACLs (default deny when no ACL grants access). `LOCAL_ADMIN_USERNAME` is the single local emergency admin. Task permissions are managed through 13 atomic capabilities and 5 built-in system roles; LDAP group role mappings are no longer used.
 
 Business audit writes stay insert-only. ORM events and PostgreSQL triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
 
@@ -401,7 +401,7 @@ TaskOps enforces task-level access using 13 atomic permissions grouped into two 
 - **Tasks (7)**: `task.view` (View tasks & runs), `task.trigger` (Run task), `task.select_version` (Choose run version), `task.edit` (Edit design & settings), `task.publish` (Publish & manage versions), `task.delete` (Delete task), `task.manage_access` (Manage task access)
 - **Runs (6)**: `task.view_logs` (View technical logs), `task.view_xcom` (View XCom outputs), `task.download_artifacts` (Download artifacts), `task.cancel` (Cancel runs), `task.clear` (Clear & rerun nodes), `task.mark_success` (Mark runs / nodes success)
 
-Built-in system role defaults:
+Built-in system roles (5) and their default permissions:
 
 - **Viewer**: `task.view`, `task.download_artifacts`
 - **Runner**: `task.view`, `task.download_artifacts`, `task.trigger`

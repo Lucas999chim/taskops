@@ -228,7 +228,7 @@ def test_http_path_traversal_and_symlink_escape_never_leak(client, tmp_path):
             resolve_run_artifact(dag_id, run_id, relative)
 
 
-def test_artifact_rbac_requires_task_view(client):
+def test_artifact_rbac_requires_task_download_artifacts(client):
     dag_id, version_id = _publish(client, "artifact-rbac")
     run_id = _add_run(dag_id, version_id)
     directory = run_directory(dag_id, run_id)

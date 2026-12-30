@@ -117,6 +117,10 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
   await expect(page.getByTestId("table-loading-bar")).toHaveCount(0);
 
   // Rapid changes: a slow earlier query must never overwrite the newest one.
+  let markSlowHandlerSettled: () => void = () => undefined;
+  const slowHandlerSettled = new Promise<void>((resolve) => {
+    markSlowHandlerSettled = resolve;
+  });
   await page.unroute("**/api/audits**");
   await page.route("**/api/audits**", async (route) => {
     if (route.request().method() !== "GET") {
@@ -131,6 +135,8 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
       await route.continue();
     } catch {
       // Aborted by the newer request.
+    } finally {
+      if (query === slowName) markSlowHandlerSettled();
     }
   });
   const slowRequestSeen = page.waitForRequest(
@@ -146,7 +152,15 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
   await expect(rowWith(fastName)).toBeVisible({
     timeout: 15_000,
   });
-  await page.waitForTimeout(1_100);
+  // Let the delayed stale handler settle (its request may already be aborted)
+  // and flush the render before asserting it was discarded for the newer query.
+  await slowHandlerSettled;
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   await expect(rowWith(fastName)).toBeVisible();
   await expect(rowWith(slowName)).toHaveCount(0);
   await expect(page.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
@@ -180,7 +194,6 @@ test("admin and connections tabs stay mounted with URL history and no RSC refres
   await usersPanel.evaluate((element) => {
     (element as HTMLElement).dataset.e2eProbe = "users-original";
   });
-  await page.waitForTimeout(400);
   rscRequests.length = 0;
 
   await page.getByRole("tab", { name: "Teams" }).click();
@@ -244,7 +257,6 @@ test("admin and connections tabs stay mounted with URL history and no RSC refres
   await table.evaluate((element) => {
     (element as HTMLElement).dataset.e2eProbe = "unified-table";
   });
-  await page.waitForTimeout(400);
   rscRequests.length = 0;
 
   const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
@@ -443,30 +455,52 @@ test("connections deep links map legacy tabs to type filter pills and repeat cli
   test.setTimeout(150_000);
   await signIn(page);
 
+  const expectType = async (label: string) => {
+    await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText(label);
+    await expect(page.getByTestId("active-filter-chips")).toContainText(`Type: ${label}`);
+  };
+
   await page.goto("/connections?tab=smtp");
   await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("SMTP");
-  await expect(page.getByTestId("active-filter-chips")).toContainText("Type: SMTP");
+  await expectType("SMTP");
   await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
   await expect(page.locator('[data-loading="true"]')).toHaveCount(0, { timeout: 15_000 });
 
-  // Legacy ?tab=data-sources alias normalizes to ?tab=sources.
+  // Legacy ?tab=data-sources alias normalizes to ?tab=sources, and browser
+  // history between full navigations restores the legacy SMTP deep link.
   await page.goto("/connections?tab=data-sources");
   await expect(page).toHaveURL(/\/connections\?tab=sources$/);
-  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Data sources");
+  await expectType("Data sources");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
+  await expectType("SMTP");
+  await page.goForward();
+  await expect(page).toHaveURL(/\/connections\?tab=sources$/);
+  await expectType("Data sources");
 
-  // Opening and closing the type popover without changing values adds no history entry.
+  // In-place type filter changes use history.replaceState: the SMTP entry is
+  // replaced by ?type=hosts, history length stays the same, and opening and
+  // closing the popover without changing values adds no entry.
   await page.goto("/connections?tab=smtp");
+  await expectType("SMTP");
   const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
   await setConnectionTypes(page, ["hosts"]);
   await expect(page).toHaveURL(/\/connections\?type=hosts$/);
-  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Hosts");
+  await expectType("Hosts");
   expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
   await page.getByTestId("connections-filter-bar").getByLabel("Type filter").click();
   await expect(page.getByRole("listbox")).toBeVisible();
   await page.getByTestId("facet-popover").getByRole("button", { name: "Done", exact: true }).click();
   expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
   await expect(page).toHaveURL(/\/connections\?type=hosts$/);
+  // Back returns to the previous full-navigation entry (data-sources), not a
+  // stacked SMTP entry; forward restores the replaced ?type=hosts URL + pill.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/connections\?tab=sources$/);
+  await expectType("Data sources");
+  await page.goForward();
+  await expect(page).toHaveURL(/\/connections\?type=hosts$/);
+  await expectType("Hosts");
 
   // AC-3 (Admin): the same guard applies to Admin tabs.
   await page.goto("/admin?tab=users");

@@ -16,8 +16,26 @@ const test = base.extend<{ trackCleanup: (url: string) => void }>({
     await provide((url) => {
       urls.push(url);
     });
+    const failures: string[] = [];
     for (const url of urls.reverse()) {
-      await page.request.delete(url).catch(() => undefined);
+      let response: APIResponse | null = null;
+      try {
+        response = await page.request.delete(url);
+      } catch (error) {
+        failures.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      // A test may have already removed its fixture through the UI.
+      if (response.status() === 404) continue;
+      if (!response.ok()) {
+        const body = await response.text().catch(() => "");
+        failures.push(`${url}: HTTP ${response.status()} ${body}`.trim());
+      }
+    }
+    if (failures.length > 0) {
+      const report = `Fixture cleanup failed:\n${failures.join("\n")}`;
+      console.error(report);
+      throw new Error(report);
     }
   },
 });
@@ -48,6 +66,25 @@ async function openMenu(row: Locator, label: string) {
   const menu = row.page().getByRole("menu");
   await expect(menu).toBeVisible();
   return menu;
+}
+
+async function expectMenuClosed(page: Page, trigger?: Locator) {
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).pointerEvents))
+    .not.toBe("none");
+  if (trigger) {
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  }
+}
+
+async function closeMenuWithEscape(page: Page, trigger?: Locator) {
+  await page.keyboard.press("Escape");
+  await expectMenuClosed(page, trigger);
+  if (trigger) {
+    await expect(trigger).toBeFocused();
+  }
 }
 
 async function expectMenuItems(page: Page, labels: string[]) {
@@ -293,7 +330,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(userRow, `Actions for ${username}`);
   await expectMenuItems(page, ["Reset password", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
   await expect(page.getByRole("menu")).toHaveCount(0);
 
   // 2. Admin -> Teams
@@ -306,7 +343,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(teamRow, `Actions for ${teamName}`);
   await expectMenuItems(page, ["Manage members", "Rename", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 3. Admin -> Folders
   await page.getByRole("tab", { name: "Folders" }).click();
@@ -317,7 +354,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(folderRow, `Actions for ${folderName}`);
   await expectMenuItems(page, ["Access", "Rename", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 4. Admin -> Roles
   await page.getByRole("tab", { name: "Roles" }).click();
@@ -328,7 +365,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(roleRow, `Actions for ${roleName}`);
   await expectMenuItems(page, ["Save", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 5. Admin -> API Clients
   await page.getByRole("tab", { name: "API Clients" }).click();
@@ -344,7 +381,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(clientRow, `Actions for ${clientName}`);
   await expectMenuItems(page, ["Edit tasks", "Manage secrets", "Add secret", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 6. Admin -> Users includes pending LDAP allowlist entries.
   await page.getByRole("tab", { name: "Users" }).click();
@@ -355,7 +392,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(whitelistRow, `Actions for ${ldapUser}`);
   await expectMenuItems(page, ["Remove from allowlist"]);
   await expectDestructiveItemIsLastAndRed(page, "Remove from allowlist");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 7. Admin -> Audit Log (the variable creation above produced an audit entry).
   await page.getByRole("tab", { name: "Audit Log" }).click();
@@ -373,7 +410,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await auditRow.getByRole("button", { name: auditLabel! }).click();
   await expectMenuItems(page, ["Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 8. Connections
   await page.goto("/connections");
@@ -384,7 +421,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(connectionRow, `Actions for ${connectionName}`);
   await expectMenuItems(page, ["Test connection", "Edit", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 
   // 9. Variables
   await page.goto("/variables");
@@ -395,7 +432,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await openMenu(variableRow, `Actions for ${variableKey}`);
   await expectMenuItems(page, ["Edit", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
 });
 
 test("switches keep aria-labels and drop redundant On/Off and role wording", async ({
@@ -547,15 +584,25 @@ test("row action menus are portaled, unclipped on the last row and readable in b
   );
   expect(hitInsideMenu, "last item is not covered or clipped").toBe(true);
 
-  // Escape closes the menu.
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
+  // Escape closes the menu and restores focus/pointer state before reopening.
+  await closeMenuWithEscape(page, trigger);
+
+  // Rapid Escape -> reopen cycles must wait for the Radix close transition
+  // (menu removed, trigger expanded=false/focused, body pointer-events restored)
+  // before the next open, so every reopen is stable.
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
+    await closeMenuWithEscape(page, trigger);
+  }
 
   // Clicking outside closes the menu without activating an item.
   await trigger.click();
   await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
   await page.mouse.click(20, 300);
-  await expect(menu).toHaveCount(0);
+  await expectMenuClosed(page, trigger);
 
   // Light and dark themes both paint the menu with a solid, different surface colour.
   await page.getByRole("button", { name: "Light theme" }).click();
@@ -564,7 +611,7 @@ test("row action menus are portaled, unclipped on the last row and readable in b
   const lightBackground = await menu.evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   );
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
   await page.getByRole("button", { name: "Dark theme" }).click();
   await trigger.click();
   await expect(menu).toBeVisible();
@@ -579,7 +626,7 @@ test("row action menus are portaled, unclipped on the last row and readable in b
     .getByRole("menuitem", { name: "Edit", exact: true })
     .evaluate((element) => getComputedStyle(element).color);
   expect(darkItemColor).not.toBe("rgba(0, 0, 0, 0)");
-  await page.keyboard.press("Escape");
+  await closeMenuWithEscape(page);
   await page.getByRole("button", { name: "Light theme" }).click();
 });
 
@@ -881,7 +928,7 @@ test("rows without available actions do not render an empty overflow trigger", a
     await expect(teamRow).toBeVisible();
     await openMenu(teamRow, `Actions for ${teamKey}`);
     await expectMenuItems(teamPage, ["Edit", "Delete"]);
-    await teamPage.keyboard.press("Escape");
+    await closeMenuWithEscape(teamPage);
   } finally {
     await context.close();
   }

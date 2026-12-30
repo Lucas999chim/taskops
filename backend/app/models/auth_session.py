@@ -23,9 +23,10 @@ class AuthSession(Base):
     username: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     auth_source: Mapped[str] = mapped_column(String(16), nullable=False)
-    # Identity claim captured at LDAP login. The role is recomputed from the
-    # current role mappings on every request; only the immutable group list is
-    # kept here so a mapping change takes effect without a new password login.
+    # Identity claim captured at LDAP login. Authorization is not stored in the
+    # session: every request resolves `user_identities.is_global_admin`, the LDAP
+    # allowlist, and Teams plus Folder/Task ACLs. Only the immutable group list
+    # is kept here as the claim returned by the directory.
     ldap_groups: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
