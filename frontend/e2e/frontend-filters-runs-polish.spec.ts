@@ -84,7 +84,12 @@ test("workspace brand truncates without overlapping navigation, admin, or search
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ...env, workspace_name: longName }),
+      body: JSON.stringify({
+        ...env,
+        environment_label: "DEV",
+        environment_tone: "neutral",
+        workspace_name: longName,
+      }),
     });
   });
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -99,6 +104,10 @@ test("workspace brand truncates without overlapping navigation, admin, or search
   await expect(brandName).toHaveClass(/overflow-hidden/);
   await expect(brandName).toHaveClass(/text-ellipsis/);
   await expect(brandName).toHaveClass(/whitespace-nowrap/);
+  const envBadge = page.getByTestId("environment-badge");
+  await expect(envBadge).toBeVisible();
+  await expect(envBadge).toHaveText("DEV");
+  await expect(envBadge).toHaveAttribute("data-tone", "neutral");
 
   const geometry = await page.evaluate(() => {
     const brand = document.querySelector<HTMLElement>('[data-testid="workspace-brand-name"]');
@@ -108,6 +117,7 @@ test("workspace brand truncates without overlapping navigation, admin, or search
       document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Primary"] a'),
     ).find((link) => link.textContent?.trim() === "Admin");
     const search = document.querySelector<HTMLElement>('button[aria-label="Open command palette"]');
+    const badge = document.querySelector<HTMLElement>('[data-testid="environment-badge"]');
     const rect = (element: Element | null | undefined) => {
       if (!element) return null;
       const box = element.getBoundingClientRect();
@@ -120,6 +130,10 @@ test("workspace brand truncates without overlapping navigation, admin, or search
       nav: rect(nav),
       admin: rect(admin),
       search: rect(search),
+      badge: rect(badge),
+      badgeFlexShrink: badge ? getComputedStyle(badge).flexShrink : null,
+      badgeScrollWidth: badge?.scrollWidth ?? 0,
+      badgeClientWidth: badge?.clientWidth ?? 0,
       viewportWidth: window.innerWidth,
       docScrollWidth: document.documentElement.scrollWidth,
       docClientWidth: document.documentElement.clientWidth,
@@ -130,8 +144,13 @@ test("workspace brand truncates without overlapping navigation, admin, or search
   expect(geometry.nav).not.toBeNull();
   expect(geometry.admin).not.toBeNull();
   expect(geometry.search).not.toBeNull();
+  expect(geometry.badge).not.toBeNull();
+  expect(geometry.badgeFlexShrink).toBe("0");
+  expect(geometry.badgeScrollWidth).toBeLessThanOrEqual(geometry.badgeClientWidth + 1);
   expect(geometry.brandLink!.right).toBeLessThanOrEqual(geometry.nav!.left + 1);
   expect(geometry.brandLink!.right).toBeLessThanOrEqual(geometry.search!.left + 1);
+  expect(geometry.badge!.right).toBeLessThanOrEqual(geometry.nav!.left + 1);
+  expect(geometry.badge!.right).toBeLessThanOrEqual(geometry.search!.left + 1);
   expect(geometry.admin!.right).toBeLessThanOrEqual(geometry.search!.left + 1);
   expect(geometry.search!.right).toBeLessThanOrEqual(geometry.viewportWidth + 1);
   expect(geometry.docScrollWidth).toBeLessThanOrEqual(geometry.docClientWidth + 1);

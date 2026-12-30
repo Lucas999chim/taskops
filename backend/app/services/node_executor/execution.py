@@ -551,7 +551,13 @@ def terminate_process_group(
     except (ProcessLookupError, PermissionError):
         pass
     deadline = time.monotonic() + max(grace_seconds, 0)
-    while time.monotonic() < deadline and facade("_group_alive")(pgid):
+    while time.monotonic() < deadline:
+        # Reap an exited group leader so killpg(pgid, 0) does not count its
+        # zombie as a live group member and wait out the whole grace period.
+        if process is not None:
+            process.poll()
+        if not facade("_group_alive")(pgid):
+            break
         time.sleep(0.05)
     try:
         os.killpg(pgid, signal.SIGKILL)

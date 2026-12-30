@@ -210,6 +210,9 @@ describe("AppShell change-password entry", () => {
     expect(envBadge()?.textContent).toBe("DEV");
     expect(envBadge()?.getAttribute("data-tone")).toBe("neutral");
     expect(envBadge()?.className).toContain("bg-slate-100");
+    const badgeClasses = (envBadge()?.className ?? "").split(/\s+/);
+    expect(badgeClasses).toContain("shrink-0");
+    expect(badgeClasses).not.toContain("shrink");
     expect(document.title).toBe("[DEV] Dashboard · TaskOps");
   });
 
@@ -271,6 +274,8 @@ describe("AppShell change-password entry", () => {
     expect(name?.className).toContain("overflow-hidden");
     expect(name?.className).toContain("text-ellipsis");
     expect(name?.className).toContain("whitespace-nowrap");
+    expect(envBadge()?.textContent).toBe("DEV");
+    expect((envBadge()?.className ?? "").split(/\s+/)).toContain("shrink-0");
   });
 
   it("shows an amber maintenance banner with the reason while schedules are paused", async () => {

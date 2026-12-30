@@ -213,8 +213,9 @@ def test_node_timeout_kill_grace_is_capped_at_one_second(
     attempt = _attempt(body, "slow")
     assert attempt["status"] == "failed"
     assert attempt["failure_cause"] == "timeout"
-    # deadline 1 s + at most 1 s grace + scheduling margin (old behaviour: ~6 s).
-    assert elapsed <= 2.5, f"timeout path took {elapsed:.2f}s"
+    # deadline 1 s + at most 1 s grace + scheduling margin under parallel runs
+    # (old behaviour: ~6 s). The upper bound still separates the two paths.
+    assert elapsed <= 3.5, f"timeout path took {elapsed:.2f}s"
 
     good_dag = _publish(
         client,

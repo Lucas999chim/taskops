@@ -1,0 +1,252 @@
+"""HttpCall.abort() closes streams that finish connecting mid-abort."""
+
+from __future__ import annotations
+
+import io
+import threading
+import time
+from typing import Any
+
+import httpcore
+import httpx
+import pytest
+from app.services.http_call import HttpCall, HttpCallError
+
+
+class _NotCancelled:
+    cancelled = False
+
+
+class _FakeStream(httpcore.NetworkStream):
+    def __init__(
+        self,
+        *,
+        response: bytes = b"",
+        on_start_tls: Any = None,
+        block_read: bool = False,
+    ) -> None:
+        self.response = response
+        self._on_start_tls = on_start_tls
+        self._block_read = block_read
+        self.closed = False
+        self.close_calls = 0
+        self.read_calls = 0
+        self.write_calls = 0
+        self.read_started = threading.Event()
+        self._closed_event = threading.Event()
+        self.tls_calls: list[tuple[str | None, float | None]] = []
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        self.read_calls += 1
+        self.read_started.set()
+        if self._block_read:
+            self._closed_event.wait(5)
+            if self.closed:
+                raise httpcore.ReadError("stream closed")
+            return b""
+        if self.closed:
+            raise httpcore.ReadError("stream closed")
+        if not self.response:
+            return b""
+        chunk, self.response = self.response, b""
+        return chunk
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self.write_calls += 1
+        if self.closed:
+            raise httpcore.WriteError("stream closed")
+
+    def close(self) -> None:
+        self.closed = True
+        self.close_calls += 1
+        self._closed_event.set()
+
+    def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        self.tls_calls.append((server_hostname, timeout))
+        if self._on_start_tls is not None:
+            return self._on_start_tls()
+        return self
+
+    def get_extra_info(self, info: str) -> Any:
+        if info == "socket":
+            return None
+        return None
+
+
+class _HookBackend(httpcore.NetworkBackend):
+    def __init__(self, stream: _FakeStream, *, on_connect: Any = None) -> None:
+        self._stream = stream
+        self._on_connect = on_connect
+        self.connect_calls = 0
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        self.connect_calls += 1
+        if self._on_connect is not None:
+            self._on_connect()
+        return self._stream
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        raise AssertionError("unix socket not expected")
+
+    def sleep(self, seconds: float) -> None:
+        return None
+
+
+def _call_with_backend(
+    base_url: str, backend: _HookBackend
+) -> tuple[HttpCall, httpx.Client]:
+    client = httpx.Client(trust_env=False)
+    pool = client._transport._pool  # type: ignore[attr-defined]
+    pool._network_backend = backend
+    call = HttpCall(
+        base_url=base_url,
+        client=client,
+        auth_kind="none",
+        redact=lambda text: text,
+    )
+    return call, client
+
+
+def _perform(call: HttpCall, url: str) -> None:
+    call.perform(
+        method="GET",
+        url=url,
+        headers=(),
+        body=None,
+        timeout_seconds=5,
+        sink=io.BytesIO(),
+        cancel=_NotCancelled(),
+    )
+
+
+def test_abort_after_connect_tcp_returns_closes_stream_and_raises_immediately():
+    """Abort lands after the socket connected but before httpcore stores it."""
+    stream = _FakeStream()
+    holder: dict[str, HttpCall] = {}
+
+    def abort_during_connect() -> None:
+        # connect_tcp is about to return this stream, so it is not registered
+        # on an HTTPConnection yet.
+        holder["call"].abort()
+
+    backend = _HookBackend(stream, on_connect=abort_during_connect)
+    call, _client = _call_with_backend("http://1.1.1.1/", backend)
+    holder["call"] = call
+
+    started = time.monotonic()
+    with pytest.raises(HttpCallError) as caught:
+        _perform(call, "http://1.1.1.1/")
+    elapsed = time.monotonic() - started
+
+    assert "abort" in caught.value.reason.lower()
+    assert stream.closed is True
+    assert stream.close_calls == 1
+    assert stream.read_calls == 0
+    assert stream.write_calls == 0
+    assert elapsed < 1.0
+    assert call._abort_state._streams == set()
+
+    # abort() is idempotent and must not close or fail a second time.
+    call.abort()
+    call.abort()
+    assert stream.close_calls == 1
+
+
+def test_abort_after_start_tls_returns_closes_new_stream_and_keeps_sni():
+    tcp_stream = _FakeStream()
+    tls_stream = _FakeStream()
+    holder: dict[str, HttpCall] = {}
+
+    def abort_during_handshake() -> httpcore.NetworkStream:
+        # start_tls is about to return the TLS stream, still unregistered.
+        holder["call"].abort()
+        return tls_stream
+
+    tcp_stream._on_start_tls = abort_during_handshake
+    backend = _HookBackend(tcp_stream)
+    call, _client = _call_with_backend("https://1.1.1.1/", backend)
+    holder["call"] = call
+
+    started = time.monotonic()
+    with pytest.raises(HttpCallError) as caught:
+        _perform(call, "https://1.1.1.1/")
+    elapsed = time.monotonic() - started
+
+    assert "abort" in caught.value.reason.lower()
+    assert tcp_stream.tls_calls == [("1.1.1.1", 5)]
+    assert tcp_stream.closed is True
+    assert tcp_stream.close_calls == 1
+    assert tls_stream.closed is True
+    assert tls_stream.close_calls == 1
+    assert tls_stream.read_calls == 0
+    assert tls_stream.write_calls == 0
+    assert elapsed < 1.0
+    assert call._abort_state._streams == set()
+
+
+def test_abort_wakes_a_stream_blocked_in_read():
+    stream = _FakeStream(block_read=True)
+    backend = _HookBackend(stream)
+    call, _client = _call_with_backend("http://1.1.1.1/", backend)
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            _perform(call, "http://1.1.1.1/")
+        except Exception as exc:  # pragma: no cover - asserted below
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, name="http-abort-reader", daemon=True)
+    worker.start()
+    assert stream.read_started.wait(2), "request never reached the read phase"
+
+    started = time.monotonic()
+    call.abort()
+    worker.join(timeout=2)
+    elapsed = time.monotonic() - started
+
+    assert worker.is_alive() is False
+    assert elapsed < 1.0
+    assert stream.closed is True
+    assert stream.close_calls == 1
+    assert errors and isinstance(errors[0], HttpCallError)
+    assert call._abort_state._streams == set()
+
+
+def test_normal_close_untracks_stream_without_leaking():
+    response = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
+    stream = _FakeStream(response=response)
+    backend = _HookBackend(stream)
+    call, client = _call_with_backend("http://1.1.1.1/", backend)
+
+    _perform(call, "http://1.1.1.1/")
+
+    assert stream.closed is False
+    assert len(call._abort_state._streams) == 1
+
+    # Closing the client closes the pooled keepalive connection, which closes
+    # the tracked stream and removes it from the registry.
+    client.close()
+    assert stream.closed is True
+    assert stream.close_calls == 1
+    assert call._abort_state._streams == set()
+
+    call.abort()
+    assert stream.close_calls == 1

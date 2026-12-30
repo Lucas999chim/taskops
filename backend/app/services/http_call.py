@@ -4,11 +4,14 @@ import base64
 import io
 import re
 import socket
+import ssl
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import BinaryIO, Literal, Protocol
+from typing import Any, BinaryIO, Literal, Protocol
 from urllib.parse import urlsplit
 
+import httpcore
 import httpx
 
 from app.services.http_url import HttpUrlError, pin_target
@@ -75,6 +78,188 @@ class _NotCancelled:
     cancelled = False
 
 
+class _AbortError(httpcore.ConnectError):
+    """A stream finished connecting after the call was aborted."""
+
+
+def _interrupt_stream(stream: httpcore.NetworkStream) -> None:
+    """Shut a stream's socket down and close the stream, ignoring cleanup errors.
+
+    ``shutdown`` wakes a thread already blocked in a socket read; closing the
+    descriptor alone does not reliably interrupt that thread on Linux.
+    """
+    try:
+        sock = stream.get_extra_info("socket")
+    except Exception:
+        sock = None
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    try:
+        stream.close()
+    except Exception:
+        pass
+
+
+class _AbortState:
+    """Lock-protected registry of live network streams for one HttpCall."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._aborted = False
+        self._streams: set[_TrackedStream] = set()
+
+    def register(
+        self,
+        stream: httpcore.NetworkStream,
+        *,
+        replacing: _TrackedStream | None = None,
+    ) -> _TrackedStream:
+        with self._lock:
+            if replacing is not None:
+                replacing._superseded_locked()
+            wrapped = _TrackedStream(stream, self)
+            if self._aborted:
+                _interrupt_stream(stream)
+                raise _AbortError("http call aborted")
+            self._streams.add(wrapped)
+            return wrapped
+
+    def discard(self, tracked: _TrackedStream) -> None:
+        with self._lock:
+            self._streams.discard(tracked)
+
+    def abort(self) -> None:
+        with self._lock:
+            if self._aborted:
+                return
+            self._aborted = True
+            streams = list(self._streams)
+            self._streams.clear()
+            for tracked in streams:
+                tracked._closed = True
+                _interrupt_stream(tracked._inner)
+
+
+class _TrackedStream(httpcore.NetworkStream):
+    """Forwards a NetworkStream and stays registered until it closes."""
+
+    def __init__(self, inner: httpcore.NetworkStream, state: _AbortState) -> None:
+        self._inner = inner
+        self._state = state
+        self._closed = False
+
+    def _superseded_locked(self) -> None:
+        self._closed = True
+        self._state._streams.discard(self)
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._inner.read(max_bytes, timeout=timeout)
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._inner.write(buffer, timeout=timeout)
+
+    def close(self) -> None:
+        with self._state._lock:
+            self._state._streams.discard(self)
+            if self._closed:
+                return
+            self._closed = True
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        with self._state._lock:
+            if self._state._aborted:
+                raise _AbortError("http call aborted")
+        stream = self._inner.start_tls(
+            ssl_context,
+            server_hostname=server_hostname,
+            timeout=timeout,
+        )
+        return self._state.register(stream, replacing=self)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _AbortableBackend(httpcore.NetworkBackend):
+    """Wraps an httpcore backend so streams are registered before use."""
+
+    def __init__(self, inner: httpcore.NetworkBackend, state: _AbortState) -> None:
+        self._inner = inner
+        self._state = state
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        stream = self._inner.connect_tcp(
+            host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+        # abort() may have run while connect_tcp was finishing, before
+        # httpcore assigns this stream to its connection object.
+        return self._state.register(stream)
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        stream = self._inner.connect_unix_socket(
+            path,
+            timeout=timeout,
+            socket_options=socket_options,
+        )
+        return self._state.register(stream)
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _wrap_client_transports(client: httpx.Client) -> _AbortState:
+    state = _AbortState()
+    transports: list[Any] = []
+    default_transport = getattr(client, "_transport", None)
+    if default_transport is not None:
+        transports.append(default_transport)
+    mounts = getattr(client, "_mounts", None)
+    if isinstance(mounts, dict):
+        transports.extend(mounts.values())
+    seen_pools: set[int] = set()
+    for transport in transports:
+        pool = getattr(transport, "_pool", None)
+        if pool is None or id(pool) in seen_pools:
+            continue
+        seen_pools.add(id(pool))
+        backend = getattr(pool, "_network_backend", None)
+        if backend is None or isinstance(backend, _AbortableBackend):
+            continue
+        pool._network_backend = _AbortableBackend(backend, state)
+    return state
+
+
 class HttpCall:
     def __init__(
         self,
@@ -89,6 +274,7 @@ class HttpCall:
         self._auth_kind = auth_kind
         self._redact = redact
         self._closed = False
+        self._abort_state = _wrap_client_transports(client)
 
     def auth_kind(self) -> AuthKind:
         return self._auth_kind
@@ -194,9 +380,12 @@ class HttpCall:
 
         ``httpx.Client.close()`` closes the pool but leaves the socket of an
         active stream open, so a server that accepts TCP and never sends
-        response headers keeps the request blocked. Closing the active
-        connection sockets first forces the stream to fail immediately.
+        response headers keeps the request blocked. The locked stream registry
+        closes every live stream, including one that finishes connecting right
+        as abort() runs, and the socket sweep below covers clients whose
+        transport pools were not wrapped. Repeated calls are idempotent.
         """
+        self._abort_state.abort()
         transport = getattr(self._client, "_transport", None)
         pool = getattr(transport, "_pool", None)
         for connection in list(getattr(pool, "connections", ()) or ()):

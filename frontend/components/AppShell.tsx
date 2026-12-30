@@ -418,7 +418,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           workspaceName={workspaceName}
           workspaceTagline={workspaceTagline}
         />
-        <EnvBadgeView env={env} />
+        <EnvBadgeView env={env} className="shrink-0" />
 
         <nav aria-label="Primary" className="hidden min-w-0 shrink-0 items-center gap-0.5 lg:flex">
           {topItems.map((item) => {

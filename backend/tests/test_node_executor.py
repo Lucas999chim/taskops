@@ -713,6 +713,28 @@ def test_terminate_process_group_kills_descendants(tmp_path):
             process.wait(timeout=5)
 
 
+def test_terminate_process_group_does_not_wait_out_grace_for_exited_leader():
+    process = subprocess.Popen(
+        ["sleep", "100"],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        started = time.monotonic()
+        terminate_process_group(process.pid, 5.0, process=process)
+        elapsed = time.monotonic() - started
+
+        assert process.poll() is not None
+        # SIGTERM already ended the group; the zombie leader must not keep
+        # the full five-second grace period alive.
+        assert elapsed < 1.0, f"terminate waited {elapsed:.2f}s"
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
 # ---------------------------------------------------------------------------
 # 200 ms cancel channel
 # ---------------------------------------------------------------------------
