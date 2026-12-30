@@ -2,18 +2,19 @@
 # docker-compose.yml stays unchanged for local development and deployment.
 services:
   api:
+    image: taskops-api
     build:
       cache_from:
         - type=gha,scope=taskops-backend
       cache_to:
         - type=gha,mode=max,scope=taskops-backend,ignore-error=true
   worker:
-    build:
-      cache_from:
-        - type=gha,scope=taskops-backend
-      cache_to:
-        - type=gha,mode=max,scope=taskops-backend,ignore-error=true
+    # Same backend Dockerfile and context as api. Reuse the api image instead
+    # of building twice and exporting the taskops-backend cache scope twice.
+    image: taskops-api
+    build: !reset null
   frontend:
+    image: taskops-frontend
     build:
       cache_from:
         - type=gha,scope=taskops-frontend
