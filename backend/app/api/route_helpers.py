@@ -299,7 +299,7 @@ def _require_service_task(
     account_id = actor.service_account_id
     if account_id is None or not granted_published_task(session, account_id, dag_id):
         raise HTTPException(status_code=403, detail="forbidden")
-    if permission not in service_account_permissions(session):
+    if permission not in service_account_permissions(session, account_id):
         raise HTTPException(status_code=403, detail="forbidden")
 
 

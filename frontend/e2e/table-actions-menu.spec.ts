@@ -363,7 +363,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await expect(roleRow).toBeVisible({ timeout: 20_000 });
   await expectSingleOverflowTrigger(page, roleRow, `Actions for ${roleName}`);
   await openMenu(roleRow, `Actions for ${roleName}`);
-  await expectMenuItems(page, ["Save", "Delete"]);
+  await expectMenuItems(page, ["Save", "View usage", "Delete"]);
   await expectDestructiveItemIsLastAndRed(page, "Delete");
   await closeMenuWithEscape(page);
 
@@ -372,7 +372,7 @@ test("all nine tables expose a single overflow menu trigger and the expected act
   await page.getByLabel("Search service accounts").fill(clientName);
   const clientRow = page.getByRole("row").filter({ hasText: clientName });
   await expect(clientRow).toBeVisible({ timeout: 20_000 });
-  const secretsCell = clientRow.locator("td").nth(4);
+  const secretsCell = clientRow.locator("td").nth(5);
   await expect(secretsCell).toContainText("1 active");
   await expect(secretsCell.getByRole("button")).toHaveCount(0);
   await expect(secretsCell.getByRole("link")).toHaveCount(0);

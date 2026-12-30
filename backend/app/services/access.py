@@ -112,37 +112,27 @@ EditorPermissions: frozenset[str] = frozenset(
         "task.publish",
     }
 )
-ServiceAccountPermissions: frozenset[str] = frozenset(
-    {
-        "task.view",
-        "task.trigger",
-    }
-)
-
-# Default permission sets for the five protected system roles. Global Admins
-# may customize permissions on these roles in Admin -> Roles; Reset restores
-# the defaults defined here.
+# Default permission sets for the four protected human system roles. Global
+# Admins may customize permissions on these roles in Admin -> Roles; Reset
+# restores the defaults defined here. API clients are bound to any role row via
+# ``service_accounts.role_id`` and inherit its live permissions.
 SYSTEM_ROLES: dict[str, frozenset[str]] = {
     "Viewer": ViewerPermissions,
     "Runner": RunnerPermissions,
     "Operator": OperatorPermissions,
     "Editor": EditorPermissions,
-    "Service Account": ServiceAccountPermissions,
 }
 SYSTEM_ROLE_ORDER = (
     "Viewer",
     "Runner",
     "Operator",
     "Editor",
-    "Service Account",
 )
 LEGACY_SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
 
-# Zero-migration one-time upgrade markers stored in ``system_settings``.
+# Zero-migration one-time upgrade marker stored in ``system_settings``.
 RBAC_ATOMIC_PERMISSIONS_VERSION_KEY = "rbac_atomic_permissions_version"
 RBAC_ATOMIC_PERMISSIONS_VERSION = 2
-RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY = "rbac_service_account_role_version"
-RBAC_SERVICE_ACCOUNT_ROLE_VERSION = 1
 
 _CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
     "task.view": ("task.download_artifacts",),
@@ -232,13 +222,13 @@ def is_system_role_customized(role: RbacRole) -> bool:
 
 
 def ensure_system_roles(session: Session) -> None:
-    """Seed missing system roles and run the one-time permission upgrades.
+    """Seed missing human system roles and run the one-time permission upgrade.
 
     After ``rbac_atomic_permissions_version`` reaches ``2``, existing human
     system role permissions are never overwritten, so Global Admin
-    customizations persist across restarts and ``GET /roles`` calls. The
-    Service Account role is added by a separate one-time marker so its default
-    backfill cannot touch the other four system roles.
+    customizations persist across restarts and ``GET /roles`` calls. API
+    clients are no longer tied to a dedicated system role: they follow the
+    live permissions of the role row referenced by ``ServiceAccount.role_id``.
     """
     existing = {
         row.name: row
@@ -247,7 +237,6 @@ def ensure_system_roles(session: Session) -> None:
         ).all()
     }
     changed = False
-    preserved_service_permissions = False
     for name in SYSTEM_ROLE_ORDER:
         wanted = sorted(SYSTEM_ROLES[name])
         row = existing.get(name)
@@ -259,15 +248,6 @@ def ensure_system_roles(session: Session) -> None:
         elif not row.is_system:
             row.is_system = True
             changed = True
-            if name == "Service Account":
-                # A pre-existing custom role happened to use the reserved name.
-                # Promote it to a system role without replacing its permissions;
-                # Global Admins can still reset it explicitly in Admin -> Roles.
-                preserved_service_permissions = True
-                logger.warning(
-                    "promoting legacy custom role 'Service Account' to a system "
-                    "role while preserving its custom permissions"
-                )
 
     if _current_rbac_atomic_version(session) < RBAC_ATOMIC_PERMISSIONS_VERSION:
         # One-time idempotent upgrade from the 8-permission model to 13 atomic
@@ -302,39 +282,12 @@ def ensure_system_roles(session: Session) -> None:
         )
         changed = True
 
-    if (
-        _current_setting_version(session, RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY)
-        < RBAC_SERVICE_ACCOUNT_ROLE_VERSION
-    ):
-        # One-time Service Account default backfill. Never touches the four
-        # human system roles and never reruns after the marker is persisted.
-        # A legacy non-system role promoted above keeps its custom permissions.
-        service_role = existing["Service Account"]
-        wanted = sorted(ServiceAccountPermissions)
-        current = sorted(
-            perm
-            for perm in (service_role.permissions or [])
-            if perm in ALL_PERMISSIONS
-        )
-        if current != wanted and not preserved_service_permissions:
-            service_role.permissions = wanted
-            changed = True
-        if not service_role.is_system:
-            service_role.is_system = True
-            changed = True
-        set_setting(
-            session,
-            RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY,
-            RBAC_SERVICE_ACCOUNT_ROLE_VERSION,
-        )
-        changed = True
-
     if changed:
         session.flush()
 
 
 def bootstrap_rbac() -> None:
-    """Create the five protected system roles once per database."""
+    """Create the four protected system roles once per database."""
     from app.database import get_session_factory
 
     session = get_session_factory()()
@@ -366,9 +319,26 @@ def system_role(session: Session, name: str) -> RbacRole:
     return row
 
 
-def service_account_permissions(session: Session) -> frozenset[str]:
-    """Live permission set of the Service Account system role."""
-    return role_permission_set(system_role(session, "Service Account"))
+def service_account_permissions(
+    session: Session, account_id: int | None
+) -> frozenset[str]:
+    """Live permission set of the role row bound to one API client.
+
+    Resolved from ``service_accounts.role_id`` on every call, so editing the
+    role in Admin -> Roles takes effect on the very next request without
+    re-issuing tokens.
+    """
+    if account_id is None:
+        return frozenset()
+    from app.models.service_account import ServiceAccount
+
+    account = session.get(ServiceAccount, account_id)
+    if account is None:
+        return frozenset()
+    role = session.get(RbacRole, account.role_id)
+    if role is None:
+        return frozenset()
+    return role_permission_set(role)
 
 
 def subject_team_ids(session: Session, username: str) -> list[int]:
@@ -427,13 +397,13 @@ def task_permissions_many(
     if is_global_admin(actor):
         return {dag.id: ALL_PERMISSIONS for dag in tasks}
     if is_service_account(actor):
-        # Service accounts receive the live Service Account system role
-        # permissions only on published tasks explicitly granted to them.
+        # Service accounts receive their bound role's live permissions only on
+        # published tasks explicitly granted to them.
         from app.services.service_accounts import granted_published_task
 
         if actor.service_account_id is None:
             return {dag.id: frozenset() for dag in tasks}
-        permissions = service_account_permissions(session)
+        permissions = service_account_permissions(session, actor.service_account_id)
         if not permissions:
             return {dag.id: frozenset() for dag in tasks}
         return {
@@ -583,7 +553,8 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
 
         if actor.service_account_id is None:
             return set()
-        if "task.view" not in service_account_permissions(session):
+        permissions = service_account_permissions(session, actor.service_account_id)
+        if "task.view" not in permissions:
             return set()
         query = (
             select(ServiceAccountGrant.dag_id)
@@ -796,9 +767,9 @@ def can_view_technical_logs(
 ) -> bool:
     """True only for global admins or holders of effective ``task.view_logs``.
 
-    Callers without ``task.view_logs``, including service accounts using the
-    default Service Account role, cannot view or download technical logs or
-    internal error details.
+    Callers without ``task.view_logs``, including API clients whose bound role
+    does not include it, cannot view or download technical logs or internal
+    error details.
     """
     if actor is None:
         return False

@@ -579,6 +579,7 @@ class TokenExchange(BaseModel):
 class ServiceAccountCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     dag_ids: list[int] = Field(default_factory=list)
+    role_id: int | None = Field(default=None, ge=1)
 
     @field_validator("name")
     @classmethod
@@ -593,6 +594,7 @@ class ServiceAccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     enabled: bool | None = None
     dag_ids: list[int] | None = None
+    role_id: int | None = Field(default=None, ge=1)
 
     @field_validator("name")
     @classmethod

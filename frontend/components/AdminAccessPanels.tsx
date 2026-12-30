@@ -41,6 +41,30 @@ import {
 
 const LIST_PAGE_SIZE = 10;
 
+type RoleUsageCounts = { tasks: number; folders: number; service_accounts: number };
+type RoleUsageTask = {
+  dag_id: number;
+  dag_name: string;
+  folder_name: string | null;
+  subject_type: "user" | "team";
+  subject_id: string;
+  subject_label: string;
+  effect: "allow" | "deny";
+};
+type RoleUsageFolder = {
+  folder_id: number;
+  folder_name: string;
+  subject_type: "user" | "team";
+  subject_id: string;
+  subject_label: string;
+  effect: "allow" | "deny";
+};
+type RoleUsageAccount = { id: number; name: string; client_id: string; enabled: boolean };
+type RoleUsage = {
+  tasks: RoleUsageTask[];
+  folders: RoleUsageFolder[];
+  service_accounts: RoleUsageAccount[];
+};
 type RoleRow = {
   id: number;
   name: string;
@@ -49,6 +73,7 @@ type RoleRow = {
   default_permissions?: string[] | null;
   is_customized?: boolean;
   in_use: number;
+  usage_counts?: RoleUsageCounts;
 };
 
 type TeamMemberRow = { id: number; username: string; is_team_admin: boolean };
@@ -1203,6 +1228,12 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   const [query, setQuery] = useState("");
   const [permissionTab, setPermissionTab] = useState<PermissionGroupKey>("tasks");
   const [createPermissionTab, setCreatePermissionTab] = useState<PermissionGroupKey>("tasks");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [usageRole, setUsageRole] = useState<RoleRow | null>(null);
+  const [usage, setUsage] = useState<RoleUsage | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState<string | null>(null);
+  const [usageQuery, setUsageQuery] = useState("");
   const [savedRoles, setSavedRoles] = useState<Record<number, string[]>>(() => {
     const cached = getQueryCache<RoleRow[]>("admin:roles");
     return cached
@@ -1221,6 +1252,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     }
     setError(null);
     const rows = Array.isArray(body) ? (body as RoleRow[]) : [];
+    setActionError(null);
     setQueryCache("admin:roles", rows, { epoch });
     setRoles(rows);
     setSavedRoles(
@@ -1291,10 +1323,39 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   async function remove(row: RoleRow) {
     const response = await apiFetch(`/roles/${row.id}`, { method: "DELETE" });
     if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
+      const detail = explain(await readJson(response), response.status);
+      setActionError(detail);
+      message.error(detail);
       return;
     }
+    setActionError(null);
     await load();
+  }
+
+  async function openUsage(row: RoleRow) {
+    setUsageRole(row);
+    setUsage(null);
+    setUsageError(null);
+    setUsageQuery("");
+    setUsageLoading(true);
+    try {
+      const response = await apiFetch(`/roles/${row.id}/usage`);
+      const body = await readJson(response);
+      if (!response.ok) {
+        setUsageError(explain(body, response.status));
+        return;
+      }
+      const record = (body ?? {}) as Partial<RoleUsage>;
+      setUsage({
+        tasks: Array.isArray(record.tasks) ? record.tasks : [],
+        folders: Array.isArray(record.folders) ? record.folders : [],
+        service_accounts: Array.isArray(record.service_accounts) ? record.service_accounts : [],
+      });
+    } catch (cause: unknown) {
+      setUsageError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setUsageLoading(false);
+    }
   }
 
   const columns: TableColumnsType<RoleRow> = [
@@ -1303,16 +1364,30 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       key: "role",
       width: 210,
       render: (_value, row) => (
-        <div>
-          <div className="flex flex-wrap items-center gap-1.5 font-medium">
-            <span>{row.name}</span>
-            {row.is_system ? <Tag color="gold">System</Tag> : null}
-            {row.is_system && row.is_customized ? (
-              <Tag color="blue">Customized</Tag>
-            ) : null}
-          </div>
-          <div className="text-xs text-fg-muted">Used by {row.in_use} ACL entr{row.in_use === 1 ? "y" : "ies"}</div>
+        <div className="flex flex-wrap items-center gap-1.5 font-medium">
+          <span>{row.name}</span>
+          {row.is_system ? <Tag color="gold">System</Tag> : null}
+          {row.is_system && row.is_customized ? (
+            <Tag color="blue">Customized</Tag>
+          ) : null}
         </div>
+      ),
+    },
+    {
+      title: "In use",
+      key: "in_use",
+      width: 96,
+      render: (_value, row) => (
+        <Button
+          type="link"
+          size="small"
+          className="px-0 tabular-nums"
+          data-testid={`role-in-use-${row.name}`}
+          aria-label={`View usage for ${row.name}`}
+          onClick={() => void openUsage(row)}
+        >
+          {row.in_use}
+        </Button>
       ),
     },
     {
@@ -1349,17 +1424,23 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       align: "right",
       className: "px-3",
       render: (_value, row) => {
-        if (!canManage) return null;
-        const items: RowActionItem[] = [
-          {
+        const items: RowActionItem[] = [];
+        if (canManage) {
+          items.push({
             key: "save",
             label: "Save",
             testId: `role-save-${row.name}`,
             disabled: samePermissions(row.permissions, savedRoles[row.id] ?? []),
             onSelect: () => savePermissions(row, row.permissions),
-          },
-        ];
-        if (row.is_system && row.is_customized) {
+          });
+        }
+        items.push({
+          key: "usage",
+          label: "View usage",
+          testId: `role-view-usage-${row.name}`,
+          onSelect: () => openUsage(row),
+        });
+        if (canManage && row.is_system && row.is_customized) {
           items.push({
             key: "reset",
             label: "Reset",
@@ -1374,7 +1455,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
             onSelect: () => resetRole(row),
           });
         }
-        if (!row.is_system) {
+        if (canManage && !row.is_system) {
           items.push({
             key: "delete",
             label: "Delete",
@@ -1398,9 +1479,48 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     (row, needle) => included(row.name, needle),
   );
 
+  const usageNeedle = usageQuery.trim().toLowerCase();
+  const matchesUsage = (...values: Array<string | null | undefined>) =>
+    usageNeedle === ""
+      ? true
+      : values.some((value) => (value ?? "").toLowerCase().includes(usageNeedle));
+  const usageTasks = usage
+    ? usage.tasks.filter((task) =>
+        matchesUsage(
+          task.dag_name,
+          task.folder_name,
+          task.subject_label,
+          task.subject_id,
+          task.subject_type,
+          task.effect,
+        ),
+      )
+    : [];
+  const usageFolders = usage
+    ? usage.folders.filter((folder) =>
+        matchesUsage(
+          folder.folder_name,
+          folder.subject_label,
+          folder.subject_id,
+          folder.subject_type,
+          folder.effect,
+        ),
+      )
+    : [];
+  const usageAccounts = usage
+    ? usage.service_accounts.filter((account) =>
+        matchesUsage(account.name, account.client_id, account.enabled ? "enabled" : "disabled"),
+      )
+    : [];
+
   return (
     <div className="p-4">
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
+      {actionError ? (
+        <div data-testid="role-action-error" className="mb-3">
+          <Alert type="error" showIcon title={actionError} />
+        </div>
+      ) : null}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <ListSearch label="Search roles" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
@@ -1516,6 +1636,126 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
             />
           </fieldset>
         </form>
+      </Modal>
+      <Modal
+        title={usageRole ? `Role usage · ${usageRole.name}` : "Role usage"}
+        open={usageRole !== null}
+        width={880}
+        onCancel={() => setUsageRole(null)}
+        footer={<Button onClick={() => setUsageRole(null)}>Close</Button>}
+        destroyOnHidden
+      >
+        <div className="flex flex-col gap-4">
+          <Input
+            aria-label="Search role usage"
+            placeholder="Search tasks, folders, or API clients"
+            value={usageQuery}
+            onChange={(event) => setUsageQuery(event.target.value)}
+          />
+          {usageLoading && usage === null ? (
+            <div className="py-8 text-center text-xs text-fg-muted" role="status">
+              Loading role usage…
+            </div>
+          ) : null}
+          {usageError ? <Alert type="error" showIcon title={usageError} /> : null}
+          {usage ? (
+            <div className="flex max-h-[60vh] flex-col gap-5 overflow-y-auto pr-1">
+              <section className="flex flex-col gap-2" data-testid="role-usage-tasks">
+                <div className="flex items-center gap-2">
+                  <h3 className="m-0 text-sm font-semibold">Tasks</h3>
+                  <Tag>{usageTasks.length}{usageNeedle ? ` of ${usage.tasks.length}` : ""}</Tag>
+                </div>
+                {usageTasks.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-fg-muted">
+                    {usage.tasks.length === 0 ? "No tasks are using this role." : "No tasks match this search."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                    {usageTasks.map((task) => (
+                      <div
+                        key={`${task.dag_id}-${task.subject_type}-${task.subject_id}-${task.effect}-${task.dag_name}`}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-foreground">{task.dag_name}</div>
+                          <div className="text-fg-muted">
+                            {task.folder_name ? `Folder: ${task.folder_name}` : "No folder"}
+                          </div>
+                        </div>
+                        <Tag color={task.subject_type === "team" ? "blue" : "default"}>
+                          {task.subject_type === "team" ? "Team" : "User"}: {task.subject_label}
+                        </Tag>
+                        <Tag color={task.effect === "deny" ? "red" : "green"}>
+                          {task.effect === "deny" ? "Deny" : "Allow"}
+                        </Tag>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+              <section className="flex flex-col gap-2" data-testid="role-usage-folders">
+                <div className="flex items-center gap-2">
+                  <h3 className="m-0 text-sm font-semibold">Folders</h3>
+                  <Tag>{usageFolders.length}{usageNeedle ? ` of ${usage.folders.length}` : ""}</Tag>
+                </div>
+                {usageFolders.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-fg-muted">
+                    {usage.folders.length === 0 ? "No folders are using this role." : "No folders match this search."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                    {usageFolders.map((folder) => (
+                      <div
+                        key={`${folder.folder_id}-${folder.subject_type}-${folder.subject_id}-${folder.effect}-${folder.folder_name}`}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1 truncate font-medium text-foreground">
+                          {folder.folder_name}
+                        </div>
+                        <Tag color={folder.subject_type === "team" ? "blue" : "default"}>
+                          {folder.subject_type === "team" ? "Team" : "User"}: {folder.subject_label}
+                        </Tag>
+                        <Tag color={folder.effect === "deny" ? "red" : "green"}>
+                          {folder.effect === "deny" ? "Deny" : "Allow"}
+                        </Tag>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+              <section className="flex flex-col gap-2" data-testid="role-usage-api-clients">
+                <div className="flex items-center gap-2">
+                  <h3 className="m-0 text-sm font-semibold">API Clients</h3>
+                  <Tag>{usageAccounts.length}{usageNeedle ? ` of ${usage.service_accounts.length}` : ""}</Tag>
+                </div>
+                {usageAccounts.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-fg-muted">
+                    {usage.service_accounts.length === 0
+                      ? "No API clients are using this role."
+                      : "No API clients match this search."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                    {usageAccounts.map((account) => (
+                      <div
+                        key={account.id}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-foreground">{account.name}</div>
+                          <div className="truncate font-mono text-fg-muted">{account.client_id}</div>
+                        </div>
+                        <Tag color={account.enabled ? "green" : "default"}>
+                          {account.enabled ? "Enabled" : "Disabled"}
+                        </Tag>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          ) : null}
+        </div>
       </Modal>
     </div>
   );

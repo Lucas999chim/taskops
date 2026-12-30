@@ -1,7 +1,8 @@
 """Machine identity for external systems.
 
 A service account is a machine identity, not a human user. Its task grants
-are evaluated with the live Service Account system role. The raw client secret
+are evaluated with the live permissions of the RbacRole bound to the account
+(``role_id``). The raw client secret
 and the raw access token are never stored. Disabling the account is the
 switch that rejects new exchanges and already issued tokens. Revoking a
 secret stops new exchanges of that secret and revokes every token already
@@ -30,6 +31,11 @@ class ServiceAccount(Base):
         nullable=False,
         default=True,
         server_default="1",
+    )
+    role_id: Mapped[int] = mapped_column(
+        ForeignKey("rbac_roles.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 

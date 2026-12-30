@@ -16,9 +16,12 @@ from app.models.access import (
     FolderAcl,
     RbacRole,
     TaskAcl,
+    TaskFolder,
     Team,
     TeamMember,
 )
+from app.models.dag import Dag
+from app.models.service_account import ServiceAccount
 from app.schemas import (
     ApiDocsSettingWrite,
     AppearanceSettingsWrite,
@@ -373,23 +376,30 @@ def remove_team_member(
     session.commit()
 
 
-def _role_usage_count(session: Session, role_id: int) -> int:
-    folder_count = (
-        session.scalar(
-            select(func.count()).select_from(FolderAcl).where(FolderAcl.role_id == role_id)
-        )
-        or 0
+def _role_usage_counts(session: Session, role_id: int) -> dict[str, int]:
+    folder_count = session.scalar(
+        select(func.count()).select_from(FolderAcl).where(FolderAcl.role_id == role_id)
     )
-    task_count = (
-        session.scalar(
-            select(func.count()).select_from(TaskAcl).where(TaskAcl.role_id == role_id)
-        )
-        or 0
+    task_count = session.scalar(
+        select(func.count()).select_from(TaskAcl).where(TaskAcl.role_id == role_id)
     )
-    return int(folder_count) + int(task_count)
+    service_account_count = session.scalar(
+        select(func.count())
+        .select_from(ServiceAccount)
+        .where(ServiceAccount.role_id == role_id)
+    )
+    return {
+        "tasks": int(task_count or 0),
+        "folders": int(folder_count or 0),
+        "service_accounts": int(service_account_count or 0),
+    }
 
 
-def _role_payload(role: RbacRole, in_use: int) -> dict:
+def _empty_usage_counts() -> dict[str, int]:
+    return {"tasks": 0, "folders": 0, "service_accounts": 0}
+
+
+def _role_payload(role: RbacRole, usage_counts: dict[str, int] | None = None) -> dict:
     is_system = bool(role.is_system)
     permissions = sorted(
         perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS
@@ -399,6 +409,7 @@ def _role_payload(role: RbacRole, in_use: int) -> dict:
         if is_system and role.name in SYSTEM_ROLES
         else None
     )
+    counts = usage_counts or _empty_usage_counts()
     return {
         "id": role.id,
         "name": role.name,
@@ -406,7 +417,8 @@ def _role_payload(role: RbacRole, in_use: int) -> dict:
         "is_system": is_system,
         "default_permissions": default_permissions,
         "is_customized": is_system_role_customized(role),
-        "in_use": in_use,
+        "in_use": sum(counts.values()),
+        "usage_counts": counts,
     }
 
 
@@ -420,17 +432,22 @@ def list_roles(request: Request, session: Session = Depends(get_db)) -> list[dic
     ):
         raise HTTPException(status_code=403, detail="forbidden")
     ensure_system_roles(session)
-    usage: dict[int, int] = {}
-    for model in (FolderAcl, TaskAcl):
+    usage: dict[int, dict[str, int]] = {}
+    for model, key in (
+        (FolderAcl, "folders"),
+        (TaskAcl, "tasks"),
+        (ServiceAccount, "service_accounts"),
+    ):
         for role_id, count in session.execute(
             select(model.role_id, func.count(model.id)).group_by(model.role_id)
         ).all():
-            usage[int(role_id)] = usage.get(int(role_id), 0) + int(count)
+            counts = usage.setdefault(int(role_id), _empty_usage_counts())
+            counts[key] += int(count)
     roles = session.scalars(
         select(RbacRole).order_by(RbacRole.is_system.desc(), RbacRole.name.asc())
     ).all()
     session.commit()
-    return [_role_payload(role, usage.get(role.id, 0)) for role in roles]
+    return [_role_payload(role, usage.get(role.id)) for role in roles]
 
 
 @router.post("/roles", status_code=201)
@@ -455,7 +472,7 @@ def create_role(
         detail={"name": row.name, "permissions": permissions},
     )
     session.commit()
-    return _role_payload(row, 0)
+    return _role_payload(row)
 
 
 @router.patch("/roles/{role_id}")
@@ -495,9 +512,9 @@ def update_role(
             "is_system": bool(row.is_system),
         },
     )
-    in_use = _role_usage_count(session, row.id)
+    usage_counts = _role_usage_counts(session, row.id)
     session.commit()
-    return _role_payload(row, in_use)
+    return _role_payload(row, usage_counts)
 
 
 @router.post("/roles/{role_id}/reset")
@@ -530,9 +547,86 @@ def reset_role(
             "is_system": True,
         },
     )
-    in_use = _role_usage_count(session, row.id)
+    usage_counts = _role_usage_counts(session, row.id)
     session.commit()
-    return _role_payload(row, in_use)
+    return _role_payload(row, usage_counts)
+
+
+@router.get("/roles/{role_id}/usage")
+def role_usage(
+    role_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Read-only list of every task, folder, and API client bound to a role."""
+    require(request, "manage_roles")
+    row = session.get(RbacRole, role_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="role not found")
+    teams = {team.id: team.name for team in session.scalars(select(Team)).all()}
+
+    def subject_label(subject_type: str, subject_id: str) -> str:
+        if subject_type != "team":
+            return subject_id
+        try:
+            team_id = int(subject_id)
+        except (TypeError, ValueError):
+            return subject_id
+        return teams.get(team_id, subject_id)
+
+    task_rows = session.execute(
+        select(TaskAcl, Dag.name, TaskFolder.name)
+        .join(Dag, Dag.id == TaskAcl.dag_id)
+        .outerjoin(TaskFolder, TaskFolder.id == Dag.folder_id)
+        .where(TaskAcl.role_id == role_id)
+        .order_by(Dag.name.asc(), TaskAcl.id.asc())
+    ).all()
+    tasks = [
+        {
+            "dag_id": acl.dag_id,
+            "dag_name": dag_name,
+            "folder_name": folder_name,
+            "subject_type": acl.subject_type,
+            "subject_id": acl.subject_id,
+            "subject_label": subject_label(acl.subject_type, acl.subject_id),
+            "effect": acl.effect,
+        }
+        for acl, dag_name, folder_name in task_rows
+    ]
+    folder_rows = session.execute(
+        select(FolderAcl, TaskFolder.name)
+        .join(TaskFolder, TaskFolder.id == FolderAcl.folder_id)
+        .where(FolderAcl.role_id == role_id)
+        .order_by(TaskFolder.name.asc(), FolderAcl.id.asc())
+    ).all()
+    folders = [
+        {
+            "folder_id": acl.folder_id,
+            "folder_name": folder_name,
+            "subject_type": acl.subject_type,
+            "subject_id": acl.subject_id,
+            "subject_label": subject_label(acl.subject_type, acl.subject_id),
+            "effect": acl.effect,
+        }
+        for acl, folder_name in folder_rows
+    ]
+    accounts = session.scalars(
+        select(ServiceAccount)
+        .where(ServiceAccount.role_id == role_id)
+        .order_by(ServiceAccount.name.asc(), ServiceAccount.id.asc())
+    ).all()
+    service_accounts = [
+        {
+            "id": account.id,
+            "name": account.name,
+            "client_id": account.client_id,
+            "enabled": bool(account.enabled),
+        }
+        for account in accounts
+    ]
+    return {
+        "tasks": tasks,
+        "folders": folders,
+        "service_accounts": service_accounts,
+    }
 
 
 @router.delete("/roles/{role_id}", status_code=204)
@@ -546,12 +640,26 @@ def delete_role(
         raise HTTPException(status_code=404, detail="role not found")
     if row.is_system:
         raise HTTPException(status_code=409, detail="system role is protected")
-    in_use = session.scalar(
+    bound_accounts = session.scalars(
+        select(ServiceAccount)
+        .where(ServiceAccount.role_id == role_id)
+        .order_by(ServiceAccount.name.asc(), ServiceAccount.id.asc())
+    ).all()
+    if bound_accounts:
+        names = ", ".join(account.name for account in bound_accounts)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"role is in use by {len(bound_accounts)} API client(s): {names}"
+            ),
+        )
+    folder_in_use = session.scalar(
         select(func.count()).select_from(FolderAcl).where(FolderAcl.role_id == role_id)
-    ) or session.scalar(
+    )
+    task_in_use = session.scalar(
         select(func.count()).select_from(TaskAcl).where(TaskAcl.role_id == role_id)
     )
-    if in_use:
+    if folder_in_use or task_in_use:
         raise HTTPException(status_code=409, detail="role is in use")
     name = row.name
     session.delete(row)

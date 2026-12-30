@@ -188,7 +188,7 @@ def trigger_dag_route(
     if actor.service_account_id is not None:
         if payload.dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
-        if "task.trigger" not in service_account_permissions(session):
+        if "task.trigger" not in service_account_permissions(session, actor.service_account_id):
             raise HTTPException(status_code=403, detail="forbidden")
         target = session.get(Dag, dag_id)
         if (

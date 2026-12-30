@@ -289,6 +289,7 @@ def test_service_account_five_routes_audited_without_secret_leak(client) -> None
         "account_id": account_id,
         "name": "audit-client",
         "client_id": client_id,
+        "role_id": body["role_id"],
         "dag_ids": [dag_id],
     }
 

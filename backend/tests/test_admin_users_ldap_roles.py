@@ -1,4 +1,4 @@
-"""Admin Users/LDAP merge, name conflicts, and Service Account role authorization."""
+"""Admin Users/LDAP merge, name conflicts, and API client role authorization."""
 
 from __future__ import annotations
 
@@ -7,19 +7,13 @@ from sqlalchemy import select
 from app.database import get_session_factory
 from app.models.access import RbacRole
 from app.models.attempt import Attempt
-from app.models.system_setting import SystemSetting
-from app.services.access import (
-    RBAC_SERVICE_ACCOUNT_ROLE_VERSION,
-    RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY,
-    SYSTEM_ROLES,
-    ensure_system_roles,
-)
+from app.services.access import SYSTEM_ROLES, ensure_system_roles
 from app.services.job_claim import claim_queued_run
 from app.services.ldap_auth import set_directory
 from app.services.run_files import run_directory
 from app.services.run_logs import attempt_log_file
 from app.services.xcom_store import store_attempt_xcom
-from tests.rbac_helpers import login, publish_task, role_id
+from tests.rbac_helpers import login, publish_task
 
 
 class FakeDirectory:
@@ -47,10 +41,13 @@ def _bash_definition(command: str = "true") -> dict:
     }
 
 
-def _service_headers(client, name: str, dag_ids: list[int]) -> tuple[dict, dict[str, str]]:
-    created = client.post(
-        "/service-accounts", json={"name": name, "dag_ids": dag_ids}
-    )
+def _service_headers(
+    client, name: str, dag_ids: list[int], *, role_id: int | None = None
+) -> tuple[dict, dict[str, str]]:
+    body: dict = {"name": name, "dag_ids": dag_ids}
+    if role_id is not None:
+        body["role_id"] = role_id
+    created = client.post("/service-accounts", json=body)
     assert created.status_code == 201, created.text
     account = created.json()
     token = client.post(
@@ -187,68 +184,77 @@ def test_local_and_ldap_allowlist_name_conflicts_return_conflict(client) -> None
     assert "local" in whitelist_against_builtin.json()["detail"]
 
 
-def test_service_account_system_role_edit_reset_and_restart_persistence(client) -> None:
+def test_system_roles_are_the_four_human_roles_and_edits_persist(client) -> None:
     roles = client.get("/roles").json()
     by_name = {row["name"]: row for row in roles}
-    service = by_name["Service Account"]
-    assert service["is_system"] is True
-    assert service["permissions"] == sorted(SYSTEM_ROLES["Service Account"])
-    assert service["permissions"] == ["task.trigger", "task.view"]
-    assert service["default_permissions"] == service["permissions"]
-    assert service["is_customized"] is False
+    assert set(SYSTEM_ROLES) == {"Viewer", "Runner", "Operator", "Editor"}
+    assert "Service Account" not in by_name
+    assert sorted(row["name"] for row in roles if row["is_system"]) == sorted(SYSTEM_ROLES)
+    assert all(row["is_customized"] is False for row in roles if row["is_system"])
 
-    assert client.patch(f"/roles/{service['id']}", json={"name": "Service"}).status_code == 409
-    assert client.delete(f"/roles/{service['id']}").status_code == 409
+    runner = by_name["Runner"]
+    assert runner["is_system"] is True
+    assert runner["permissions"] == sorted(SYSTEM_ROLES["Runner"])
+    assert runner["default_permissions"] == runner["permissions"]
 
-    runner_id = role_id(client, "Runner")
+    assert client.patch(f"/roles/{runner['id']}", json={"name": "Service"}).status_code == 409
+    assert client.delete(f"/roles/{runner['id']}").status_code == 409
+
     runner_custom = sorted(set(SYSTEM_ROLES["Runner"]) | {"task.view_xcom"})
-    assert client.patch(
-        f"/roles/{runner_id}", json={"permissions": runner_custom}
-    ).status_code == 200
-
-    customized = sorted(set(SYSTEM_ROLES["Service Account"]) | {"task.view_logs"})
     patched = client.patch(
-        f"/roles/{service['id']}", json={"permissions": customized}
+        f"/roles/{runner['id']}", json={"permissions": runner_custom}
     )
     assert patched.status_code == 200, patched.text
     assert patched.json()["is_customized"] is True
 
-    # Simulate a restart / repeated bootstrap. Neither customized role is overwritten.
+    # Simulate a restart / repeated bootstrap: customizations are never overwritten
+    # and the removed Service Account system role is not recreated.
     with get_session_factory()() as session:
         ensure_system_roles(session)
         session.commit()
-        marker = session.get(SystemSetting, RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY)
-        assert marker is not None and marker.value == RBAC_SERVICE_ACCOUNT_ROLE_VERSION
-        role = session.scalar(select(RbacRole).where(RbacRole.name == "Service Account"))
-        assert role is not None and sorted(role.permissions) == customized
+        role = session.scalar(select(RbacRole).where(RbacRole.name == "Runner"))
+        assert role is not None and sorted(role.permissions) == runner_custom
+        assert session.scalar(
+            select(RbacRole).where(RbacRole.name == "Service Account")
+        ) is None
 
     listed = {row["name"]: row for row in client.get("/roles").json()}
-    assert listed["Service Account"]["permissions"] == customized
     assert listed["Runner"]["permissions"] == runner_custom
+    assert "Service Account" not in listed
 
-    reset = client.post(f"/roles/{service['id']}/reset")
+    reset = client.post(f"/roles/{runner['id']}/reset")
     assert reset.status_code == 200, reset.text
-    assert reset.json()["permissions"] == sorted(SYSTEM_ROLES["Service Account"])
+    assert reset.json()["permissions"] == sorted(SYSTEM_ROLES["Runner"])
     assert reset.json()["is_customized"] is False
     audits = client.get("/audits", params={"action": "role_reset"}).json()["items"]
     assert any(
-        row["resource_id"] == str(service["id"])
-        and row["detail"]["name"] == "Service Account"
-        and "task.view_logs" in row["detail"]["previous_permissions"]
-        and "task.view_logs" not in row["detail"]["permissions"]
+        row["resource_id"] == str(runner["id"])
+        and row["detail"]["name"] == "Runner"
+        and "task.view_xcom" in row["detail"]["previous_permissions"]
+        and "task.view_xcom" not in row["detail"]["permissions"]
         for row in audits
     )
-    listed = {row["name"]: row for row in client.get("/roles").json()}
-    assert listed["Runner"]["permissions"] == runner_custom
 
 
-def test_api_client_permissions_follow_service_account_role_live(client) -> None:
+def test_api_client_permissions_follow_bound_role_live(client) -> None:
     granted = publish_task(client, "service-role-granted")
     ungranted = publish_task(client, "service-role-ungranted")
-    _account, headers = _service_headers(client, "role-live-client", [granted])
+    created_role = client.post(
+        "/roles",
+        json={
+            "name": "Integration Live Role",
+            "permissions": ["task.view", "task.trigger"],
+        },
+    )
+    assert created_role.status_code == 201, created_role.text
+    client_role_id = created_role.json()["id"]
+    account, headers = _service_headers(
+        client, "role-live-client", [granted], role_id=client_role_id
+    )
+    assert account["role_id"] == client_role_id
     run_id, attempt_id = _seed_failed_run(client, granted, headers)
 
-    # Default role: view + trigger only.
+    # Default binding: view + trigger only.
     default_log = client.get(
         f"/runs/{run_id}/attempts/{attempt_id}/log", headers=headers
     )
@@ -265,10 +271,9 @@ def test_api_client_permissions_follow_service_account_role_live(client) -> None
         json={"dag_version_id": other_version},
     ).status_code == 403
 
-    service_id = role_id(client, "Service Account")
     # Remove trigger: existing tokens immediately lose trigger access.
     assert client.patch(
-        f"/roles/{service_id}", json={"permissions": ["task.view"]}
+        f"/roles/{client_role_id}", json={"permissions": ["task.view"]}
     ).status_code == 200
     assert client.post(
         f"/dags/{granted}/trigger",
@@ -285,7 +290,7 @@ def test_api_client_permissions_follow_service_account_role_live(client) -> None
         "task.view_xcom",
     ]
     assert client.patch(
-        f"/roles/{service_id}", json={"permissions": expanded}
+        f"/roles/{client_role_id}", json={"permissions": expanded}
     ).status_code == 200
     tech_log = client.get(
         f"/runs/{run_id}/attempts/{attempt_id}/log", headers=headers
@@ -322,12 +327,15 @@ def test_api_client_permissions_follow_service_account_role_live(client) -> None
     human_run_id = human_run.json()["id"]
     assert client.get(f"/runs/{human_run_id}/artifacts", headers=headers).status_code == 403
 
-    # Reset returns API clients to the default capability set on the next call.
-    assert client.post(f"/roles/{service_id}/reset").status_code == 200
-    reset_log = client.get(
+    # Narrowing the bound role immediately removes the capabilities again.
+    assert client.patch(
+        f"/roles/{client_role_id}",
+        json={"permissions": ["task.view", "task.trigger"]},
+    ).status_code == 200
+    narrowed_log = client.get(
         f"/runs/{run_id}/attempts/{attempt_id}/log", headers=headers
     )
-    assert reset_log.status_code == 200, reset_log.text
-    assert reset_log.json()["can_view_technical_logs"] is False
+    assert narrowed_log.status_code == 200, narrowed_log.text
+    assert narrowed_log.json()["can_view_technical_logs"] is False
     assert client.get(f"/runs/{run_id}/artifacts", headers=headers).status_code == 403
     assert client.get(f"/runs/{run_id}/xcom", headers=headers).status_code == 403
