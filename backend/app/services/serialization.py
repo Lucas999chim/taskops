@@ -215,6 +215,27 @@ def strip_run_definition(payload: dict) -> dict:
     version endpoints, which strip it the same way.
     """
     payload.pop("definition", None)
+    payload.pop("try_node_id", None)
+    # Keep machine clients' attempt rows for polling/log access while removing
+    # node identity and topology fields they must never see.
+    attempts = payload.get("attempts")
+    if isinstance(attempts, list):
+        for attempt in attempts:
+            if isinstance(attempt, dict):
+                attempt["node_id"] = None
+                attempt["operator"] = None
+                attempt["node_class"] = None
+                attempt["selected_edge"] = None
+                attempt["selected_nodes"] = None
+    return payload
+
+
+def strip_run_summary_node_ids(payload: dict) -> dict:
+    """Null node identifier fields in a run list/summary payload."""
+    if "try_node_id" in payload:
+        payload["try_node_id"] = None
+    if "node_id" in payload:
+        payload["node_id"] = None
     return payload
 
 
@@ -571,6 +592,39 @@ def _operators(definition: object) -> dict[str, str]:
         if isinstance(node_id, str) and isinstance(operator, str):
             found[node_id] = operator
     return found
+
+
+_AUDIT_NODE_DETAIL_KEYS: frozenset[str] = frozenset(
+    {
+        "node_id",
+        "node_ids",
+        "try_node_id",
+        "marked_node_ids",
+        "selected_node_ids",
+        "dispatched_node_ids",
+        "failed_node_ids",
+        "selected_nodes",
+        "marked_nodes",
+        "failed_nodes",
+        "node_name",
+        "node_names",
+        "node_label",
+        "node_labels",
+    }
+)
+
+
+def strip_audit_node_identifiers(value: object) -> object:
+    """Return a deep copy with every node-identifying detail key removed."""
+    if isinstance(value, dict):
+        return {
+            key: strip_audit_node_identifiers(item)
+            for key, item in value.items()
+            if str(key) not in _AUDIT_NODE_DETAIL_KEYS
+        }
+    if isinstance(value, list):
+        return [strip_audit_node_identifiers(item) for item in value]
+    return value
 
 
 def audit_payload(row: Audit) -> dict:

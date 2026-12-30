@@ -7,11 +7,14 @@ tasks where the caller effectively holds ``task.view_dag``.
 
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import select
 
 from app.database import get_session_factory
 from app.models.access import RbacRole
 from app.models.attempt import Attempt
+from app.models.run import CLEAR_CONFIRM_TEXT
 from app.models.system_setting import SystemSetting
 from app.services.access import (
     ALL_PERMISSIONS,
@@ -25,6 +28,7 @@ from app.services.job_claim import claim_queued_run
 from app.services.logs import attempt_log_file
 from app.services.run_files import run_directory
 from tests.rbac_helpers import (
+    create_folder,
     create_local_user,
     grant_task_acl,
     login,
@@ -458,11 +462,468 @@ def test_api_client_never_receives_graph_even_with_view_dag_role(client) -> None
         json={"dag_version_id": version_id},
     )
     assert triggered.status_code == 201, triggered.text
-    assert "definition" not in triggered.json()
-    run_id = int(triggered.json()["id"])
+    triggered_body = triggered.json()
+    assert "definition" not in triggered_body
+    assert "try_node_id" not in triggered_body
+    assert all(
+        attempt["node_id"] is None and attempt["operator"] is None
+        for attempt in triggered_body["attempts"]
+    )
+    assert "secret_step" not in triggered.text
+    run_id = int(triggered_body["id"])
     detail = client.get(f"/runs/{run_id}", headers=headers)
     assert detail.status_code == 200, detail.text
-    assert "definition" not in detail.json()
+    detail_body = detail.json()
+    assert "definition" not in detail_body
+    assert "try_node_id" not in detail_body
+    assert all(
+        attempt["node_id"] is None and attempt["operator"] is None
+        for attempt in detail_body["attempts"]
+    )
     assert "Confidential Node" not in detail.text
+    assert "secret_step" not in detail.text
     # Node Runs remains human-only for API clients.
     assert client.get("/node-runs", headers=headers).status_code == 403
+
+
+def _create_role(client, name: str, permissions: list[str]) -> int:
+    created = client.post("/roles", json={"name": name, "permissions": permissions})
+    assert created.status_code == 201, created.text
+    return int(created.json()["id"])
+
+
+def _service_headers(client, name: str, dag_ids: list[int], role_id_value: int) -> dict[str, str]:
+    created = client.post(
+        "/service-accounts",
+        json={"name": name, "dag_ids": dag_ids, "role_id": role_id_value},
+    )
+    assert created.status_code == 201, created.text
+    account = created.json()
+    exchanged = client.post(
+        "/auth/token",
+        json={
+            "client_id": account["client_id"],
+            "client_secret": account["client_secret"],
+        },
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    return {"Authorization": f"Bearer {exchanged.json()['access_token']}"}
+
+
+def _write_report_log(dag_id: int, run_id: int, attempt_id: int) -> None:
+    log_path = attempt_log_file(dag_id, run_id, attempt_id)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(
+        "[2026-12-30T08:00:00.000Z] INFO - started python\n"
+        "[2026-12-30T08:00:00.100Z] INFO - operator python node secret_step\n"
+        "[2026-12-30T08:00:00.200Z] INFO - running python: inline interpreter\n"
+        "[2026-12-30T08:00:00.300Z] INFO [USER] - QA215_USER_OUTPUT\n"
+        "[2026-12-30T08:00:00.400Z] INFO - operator bash node after_step\n"
+        "[2026-12-30T08:00:00.500Z] INFO - running bash: echo QA215A_AFTER_STEP_USER_OUTPUT; true\n"
+        "[2026-12-30T08:00:00.600Z] INFO - bash exited with code 0: QA215A_AFTER_STEP_USER_OUTPUT\n"
+        "[2026-12-30T08:00:00.700Z] ERROR - SAFE_TECHNICAL_DETAIL\n"
+        "[2026-12-30T08:00:00.800Z] ERROR - File \"/srv/app/logs/17/12/34.log\" missing\n"
+        "[2026-12-30T08:00:00.900Z] ERROR - failure on secret_step: boom\n",
+        encoding="utf-8",
+    )
+
+
+def test_no_view_dag_with_view_logs_sanitizes_technical_logs(client) -> None:
+    dag_id = _publish_graph(client, "dag-permission-logs-no-dag")
+    run_id, attempt_id = _trigger_with_files(client, dag_id)
+    _write_report_log(dag_id, run_id, attempt_id)
+
+    _create_role(
+        client,
+        "Logs Without Dag",
+        ["task.view", "task.view_logs"],
+    )
+    logs_reader = _user_with_role(client, "dag-logs-reader", dag_id, "Logs Without Dag")
+    operator = _user_with_role(client, "dag-logs-operator", dag_id, "Operator")
+
+    logs = client.get(
+        f"/runs/{run_id}/logs", headers=logs_reader, params={"view": "all"}
+    )
+    assert logs.status_code == 200, logs.text
+    body = logs.json()
+    assert body["view"] == "all"
+    assert body["can_view_technical_logs"] is True
+    assert "QA215_USER_OUTPUT" in logs.text
+    assert "SAFE_TECHNICAL_DETAIL" in logs.text
+    for leaked in (
+        "secret_step",
+        "after_step",
+        "Confidential Node",
+        "operator python",
+        "operator bash",
+        "running bash",
+        "running python",
+        "QA215A_AFTER_STEP_USER_OUTPUT",
+        "/srv/app/logs",
+        "File \"/",
+        "bash exited with code",
+        "started python",
+    ):
+        assert leaked not in logs.text, leaked
+    assert len(body["nodes"]) == 1
+    assert body["nodes"][0]["label"] == "Run output"
+    assert body["nodes"][0]["operator_type"] is None
+
+    attempt = client.get(
+        f"/runs/{run_id}/attempts/{attempt_id}/log",
+        headers=logs_reader,
+        params={"view": "all"},
+    )
+    assert attempt.status_code == 200, attempt.text
+    assert attempt.json()["view"] == "all"
+    assert "QA215_USER_OUTPUT" in attempt.text
+    assert "SAFE_TECHNICAL_DETAIL" in attempt.text
+    assert attempt.json()["log_path"] is None
+    for leaked in (
+        "secret_step",
+        "after_step",
+        "operator python",
+        "operator bash",
+        "running bash",
+        "QA215A_AFTER_STEP_USER_OUTPUT",
+        "/srv/app/logs",
+    ):
+        assert leaked not in attempt.text, leaked
+
+    download = client.get(
+        f"/runs/{run_id}/attempts/{attempt_id}/log",
+        headers=logs_reader,
+        params={"download": "true", "view": "all"},
+    )
+    assert download.status_code == 200
+    assert "QA215_USER_OUTPUT" in download.text
+    assert "SAFE_TECHNICAL_DETAIL" in download.text
+    for leaked in (
+        "secret_step",
+        "after_step",
+        "operator python",
+        "operator bash",
+        "running bash",
+        "QA215A_AFTER_STEP_USER_OUTPUT",
+        "/srv/app/logs",
+    ):
+        assert leaked not in download.text, leaked
+
+    # An Operator with task.view_dag keeps the full technical detail.
+    op_logs = client.get(
+        f"/runs/{run_id}/logs", headers=operator, params={"view": "all"}
+    )
+    assert op_logs.status_code == 200, op_logs.text
+    assert "operator python node secret_step" in op_logs.text
+    assert "running bash: echo QA215A_AFTER_STEP_USER_OUTPUT" in op_logs.text
+    op_attempt = client.get(
+        f"/runs/{run_id}/attempts/{attempt_id}/log",
+        headers=operator,
+        params={"view": "all"},
+    )
+    assert op_attempt.status_code == 200
+    assert "operator python node secret_step" in op_attempt.json()["content"]
+
+
+def test_no_view_dag_hides_try_node_id_in_debug_lists(client) -> None:
+    dag_id = _publish_graph(client, "dag-permission-debug-lists")
+    tried = client.post(
+        f"/dags/{dag_id}/try-run",
+        json={"node_id": "secret_step", "definition": ISOLATION_DEF},
+    )
+    assert tried.status_code == 201, tried.text
+    tried_body = tried.json()
+    assert tried_body["try_node_id"] == "secret_step"
+    debug_run_id = int(tried_body["id"])
+
+    runner = _user_with_role(client, "dag-debug-runner", dag_id, "Runner")
+    operator = _user_with_role(client, "dag-debug-operator", dag_id, "Operator")
+
+    runner_debug = client.get(
+        f"/dags/{dag_id}/debug-runs", headers=runner, params={"limit": 50}
+    )
+    assert runner_debug.status_code == 200, runner_debug.text
+    rows = runner_debug.json()["items"]
+    assert any(row["id"] == debug_run_id for row in rows)
+    target = next(row for row in rows if row["id"] == debug_run_id)
+    assert target["try_node_id"] is None
+    assert "secret_step" not in runner_debug.text
+
+    runner_global = client.get(
+        "/runs", headers=runner, params={"kind": "debug", "limit": 50}
+    )
+    assert runner_global.status_code == 200, runner_global.text
+    target = next(
+        row for row in runner_global.json()["items"] if row["id"] == debug_run_id
+    )
+    assert target["try_node_id"] is None
+    assert "secret_step" not in runner_global.text
+
+    runner_detail = client.get(f"/runs/{debug_run_id}", headers=runner)
+    assert runner_detail.status_code == 200, runner_detail.text
+    assert "try_node_id" not in runner_detail.json()
+    assert "secret_step" not in runner_detail.text
+
+    operator_debug = client.get(f"/dags/{dag_id}/debug-runs", headers=operator)
+    assert operator_debug.status_code == 200
+    op_target = next(
+        row for row in operator_debug.json()["items"] if row["id"] == debug_run_id
+    )
+    assert op_target["try_node_id"] == "secret_step"
+
+
+def test_self_read_audits_strip_node_identifiers_without_view_dag(client) -> None:
+    task_a = _publish_graph(client, "dag-permission-audit-a")
+    task_b = _publish_graph(client, "dag-permission-audit-b")
+    _create_role(
+        client,
+        "Audit Ops No Dag",
+        [
+            "task.view",
+            "task.edit",
+            "task.trigger",
+            "task.clear",
+            "task.mark_success",
+        ],
+    )
+    create_local_user(client, "dag-audit-mixed")
+    grant_task_acl(client, task_a, "dag-audit-mixed", "Operator")
+    grant_task_acl(client, task_b, "dag-audit-mixed", "Audit Ops No Dag")
+    user_headers = login(client, "dag-audit-mixed")
+
+    clear_a, _ = _trigger_with_files(client, task_a)
+    mark_a, _ = _trigger_with_files(client, task_a)
+    clear_b, _ = _trigger_with_files(client, task_b)
+    mark_b, _ = _trigger_with_files(client, task_b)
+    for run_id in (clear_a, clear_b):
+        cleared = client.post(
+            f"/runs/{run_id}/clear",
+            headers=user_headers,
+            json={
+                "confirm_text": CLEAR_CONFIRM_TEXT,
+                "node_id": "secret_step",
+                "cascade": True,
+            },
+        )
+        assert cleared.status_code == 200, cleared.text
+    for run_id in (mark_a, mark_b):
+        marked = client.post(f"/runs/{run_id}/mark-success", headers=user_headers)
+        assert marked.status_code == 200, marked.text
+    tried_b = client.post(
+        f"/dags/{task_b}/try-run",
+        headers=user_headers,
+        json={"node_id": "secret_step", "definition": ISOLATION_DEF},
+    )
+    assert tried_b.status_code == 201, tried_b.text
+
+    audits = client.get("/audits", headers=user_headers, params={"limit": 100})
+    assert audits.status_code == 200, audits.text
+    rows = audits.json()["items"]
+    assert rows
+    serialized = json.dumps(rows)
+
+    clear_rows = {
+        int(row["resource_id"]): row
+        for row in rows
+        if row["action"] == "clear" and row["resource_type"] == "run"
+    }
+    mark_rows = {
+        int(row["resource_id"]): row
+        for row in rows
+        if row["action"] == "mark_success" and row["resource_type"] == "run"
+    }
+    # Task A grants task.view_dag (Operator): node detail stays.
+    assert clear_rows[clear_a]["detail"]["node_ids"]
+    assert "secret_step" in clear_rows[clear_a]["detail"]["node_ids"]
+    assert "secret_step" in mark_rows[mark_a]["detail"]["marked_node_ids"]
+    # Task B has no task.view_dag: every node identifier is stripped, while
+    # unrelated run fields stay readable.
+    detail_b = clear_rows[clear_b]["detail"]
+    assert "node_id" not in detail_b
+    assert "node_ids" not in detail_b
+    assert detail_b["cascade"] is True
+    assert detail_b["previous_status"]
+    mark_detail_b = mark_rows[mark_b]["detail"]
+    assert "marked_node_ids" not in mark_detail_b
+    assert "dispatched_node_ids" not in mark_detail_b
+    assert mark_detail_b["scope"] == "run"
+    try_rows = [
+        row
+        for row in rows
+        if row["action"] == "trigger" and row["resource_id"] == str(tried_b.json()["id"])
+    ]
+    assert try_rows
+    assert "node_id" not in try_rows[0]["detail"]
+    assert "try_node_id" not in try_rows[0]["detail"]
+    allowed_resource_ids = {str(clear_a), str(mark_a)}
+    # No node id from task B leaks through any of the caller's audit rows,
+    # while task A's allowed node detail remains present.
+    assert "secret_step" not in json.dumps(
+        [row for row in rows if row["resource_id"] not in allowed_resource_ids]
+    )
+    assert "secret_step" in serialized
+
+    # Global Admin still receives the full detail for task B.
+    admin_audits = client.get("/audits", params={"limit": 100})
+    assert admin_audits.status_code == 200
+    admin_clear_b = next(
+        row
+        for row in admin_audits.json()["items"]
+        if row["action"] == "clear" and row["resource_id"] == str(clear_b)
+    )
+    assert "secret_step" in admin_clear_b["detail"]["node_ids"]
+
+    # Granted task.view_dag on task B, the same user's audit detail returns.
+    _create_role(client, "Audit Dag Reader", ["task.view", "task.view_dag"])
+    grant_task_acl(client, task_b, "dag-audit-mixed", "Audit Dag Reader")
+    granted = client.get("/audits", headers=user_headers, params={"limit": 100})
+    assert granted.status_code == 200
+    granted_clear_b = next(
+        row
+        for row in granted.json()["items"]
+        if row["action"] == "clear" and row["resource_id"] == str(clear_b)
+    )
+    assert "secret_step" in granted_clear_b["detail"]["node_ids"]
+
+
+def test_version_definition_endpoints_require_view_dag_or_edit(client) -> None:
+    dag_id = _publish_graph(
+        client,
+        "dag-permission-versions",
+        {
+            "nodes": [
+                {
+                    "id": "secret_step",
+                    "display_name": "Confidential Node",
+                    "operator": "python",
+                    "config": {"code": "print('QA215_SECRET_CODE')"},
+                },
+                {
+                    "id": "after_step",
+                    "display_name": "Downstream Node",
+                    "operator": "bash",
+                    "config": {"command": "echo QA215_SECRET_COMMAND"},
+                },
+            ],
+            "edges": [{"source": "secret_step", "target": "after_step"}],
+        },
+    )
+    version_rows = client.get(f"/dags/{dag_id}/versions").json()
+    version_id = int(version_rows[0]["id"])
+    saved = client.put(
+        f"/dags/{dag_id}/draft",
+        json={"definition": ISOLATION_DEF},
+    )
+    assert saved.status_code == 200, saved.text
+
+    viewer = _user_with_role(client, "dag-version-viewer", dag_id, "Viewer")
+    viewer_list = client.get(f"/dags/{dag_id}/versions", headers=viewer)
+    assert viewer_list.status_code == 200, viewer_list.text
+    assert isinstance(viewer_list.json(), list) and viewer_list.json()
+    assert all("definition" not in row for row in viewer_list.json())
+    assert {"id", "version", "is_active", "archived", "created_at"} <= set(
+        viewer_list.json()[0]
+    )
+    for leaked in ("secret_step", "after_step", "QA215_SECRET_CODE", "definition"):
+        assert leaked not in viewer_list.text, leaked
+
+    viewer_detail = client.get(
+        f"/dags/{dag_id}/versions/{version_id}", headers=viewer
+    )
+    assert viewer_detail.status_code == 200, viewer_detail.text
+    detail_body = viewer_detail.json()
+    assert "definition" not in detail_body
+    assert detail_body["id"] == version_id
+    assert detail_body["version"] == 1
+    assert "is_active" in detail_body and "archived" in detail_body
+    assert "secret_step" not in viewer_detail.text
+    assert "QA215_SECRET_CODE" not in viewer_detail.text
+
+    viewer_draft = client.get(f"/dags/{dag_id}/draft", headers=viewer)
+    assert viewer_draft.status_code == 200
+    assert "definition" not in viewer_draft.json()
+    assert "secret_step" not in viewer_draft.text
+
+    assert client.get(f"/dags/{dag_id}/export", headers=viewer).status_code == 403
+    assert (
+        client.post(
+            f"/dags/{dag_id}/clone",
+            headers=viewer,
+            json={"name": "Viewer Clone", "source": "active"},
+        ).status_code
+        == 403
+    )
+
+    # task.edit without task.view_dag keeps Design and export working.
+    edit_role = client.post(
+        "/roles",
+        json={"name": "Editor Without Dag", "permissions": ["task.view", "task.edit"]},
+    )
+    assert edit_role.status_code == 201, edit_role.text
+    editor = _user_with_role(client, "dag-version-editor-no-dag", dag_id, "Editor Without Dag")
+    editor_list = client.get(f"/dags/{dag_id}/versions", headers=editor)
+    assert editor_list.status_code == 200
+    assert isinstance(editor_list.json()[0].get("definition"), dict)
+    editor_detail = client.get(
+        f"/dags/{dag_id}/versions/{version_id}", headers=editor
+    )
+    assert editor_detail.status_code == 200
+    assert isinstance(editor_detail.json().get("definition"), dict)
+    editor_draft = client.get(f"/dags/{dag_id}/draft", headers=editor)
+    assert editor_draft.status_code == 200
+    assert isinstance(editor_draft.json().get("definition"), dict)
+    editor_export = client.get(f"/dags/{dag_id}/export", headers=editor)
+    assert editor_export.status_code == 200, editor_export.text
+    assert isinstance(editor_export.json().get("definition"), dict)
+
+    # task.view_dag without task.edit can read definitions but not write.
+    _create_role(client, "Dag Reader No Edit", ["task.view", "task.view_dag"])
+    reader = _user_with_role(client, "dag-version-reader", dag_id, "Dag Reader No Edit")
+    reader_list = client.get(f"/dags/{dag_id}/versions", headers=reader)
+    assert reader_list.status_code == 200
+    assert isinstance(reader_list.json()[0].get("definition"), dict)
+    reader_detail = client.get(
+        f"/dags/{dag_id}/versions/{version_id}", headers=reader
+    )
+    assert reader_detail.status_code == 200
+    assert isinstance(reader_detail.json().get("definition"), dict)
+    reader_draft = client.get(f"/dags/{dag_id}/draft", headers=reader)
+    assert reader_draft.status_code == 200
+    assert isinstance(reader_draft.json().get("definition"), dict)
+    assert "workdir_root" not in reader_draft.json()
+    reader_export = client.get(f"/dags/{dag_id}/export", headers=reader)
+    assert reader_export.status_code == 200, reader_export.text
+    assert isinstance(reader_export.json().get("definition"), dict)
+
+    # Mixed permissions: view_dag on A only.
+    other_dag = _publish_graph(client, "dag-permission-versions-other")
+    create_local_user(client, "dag-version-mixed")
+    grant_task_acl(client, dag_id, "dag-version-mixed", "Operator")
+    grant_task_acl(client, other_dag, "dag-version-mixed", "Viewer")
+    mixed = login(client, "dag-version-mixed")
+    mixed_a = client.get(f"/dags/{dag_id}/versions", headers=mixed)
+    mixed_b = client.get(f"/dags/{other_dag}/versions", headers=mixed)
+    assert mixed_a.status_code == 200 and mixed_a.json()[0].get("definition")
+    assert mixed_b.status_code == 200 and "definition" not in mixed_b.json()[0]
+    other_version = int(mixed_b.json()[0]["id"])
+    mixed_b_detail = client.get(
+        f"/dags/{other_dag}/versions/{other_version}", headers=mixed
+    )
+    assert mixed_b_detail.status_code == 200
+    assert "definition" not in mixed_b_detail.json()
+
+    # Service accounts keep their existing no-definition boundary.
+    client_role = _create_role(
+        client,
+        "Version Client Role",
+        ["task.view", "task.view_dag", "task.trigger", "task.download_artifacts"],
+    )
+    service = _service_headers(client, "version-client", [dag_id], client_role)
+    service_versions = client.get(f"/dags/{dag_id}/versions", headers=service)
+    assert service_versions.status_code == 200, service_versions.text
+    assert all("definition" not in row for row in service_versions.json())
+    assert client.get(f"/dags/{dag_id}/export", headers=service).status_code == 403
+    assert (
+        client.get(f"/dags/{dag_id}/versions/{version_id}", headers=service).status_code
+        == 403
+    )

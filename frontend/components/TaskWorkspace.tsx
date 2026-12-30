@@ -656,6 +656,10 @@ export function TaskWorkspace() {
       folders.find((folder) => folder.id === selectedFolderId)?.can_create_task === true);
   const defaultActionFolderId = selectedFolderWritable ? selectedFolderId : null;
   const canDesign = admin || hasTaskPermission(displayedDetail?.permissions, "task.edit");
+  const canCompareVersions =
+    admin ||
+    canDesign ||
+    hasTaskPermission(displayedDetail?.permissions, "task.view_dag");
   const canTrigger = admin || hasTaskPermission(displayedDetail?.permissions, "task.trigger");
   const canCancel = admin || hasTaskPermission(displayedDetail?.permissions, "task.cancel");
   const canDownloadArtifacts =
@@ -1726,6 +1730,7 @@ export function TaskWorkspace() {
                   taskId={displayedDetail.id}
                   onViewRun={openRunDetail}
                   active={effectiveTab === "history"}
+                  canCompare={canCompareVersions}
                 />
               </div>
             ) : null}

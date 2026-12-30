@@ -39,20 +39,25 @@ from app.schemas import (
     NodeBatchClearCreate,
 )
 from app.services.access import (
+    can_view_run_dag,
     can_view_technical_logs,
     is_global_admin,
     require_task_perm,
     task_permissions,
+    task_permissions_many,
     visible_dag_ids,
     visible_dag_ids_with_permission,
 )
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
+from app.services.graph import node_map
 from app.services.lifecycle import load_attempts
 from app.services.logs import (
     attempt_log_file,
+    filter_user_log_lines,
     read_log_slice,
     read_user_log_full,
+    sanitize_log_text_no_dag,
 )
 from app.services.mark_success import (
     MarkSuccessRejected,
@@ -88,6 +93,7 @@ from app.services.serialization import (
     run_list_payload,
     run_payload,
     sanitize_run_payload,
+    strip_run_summary_node_ids,
 )
 from app.services.xcom_store import read_attempt_xcom
 
@@ -171,15 +177,27 @@ def list_runs(
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
     counts = run_node_progress_counts(session, [run.id for run, _name, _number in rows])
-    items = [
-        run_list_payload(
+    page_dags = (
+        session.scalars(
+            select(Dag).where(Dag.id.in_({run.dag_id for run, _name, _number in rows}))
+        ).all()
+        if rows
+        else []
+    )
+    page_permissions = task_permissions_many(session, actor, page_dags)
+    items = []
+    for run, name, number in rows:
+        item = run_list_payload(
             run,
             name,
             version=number,
             node_counts=counts.get(run.id),
         )
-        for run, name, number in rows
-    ]
+        if not can_view_run_dag(
+            actor, page_permissions.get(run.dag_id, frozenset())
+        ):
+            strip_run_summary_node_ids(item)
+        items.append(item)
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
@@ -453,11 +471,7 @@ def list_run_artifacts_route(
     _dag, permissions = require_task_perm(
         session, actor, run.dag_id, "task.download_artifacts"
     )
-    missing_dag_permission = (
-        actor.service_account_id is None
-        and not is_global_admin(actor)
-        and "task.view_dag" not in permissions
-    )
+    missing_dag_permission = not can_view_run_dag(actor, permissions)
     if node_id is not None and missing_dag_permission:
         raise HTTPException(status_code=403, detail="forbidden")
     payload = list_run_artifacts(run.dag_id, run.id, node_id=node_id)
@@ -542,18 +556,16 @@ def get_run_logs(
         raise HTTPException(status_code=403, detail="forbidden")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     effective_view = _resolve_log_view(view, can_tech)
+    hide_node_identity = not can_view_run_dag(actor, permissions)
     payload = run_logs_payload(
         session,
         run,
         include_technical_logs=can_tech,
         view=effective_view,
+        redact_node_identity=hide_node_identity,
     )
     payload["permissions"] = sorted(permissions)
-    if (
-        actor.service_account_id is None
-        and not is_global_admin(actor)
-        and "task.view_dag" not in permissions
-    ):
+    if hide_node_identity:
         redact_run_log_node_identity(payload)
     return payload
 
@@ -573,11 +585,7 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view_xcom")
-    hide_node_ids = (
-        actor.service_account_id is None
-        and not is_global_admin(actor)
-        and "task.view_dag" not in permissions
-    )
+    hide_node_ids = not can_view_run_dag(actor, permissions)
     return {
         "run_id": run.id,
         "attempts": [
@@ -818,6 +826,10 @@ def read_attempt_log(
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     effective_view = _resolve_log_view(view, can_tech)
     user_only = effective_view == "output"
+    hide_node_identity = not can_view_run_dag(actor, permissions)
+    node_ids, operators, labels = _run_log_tokens(
+        session, run, attempt.node_id
+    )
     path = attempt_log_file(run.dag_id, run.id, attempt.id)
     if download:
         filename = f"{attempt.id}.log"
@@ -837,21 +849,52 @@ def read_attempt_log(
                 media_type="text/plain; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="{filename}"'},
             )
+        if hide_node_identity:
+            raw_text = path.read_text(encoding="utf-8", errors="replace")
+            sanitized = sanitize_log_text_no_dag(
+                raw_text, node_ids=node_ids, operators=operators, labels=labels
+            )
+            return Response(
+                content=sanitized.encode("utf-8"),
+                media_type="text/plain; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
         return FileResponse(
             path,
             media_type="text/plain; charset=utf-8",
             filename=filename,
         )
-    content, next_offset, eof = read_log_slice(
-        run.dag_id,
-        run.id,
-        attempt.id,
-        offset,
-        user_only=user_only,
-    )
+    if hide_node_identity:
+        # Restricted callers get one fully sanitized snapshot so a topology line
+        # can never straddle a byte-slice boundary and leak a partial node id.
+        if path.is_file():
+            next_offset = path.stat().st_size
+            if offset == 0:
+                raw_text = path.read_text(encoding="utf-8", errors="replace")
+                content = sanitize_log_text_no_dag(
+                    raw_text, node_ids=node_ids, operators=operators, labels=labels
+                )
+                if user_only:
+                    content = filter_user_log_lines(content)
+            else:
+                content = ""
+            eof = True
+        else:
+            content, next_offset, eof = "", 0, True
+    else:
+        content, next_offset, eof = read_log_slice(
+            run.dag_id,
+            run.id,
+            attempt.id,
+            offset,
+            user_only=user_only,
+        )
     return {
         "attempt_id": attempt.id,
-        "log_path": attempt.log_path if can_tech else None,
+        "log_path": attempt.log_path if can_tech and not hide_node_identity else None,
         "content": content,
         "offset": offset,
         "next_offset": next_offset,
@@ -859,3 +902,29 @@ def read_attempt_log(
         "view": effective_view,
         "can_view_technical_logs": can_tech,
     }
+
+
+def _run_log_tokens(
+    session: Session, run: Run, attempt_node_id: str | None
+) -> tuple[set[str], set[str], set[str]]:
+    """Node ids, operator names, and labels to scrub from logs without view_dag."""
+    version = session.get(DagVersion, run.dag_version_id)
+    definition = version.definition if version is not None else None
+    nodes = node_map(definition)
+    node_ids = set(nodes)
+    if attempt_node_id:
+        node_ids.add(attempt_node_id)
+    if run.try_node_id:
+        node_ids.add(run.try_node_id)
+    operators = {
+        str(value)
+        for node in nodes.values()
+        if isinstance((value := node.get("operator")), str) and value.strip()
+    }
+    labels = {
+        str(value)
+        for node in nodes.values()
+        for value in (node.get("display_name"), node.get("label"))
+        if isinstance(value, str) and value.strip()
+    }
+    return node_ids, operators, labels

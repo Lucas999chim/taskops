@@ -113,10 +113,15 @@ describe("TaskHistoryPanel compare actions", () => {
     document.body.innerHTML = "";
   });
 
-  function render() {
+  function render(canCompare = true) {
     act(() =>
       root.render(
-        <TaskHistoryPanel taskId={7} active onViewRun={() => undefined} />,
+        <TaskHistoryPanel
+          taskId={7}
+          active
+          onViewRun={() => undefined}
+          canCompare={canCompare}
+        />,
       ),
     );
   }
@@ -171,6 +176,14 @@ describe("TaskHistoryPanel compare actions", () => {
     expect(summary?.textContent?.replace(/\s+/g, " ").trim()).toBe(
       "+0 added · -0 removed · ~1 modified nodes · ±0 edges",
     );
+  });
+
+  it("hides version compare actions when the caller lacks task.view_dag and task.edit", async () => {
+    render(false);
+    await flush();
+
+    expect(document.querySelector('[data-testid="compare-versions-button"]')).toBeNull();
+    expect(document.querySelector('[data-testid="compare-with-active-button"]')).toBeNull();
   });
 
   it("anchors Compare with Active to the active version when v2 is not active", async () => {

@@ -33,8 +33,8 @@ from app.schemas import (
     TryRunCreate,
 )
 from app.services.access import (
+    can_view_run_dag,
     can_view_technical_logs,
-    is_global_admin,
     require_task_perm,
     require_visible_task_perm,
     service_account_permissions,
@@ -76,13 +76,11 @@ def get_input_schema(
         if dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
         _require_service_task(session, actor, dag_id, "task.view")
+        show_node_id = False
     else:
         _dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
-        if (
-            node_id is not None
-            and not is_global_admin(actor)
-            and "task.view_dag" not in permissions
-        ):
+        show_node_id = can_view_run_dag(actor, permissions)
+        if node_id is not None and not show_node_id:
             raise HTTPException(status_code=403, detail="forbidden")
     try:
         version = resolve_run_version(
@@ -91,7 +89,10 @@ def get_input_schema(
             dag_version_id,
             published_only=dag_version_id is None or actor.service_account_id is not None,
         )
-        return schema_payload(dag_id, version.id, version.definition, node_id=node_id)
+        payload = schema_payload(dag_id, version.id, version.definition, node_id=node_id)
+        if not show_node_id:
+            payload["node_id"] = None
+        return payload
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
     except DagVersionNotFound:

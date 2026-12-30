@@ -481,19 +481,21 @@ def test_version_detail_returns_one_snapshot_and_enforces_task_view(client):
     assert foreign.json()["detail"] == "version not found"
     assert client.get("/dags/999/versions/1").status_code == 404
 
-    # Viewers can read version details and the saved draft for diffing, but
-    # still cannot write the draft.
+    # Viewers without task.view_dag read version metadata and draft shell but
+    # never the graph definition, and still cannot write the draft.
     create_local_user(client, "diff-viewer")
     grant_task_acl(client, dag_id, "diff-viewer", "Viewer")
     viewer_headers = login(client, "diff-viewer")
     viewer_detail = client.get(f"/dags/{dag_id}/versions/{first_id}", headers=viewer_headers)
     assert viewer_detail.status_code == 200, viewer_detail.text
-    assert viewer_detail.json()["definition"] == first_definition
+    assert "definition" not in viewer_detail.json()
+    assert viewer_detail.json()["id"] == first_id
+    assert viewer_detail.json()["version"] == 1
     saved = client.put(f"/dags/{dag_id}/draft", json={"definition": _bash("echo draft")})
     assert saved.status_code == 200, saved.text
     viewer_draft = client.get(f"/dags/{dag_id}/draft", headers=viewer_headers)
     assert viewer_draft.status_code == 200, viewer_draft.text
-    assert viewer_draft.json()["definition"] == _bash("echo draft")
+    assert "definition" not in viewer_draft.json()
     viewer_write = client.put(
         f"/dags/{dag_id}/draft",
         headers=viewer_headers,

@@ -41,10 +41,12 @@ from app.models.run import ListKind, Run, RunStatus
 from app.services.access import (
     AccessDenied,
     can_select_run_version,
+    can_view_run_dag,
     is_global_admin,
     is_service_account,
     require_task_perm,
     service_account_permissions,
+    task_permissions,
     visible_dag_ids,
 )
 from app.services.audit_log import RUN_CANCELLED, RUN_COMPLETED, append_audit
@@ -65,6 +67,7 @@ from app.services.serialization import (
     run_summary_payload,
     strip_run_definition,
     strip_run_node_structure,
+    strip_run_summary_node_ids,
     version_payload,
 )
 from app.services.service_accounts import granted_published_task
@@ -154,7 +157,14 @@ def _dag_runs(
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
-    items = [run_summary_payload(row, version=number) for row, number in rows]
+    permissions = task_permissions(session, actor, dag)
+    show_node_ids = can_view_run_dag(actor, permissions)
+    items = []
+    for row, number in rows:
+        item = run_summary_payload(row, version=number)
+        if not show_node_ids:
+            strip_run_summary_node_ids(item)
+        items.append(item)
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
@@ -215,6 +225,12 @@ def _one_dag_body(
     # match the version number the next POST /dags/{id}/versions will create.
     payload["next_version"] = next_version_number(session, dag.id)
     payload["failure_alerts"] = failure_alerts_payload(dag)
+    if (
+        actor is not None
+        and isinstance(payload.get("latest_run"), dict)
+        and not can_view_run_dag(actor, permissions or ())
+    ):
+        strip_run_summary_node_ids(payload["latest_run"])
     return payload
 
 
@@ -339,7 +355,7 @@ def apply_run_dag_visibility(
     """
     if actor.service_account_id is not None:
         return strip_run_definition(payload)
-    if not is_global_admin(actor) and "task.view_dag" not in permissions:
+    if not can_view_run_dag(actor, permissions):
         return strip_run_node_structure(payload)
     return payload
 

@@ -64,6 +64,8 @@ from app.schemas import (
 from app.services.access import (
     ALL_PERMISSIONS,
     can_create_task,
+    can_view_run_dag,
+    can_view_task_definition,
     folder_permissions,
     is_global_admin,
     is_service_account,
@@ -119,6 +121,7 @@ from app.services.schedule import (
 from app.services.rbac import Actor
 from app.services.serialization import (
     lease_payload,
+    strip_run_summary_node_ids,
     version_payload,
 )
 from app.services.trigger import (
@@ -130,6 +133,15 @@ from app.services.trigger import (
 from app.services.trigger_rules import trigger_rule_error
 
 router = APIRouter()
+
+
+def _version_payload_for(
+    actor: Actor, permissions: frozenset[str], row: DagVersion, *, is_active: bool
+) -> dict:
+    payload = version_payload(row, is_active=is_active)
+    if not can_view_task_definition(actor, permissions):
+        payload.pop("definition", None)
+    return payload
 
 
 LEASE_HEADER = "X-Design-Lease"
@@ -263,13 +275,15 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
     dags_in_order = [dag for dag, _run in pairs]
     permissions = task_permissions_many(session, actor, dags_in_order)
     active_versions = _active_versions_for(session, dags_in_order)
-    return [
-        _dag_body(
+    items: list[dict] = []
+    for dag, latest in pairs:
+        dag_permissions = permissions.get(dag.id, frozenset())
+        payload = _dag_body(
             dag,
             latest,
             published=dag.id in published_ids,
             version=versions[latest.dag_version_id] if latest is not None else None,
-            permissions=permissions.get(dag.id, frozenset()),
+            permissions=dag_permissions,
             folder_name=folders.get(dag.folder_id) if dag.folder_id else None,
             active_version_id=(
                 active_versions[dag.id].id if active_versions.get(dag.id) is not None else None
@@ -279,12 +293,14 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
                 if active_versions.get(dag.id) is not None
                 else None
             ),
-            can_select_version=_can_select_with_permissions(
-                actor, permissions.get(dag.id, frozenset())
-            ),
+            can_select_version=_can_select_with_permissions(actor, dag_permissions),
         )
-        for dag, latest in pairs
-    ]
+        if isinstance(payload.get("latest_run"), dict) and not can_view_run_dag(
+            actor, dag_permissions
+        ):
+            strip_run_summary_node_ids(payload["latest_run"])
+        items.append(payload)
+    return items
 
 
 @router.get("/dashboard/summary")
@@ -632,10 +648,11 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
     rows without the definition.
     """
     actor = current_actor(request)
+    permissions: frozenset[str] = frozenset()
     if actor.service_account_id is not None:
         _require_service_task(session, actor, dag_id, "task.view")
     else:
-        require_visible_task_perm(session, actor, dag_id, "task.view")
+        _dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     dag = session.get(Dag, dag_id)
     active = resolve_active_version(session, dag) if dag is not None else None
     rows = session.scalars(
@@ -652,7 +669,12 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
             for row in rows
         ]
     return [
-        version_payload(row, is_active=active is not None and row.id == active.id)
+        _version_payload_for(
+            actor,
+            permissions,
+            row,
+            is_active=active is not None and row.id == active.id,
+        )
         for row in rows
     ]
 
@@ -677,7 +699,7 @@ def get_dag_version(
     """
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    require_visible_task_perm(session, actor, dag_id, "task.view")
+    _dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     version = session.get(DagVersion, version_id)
     if version is None or version.dag_id != dag_id or not version.published:
         raise HTTPException(status_code=404, detail="version not found")
@@ -686,15 +708,17 @@ def get_dag_version(
     payload = version_payload(
         version, is_active=active is not None and version.id == active.id
     )
-    return {
+    body = {
         "id": payload["id"],
         "version": payload["version"],
         "is_active": payload["is_active"],
         "archived": payload["archived"],
         "created_at": payload["created_at"],
         "created_by": None,
-        "definition": payload["definition"],
     }
+    if can_view_task_definition(actor, permissions):
+        body["definition"] = payload["definition"]
+    return body
 
 
 @router.get("/dags/{dag_id}/draft")
@@ -708,7 +732,9 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
-    payload = {"definition": sanitize_definition_html(dag.draft_definition)}
+    payload: dict = {}
+    if can_view_task_definition(actor, permissions):
+        payload["definition"] = sanitize_definition_html(dag.draft_definition)
     if "task.edit" in permissions:
         # Viewers may diff the draft, but the server workdir path is only
         # useful to editors and must not leak to read-only callers.
@@ -890,7 +916,7 @@ def activate_dag_version(
     """
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    require_task_perm(session, actor, dag_id, "task.publish")
+    _dag, permissions = require_task_perm(session, actor, dag_id, "task.publish")
     try:
         version = activate_version(
             session, dag_id, version_id, actor_name=actor.username
@@ -908,7 +934,7 @@ def activate_dag_version(
         ) from None
     except EmptyGraph:
         raise HTTPException(status_code=400, detail="empty graph cannot be activated") from None
-    payload = version_payload(version, is_active=True)
+    payload = _version_payload_for(actor, permissions, version, is_active=True)
     session.commit()
     return payload
 
@@ -942,8 +968,14 @@ def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
                 )
             dag = session.get(Dag, dag_id)
             active = resolve_active_version(session, dag) if dag is not None else None
-            return version_payload(
-                version, is_active=active is not None and version.id == active.id
+            _dag, permissions = require_task_perm(
+                session, actor, dag_id, "task.publish"
+            )
+            return _version_payload_for(
+                actor,
+                permissions,
+                version,
+                is_active=active is not None and version.id == active.id,
             )
     except DagVersionNotFound:
         raise HTTPException(status_code=404, detail="version not found") from None

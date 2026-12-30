@@ -854,6 +854,40 @@ def can_select_run_version(
     return "task.select_version" in task_permissions(session, actor, dag)
 
 
+def can_view_run_dag(actor: Actor | None, permissions: Iterable[str]) -> bool:
+    """True when the caller may see run DAG topology and node identifiers.
+
+    Global Admins always qualify. Human roles need the effective
+    ``task.view_dag`` permission on the task. Service accounts keep the machine
+    boundary and never receive node topology, even when their bound role lists
+    the permission.
+    """
+    if actor is None:
+        return True
+    if is_global_admin(actor):
+        return True
+    if actor.service_account_id is not None:
+        return False
+    return "task.view_dag" in permissions
+
+
+def can_view_task_definition(actor: Actor | None, permissions: Iterable[str]) -> bool:
+    """True when the caller may read a task's DAG definition snapshot.
+
+    Besides ``task.view_dag``, ``task.edit`` keeps the Design editing surface
+    working for roles that customize editing without the DAG view permission.
+    Service accounts never receive definitions through human endpoints.
+    """
+    if actor is None:
+        return True
+    if is_global_admin(actor):
+        return True
+    if actor.service_account_id is not None:
+        return False
+    perms = permissions if isinstance(permissions, (set, frozenset)) else set(permissions)
+    return "task.view_dag" in perms or "task.edit" in perms
+
+
 def can_view_technical_logs(
     session: Session, actor: Actor | None, dag_id: int
 ) -> bool:
