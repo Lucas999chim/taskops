@@ -38,6 +38,7 @@ from app.services.system_settings import (
 
 Permission = Literal[
     "task.view",
+    "task.view_dag",
     "task.download_artifacts",
     "task.view_xcom",
     "task.view_logs",
@@ -53,8 +54,9 @@ Permission = Literal[
 ]
 
 ATOMIC_PERMISSIONS: tuple[Permission, ...] = (
-    # View & Outputs (4)
+    # View & Outputs (5)
     "task.view",
+    "task.view_dag",
     "task.download_artifacts",
     "task.view_xcom",
     "task.view_logs",
@@ -88,6 +90,7 @@ RunnerPermissions: frozenset[str] = frozenset(
 OperatorPermissions: frozenset[str] = frozenset(
     {
         "task.view",
+        "task.view_dag",
         "task.download_artifacts",
         "task.view_xcom",
         "task.view_logs",
@@ -100,6 +103,7 @@ OperatorPermissions: frozenset[str] = frozenset(
 EditorPermissions: frozenset[str] = frozenset(
     {
         "task.view",
+        "task.view_dag",
         "task.download_artifacts",
         "task.view_xcom",
         "task.view_logs",
@@ -132,7 +136,8 @@ LEGACY_SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
 
 # Zero-migration one-time upgrade marker stored in ``system_settings``.
 RBAC_ATOMIC_PERMISSIONS_VERSION_KEY = "rbac_atomic_permissions_version"
-RBAC_ATOMIC_PERMISSIONS_VERSION = 2
+RBAC_ATOMIC_PERMISSIONS_VERSION = 3
+_RBAC_ATOMIC_PERMISSIONS_V2 = 2
 
 _CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
     "task.view": ("task.download_artifacts",),
@@ -140,6 +145,14 @@ _CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
     "task.edit": ("task.view_logs", "task.view_xcom", "task.select_version"),
     "task.publish": ("task.select_version",),
 }
+
+# Custom roles that already operate on nodes or read run logs keep seeing the
+# run DAG after the 14th atomic permission is introduced. Viewing the graph is
+# implied by clear, mark-success, edit, and log permissions.
+_VIEW_DAG_BACKFILL_SOURCES: frozenset[str] = frozenset(
+    {"task.clear", "task.mark_success", "task.edit", "task.view_logs"}
+)
+_VIEW_DAG_SYSTEM_ROLE_UPGRADES = ("Operator", "Editor")
 
 SubjectType = Literal["user", "team"]
 Effect = Literal["allow", "deny"]
@@ -206,12 +219,19 @@ def _current_rbac_atomic_version(session: Session) -> int:
     return _current_setting_version(session, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY)
 
 
+def _with_view_dag_backfill(permissions: Iterable[str]) -> set[str]:
+    expanded = {perm for perm in permissions if perm in ALL_PERMISSIONS}
+    if expanded & _VIEW_DAG_BACKFILL_SOURCES:
+        expanded.add("task.view_dag")
+    return expanded
+
+
 def _backfill_custom_role_permissions(permissions: Iterable[str]) -> list[str]:
     expanded = {perm for perm in permissions if perm in ALL_PERMISSIONS}
     for source_perm, additions in _CUSTOM_ROLE_BACKFILL_RULES.items():
         if source_perm in expanded:
             expanded.update(additions)
-    return sorted(expanded)
+    return sorted(_with_view_dag_backfill(expanded))
 
 
 def is_system_role_customized(role: RbacRole) -> bool:
@@ -222,13 +242,16 @@ def is_system_role_customized(role: RbacRole) -> bool:
 
 
 def ensure_system_roles(session: Session) -> None:
-    """Seed missing human system roles and run the one-time permission upgrade.
+    """Seed missing human system roles and run the one-time permission upgrades.
 
-    After ``rbac_atomic_permissions_version`` reaches ``2``, existing human
-    system role permissions are never overwritten, so Global Admin
-    customizations persist across restarts and ``GET /roles`` calls. API
-    clients are no longer tied to a dedicated system role: they follow the
-    live permissions of the role row referenced by ``ServiceAccount.role_id``.
+    A legacy pre-v2 database receives the full atomic system-role defaults and
+    the v2 custom-role backfill. A v2 database moves to v3 by adding
+    ``task.view_dag`` to Operator and Editor and backfilling custom roles that
+    already clear, mark success, edit, or read logs, without overwriting any
+    other saved role customization. After the marker reaches the current
+    version, restarts and ``GET /roles`` calls never touch permissions again.
+    API clients are not tied to a dedicated system role: they follow the live
+    permissions of the role row referenced by ``ServiceAccount.role_id``.
     """
     existing = {
         row.name: row
@@ -249,9 +272,13 @@ def ensure_system_roles(session: Session) -> None:
             row.is_system = True
             changed = True
 
-    if _current_rbac_atomic_version(session) < RBAC_ATOMIC_PERMISSIONS_VERSION:
-        # One-time idempotent upgrade from the 8-permission model to 13 atomic
-        # permissions without any Alembic migration. Only the four legacy
+    version = _current_rbac_atomic_version(session)
+    custom_roles = session.scalars(
+        select(RbacRole).where(RbacRole.name.notin_(SYSTEM_ROLE_ORDER))
+    ).all()
+    if version < _RBAC_ATOMIC_PERMISSIONS_V2:
+        # One-time idempotent upgrade from the 8-permission model to the atomic
+        # permission model without any Alembic migration. Only the four legacy
         # human system roles are backfilled here.
         for name in LEGACY_SYSTEM_ROLE_ORDER:
             wanted = sorted(SYSTEM_ROLES[name])
@@ -263,9 +290,6 @@ def ensure_system_roles(session: Session) -> None:
                 row.is_system = True
                 changed = True
 
-        custom_roles = session.scalars(
-            select(RbacRole).where(RbacRole.name.notin_(SYSTEM_ROLE_ORDER))
-        ).all()
         for custom in custom_roles:
             upgraded = _backfill_custom_role_permissions(custom.permissions or [])
             current = sorted(
@@ -274,12 +298,31 @@ def ensure_system_roles(session: Session) -> None:
             if upgraded != current:
                 custom.permissions = upgraded
                 changed = True
+        version = _RBAC_ATOMIC_PERMISSIONS_V2
 
-        set_setting(
-            session,
-            RBAC_ATOMIC_PERMISSIONS_VERSION_KEY,
-            RBAC_ATOMIC_PERMISSIONS_VERSION,
-        )
+    if version < RBAC_ATOMIC_PERMISSIONS_VERSION:
+        # v2 -> v3: introduce ``task.view_dag`` without clobbering any system
+        # role customization already saved after the v2 upgrade. Operator and
+        # Editor gain the new permission; Viewer and Runner keep their current
+        # sets (and therefore stay without it by default). Existing custom
+        # roles that already clear, mark success, edit, or read logs are
+        # backfilled so operational roles are not locked out of the DAG.
+        for name in _VIEW_DAG_SYSTEM_ROLE_UPGRADES:
+            row = existing[name]
+            current = {perm for perm in (row.permissions or []) if perm in ALL_PERMISSIONS}
+            if "task.view_dag" not in current:
+                row.permissions = sorted(current | {"task.view_dag"})
+                changed = True
+        for custom in custom_roles:
+            current = {perm for perm in (custom.permissions or []) if perm in ALL_PERMISSIONS}
+            upgraded = sorted(_with_view_dag_backfill(current))
+            if upgraded != sorted(current):
+                custom.permissions = upgraded
+                changed = True
+        version = RBAC_ATOMIC_PERMISSIONS_VERSION
+
+    if _current_rbac_atomic_version(session) < version:
+        set_setting(session, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY, version)
         changed = True
 
     if changed:
@@ -601,6 +644,55 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
     }
 
 
+def visible_dag_ids_with_permission(
+    session: Session, actor: Actor, permission: Permission
+) -> set[int]:
+    """Task ids on which this actor effectively holds ``permission``.
+
+    It powers read surfaces gated by one extra capability rather than plain
+    visibility, such as Node Runs requiring ``task.view_dag``. The result is
+    resolved live from PostgreSQL on every call and respects hidden built-in
+    examples, disabled tasks, task/folder ACL precedence, and deny winning
+    inside one layer.
+    """
+    examples_visible = show_builtin_examples(session)
+    if is_global_admin(actor):
+        query = select(Dag.id)
+        if not examples_visible:
+            query = query.where(Dag.is_example.is_(False))
+        return set(session.scalars(query).all())
+    if is_service_account(actor):
+        if actor.service_account_id is None:
+            return set()
+        granted = service_account_permissions(session, actor.service_account_id)
+        if permission not in granted:
+            return set()
+        from app.models.service_account import ServiceAccountGrant
+
+        query = (
+            select(ServiceAccountGrant.dag_id)
+            .join(Dag, Dag.id == ServiceAccountGrant.dag_id)
+            .where(
+                ServiceAccountGrant.service_account_id == actor.service_account_id,
+                Dag.is_enabled.is_(True),
+            )
+        )
+        if not examples_visible:
+            query = query.where(Dag.is_example.is_(False))
+        return set(session.scalars(query).all())
+    visible = visible_dag_ids(session, actor)
+    allowed: set[int] = set()
+    for batch in chunks(sorted(visible)):
+        dags = session.scalars(select(Dag).where(Dag.id.in_(batch))).all()
+        permissions = task_permissions_many(session, actor, dags)
+        allowed.update(
+            dag.id
+            for dag in dags
+            if permission in permissions.get(dag.id, frozenset())
+        )
+    return allowed
+
+
 def visible_task_ids(session: Session, actor: Actor) -> set[int]:
     """Task ids shown in task lists and the dashboard.
 
@@ -760,6 +852,40 @@ def can_select_run_version(
     if dag is None:
         return False
     return "task.select_version" in task_permissions(session, actor, dag)
+
+
+def can_view_run_dag(actor: Actor | None, permissions: Iterable[str]) -> bool:
+    """True when the caller may see run DAG topology and node identifiers.
+
+    Global Admins always qualify. Human roles need the effective
+    ``task.view_dag`` permission on the task. Service accounts keep the machine
+    boundary and never receive node topology, even when their bound role lists
+    the permission.
+    """
+    if actor is None:
+        return True
+    if is_global_admin(actor):
+        return True
+    if actor.service_account_id is not None:
+        return False
+    return "task.view_dag" in permissions
+
+
+def can_view_task_definition(actor: Actor | None, permissions: Iterable[str]) -> bool:
+    """True when the caller may read a task's DAG definition snapshot.
+
+    Besides ``task.view_dag``, ``task.edit`` keeps the Design editing surface
+    working for roles that customize editing without the DAG view permission.
+    Service accounts never receive definitions through human endpoints.
+    """
+    if actor is None:
+        return True
+    if is_global_admin(actor):
+        return True
+    if actor.service_account_id is not None:
+        return False
+    perms = permissions if isinstance(permissions, (set, frozenset)) else set(permissions)
+    return "task.view_dag" in perms or "task.edit" in perms
 
 
 def can_view_technical_logs(

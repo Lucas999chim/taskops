@@ -355,32 +355,27 @@ test("runner and view-only users stay log, XCom and artifact isolated on run det
       await runnerPage.goto(`/runs/${runId}`);
       const runnerConsole = runnerPage.getByRole("region", { name: "Run log console" });
       await expect(runnerConsole).toBeVisible();
-      const runnerHint = runnerPage.getByTestId("run-canvas-hint");
-      await expect(runnerHint).toContainText("artifacts");
-      await expect(runnerHint).not.toContainText("XCom");
-      await expect(runnerHint).not.toContainText("logs");
+      // Runner lacks task.view_dag by default: no canvas, no node identities.
+      await expect(runnerPage.locator(".run-detail-canvas")).toHaveCount(0);
+      await expect(runnerPage.getByTestId("run-canvas-hint")).toHaveCount(0);
+      await expect(runnerPage.getByRole("button", { name: "Retry from node" })).toHaveCount(0);
       await expect(runnerConsole.getByTestId("log-view-all")).toHaveCount(0);
       await expect(runnerConsole.getByTestId("log-view-output")).toHaveCount(0);
-      await expect(runnerConsole).toContainText("Build Report");
+      await expect(runnerConsole).not.toContainText("Build Report");
       await expect(runnerConsole).toContainText("USER_OUTPUT_BUILD_REPORT");
       await expect(runnerConsole).toContainText("USER_OUTPUT_SUMMARIZE");
       await expect(runnerPage.locator("body")).not.toContainText("TECH_STDERR_ONLY");
+      await expect(runnerPage.locator("body")).not.toContainText("Build Report");
       await expect(runnerPage.getByRole("tab", { name: "XCom Output" })).toHaveCount(0);
       await expect(runnerPage.getByRole("tab", { name: "Artifacts" })).toBeVisible();
-      await expect(runnerPage.getByTestId("console-artifacts-bar")).toContainText("data.csv");
-
-      // Clicking a node also keeps technical logs and XCom hidden.
-      await runnerPage.locator(".react-flow__node").filter({ hasText: "Build Report" }).click();
-      await expect(runnerPage.locator(".run-console__log")).toContainText("USER_OUTPUT_BUILD_REPORT", {
-        timeout: 20_000,
-      });
-      await expect(runnerPage.locator(".run-console__log")).not.toContainText("TECH_STDERR_ONLY");
-      await expect(runnerPage.getByRole("tab", { name: "XCom Output" })).toHaveCount(0);
-      await expect(runnerPage.getByTestId("console-artifacts-bar")).toContainText("data.csv");
-      await expect(runnerPage.getByTestId("console-artifacts-bar")).not.toContainText("summary.csv");
+      const runnerArtifactsBar = runnerPage.getByTestId("console-artifacts-bar");
+      await expect(runnerArtifactsBar).toContainText("data.csv");
+      await expect(runnerArtifactsBar).toContainText("summary.csv");
+      await expect(runnerArtifactsBar).not.toContainText("Build Report");
       await runnerPage.getByRole("tab", { name: "Artifacts" }).click();
       await expect(runnerPage.getByTestId("run-artifacts").first()).toContainText("data.csv");
-      await expect(runnerPage.getByTestId("run-artifacts").first()).not.toContainText("summary.csv");
+      await expect(runnerPage.getByTestId("run-artifacts").first()).toContainText("summary.csv");
+      await expect(runnerPage.getByTestId("run-artifacts").first()).not.toContainText("Build Report");
       expect(runnerSession.forbidden).toEqual([]);
 
       // Direct API bypass probes remain isolated server-side.
@@ -390,10 +385,18 @@ test("runner and view-only users stay log, XCom and artifact isolated on run det
         await runnerPage.request.get(`/api/runs/${runId}/logs?view=all`),
       );
       expect(JSON.stringify(runnerLogs)).not.toContain("TECH_STDERR_ONLY");
+      expect(JSON.stringify(runnerLogs)).not.toContain("Build Report");
+      expect(JSON.stringify(runnerLogs)).not.toContain("build_report");
       const runnerArtifacts = await json(
         await runnerPage.request.get(`/api/runs/${runId}/artifacts`),
       );
       expect(runnerArtifacts.artifacts).toHaveLength(2);
+      expect(
+        runnerArtifacts.artifacts.every(
+          (row: { producer_node_id: string | null; producer_node_name: string | null }) =>
+            row.producer_node_id === null && row.producer_node_name === null,
+        ),
+      ).toBe(true);
     } finally {
       await runnerSession.context.close();
     }
@@ -404,11 +407,9 @@ test("runner and view-only users stay log, XCom and artifact isolated on run det
       const strictPage = strictSession.page;
       await strictPage.goto(`/runs/${runId}`);
       await expect(strictPage.getByRole("region", { name: "Run log console" })).toBeVisible();
-      const strictHint = strictPage.getByTestId("run-canvas-hint");
-      await expect(strictHint).toHaveText("Run output below.");
-      await expect(strictHint).not.toContainText("XCom");
-      await expect(strictHint).not.toContainText("artifacts");
-      await expect(strictHint).not.toContainText("logs");
+      await expect(strictPage.locator(".run-detail-canvas")).toHaveCount(0);
+      await expect(strictPage.getByTestId("run-canvas-hint")).toHaveCount(0);
+      await expect(strictPage.locator("body")).not.toContainText("Build Report");
       await expect(strictPage.getByTestId("log-view-all")).toHaveCount(0);
       await expect(strictPage.getByRole("tab", { name: "XCom Output" })).toHaveCount(0);
       await expect(strictPage.getByRole("tab", { name: "Artifacts" })).toHaveCount(0);

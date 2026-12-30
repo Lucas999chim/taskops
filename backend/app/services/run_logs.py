@@ -32,6 +32,7 @@ from app.services.logs import (
     log_time_bounds,
     log_timestamp,
     read_log_tail,
+    sanitize_log_text_no_dag,
 )
 from app.services.serialization import safe_error_summary
 
@@ -48,8 +49,14 @@ def run_logs_payload(
     *,
     include_technical_logs: bool = True,
     view: str = "all",
+    redact_node_identity: bool = False,
 ) -> dict:
-    """One run's node segments with metadata and capped log text."""
+    """One run's node segments with metadata and capped log text.
+
+    When ``redact_node_identity`` is true the segment text is sanitized so
+    technical lines never expose node ids, node labels, operator names,
+    commands, or filesystem paths. ``[USER]`` output lines are preserved.
+    """
     effective_view = view if include_technical_logs and view in {"all", "output"} else (
         "all" if include_technical_logs else "output"
     )
@@ -63,6 +70,19 @@ def run_logs_payload(
     latest = _latest_attempts(session, run.id)
     ordered_ids = list(order)
     ordered_ids.extend(node_id for node_id in latest if node_id not in nodes)
+
+    node_ids: set[str] = set(nodes) | set(latest)
+    operators = {
+        str(value)
+        for node in nodes.values()
+        if isinstance((value := node.get("operator")), str) and value.strip()
+    }
+    labels = {
+        str(value)
+        for node in nodes.values()
+        for value in (node.get("display_name"), node.get("label"))
+        if isinstance(value, str) and value.strip()
+    }
 
     position = {node_id: index for index, node_id in enumerate(order)}
     remaining = TOTAL_LOG_MAX_BYTES
@@ -79,6 +99,10 @@ def run_logs_payload(
                 remaining,
                 include_technical_logs=include_technical_logs,
                 user_only=user_only,
+                redact_node_identity=redact_node_identity,
+                node_ids=node_ids,
+                operators=operators,
+                labels=labels,
             )
         )
         if attempt is not None:
@@ -143,6 +167,10 @@ def _segment(
     *,
     include_technical_logs: bool = True,
     user_only: bool = False,
+    redact_node_identity: bool = False,
+    node_ids: set[str] | None = None,
+    operators: set[str] | None = None,
+    labels: set[str] | None = None,
 ) -> dict:
     label = node.get("display_name") or node.get("label") or node_id
     operator = node.get("operator")
@@ -200,6 +228,39 @@ def _segment(
         if truncated and content == "" and remaining < NODE_LOG_MAX_BYTES:
             omitted = True
             truncated = False
+    error_value = (
+        (failure or attempt.failure_cause)
+        if include_technical_logs
+        else safe_error_summary(status)
+    )
+    failure_cause = attempt.failure_cause if include_technical_logs else None
+    if redact_node_identity:
+        content = sanitize_log_text_no_dag(
+            content,
+            node_ids=node_ids or (),
+            operators=operators or (),
+            labels=labels or (),
+        )
+        if isinstance(error_value, str) and error_value:
+            error_value = (
+                sanitize_log_text_no_dag(
+                    error_value,
+                    node_ids=node_ids or (),
+                    operators=operators or (),
+                    labels=labels or (),
+                ).strip()
+                or safe_error_summary(status)
+            )
+        if isinstance(failure_cause, str) and failure_cause:
+            failure_cause = (
+                sanitize_log_text_no_dag(
+                    failure_cause,
+                    node_ids=node_ids or (),
+                    operators=operators or (),
+                    labels=labels or (),
+                ).strip()
+                or None
+            )
     base.update(
         {
             "attempt_id": attempt.id,
@@ -209,16 +270,12 @@ def _segment(
             "started_at": started_at,
             "finished_at": finished_at,
             "duration_ms": _duration_ms(started_at, finished_at),
-            "error": (
-                (failure or attempt.failure_cause)
-                if include_technical_logs
-                else safe_error_summary(status)
-            ),
+            "error": error_value,
             "log": content,
             "log_truncated": truncated,
             "log_omitted": omitted,
             "log_bytes": len(content.encode("utf-8")),
-            "failure_cause": attempt.failure_cause if include_technical_logs else None,
+            "failure_cause": failure_cause,
         }
     )
     return base

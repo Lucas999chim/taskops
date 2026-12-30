@@ -341,7 +341,22 @@ def test_export_sources_and_task_permissions(client):
     create_local_user(client, "export-viewer")
     grant_task_acl(client, dag_id, "export-viewer", "Viewer")
     viewer_headers = login(client, "export-viewer")
-    allowed = client.get(f"/dags/{dag_id}/export", headers=viewer_headers)
+    # A default Viewer lacks task.view_dag and cannot export the graph.
+    denied_viewer = client.get(f"/dags/{dag_id}/export", headers=viewer_headers)
+    assert denied_viewer.status_code == 403, denied_viewer.text
+
+    export_reader = client.post(
+        "/roles",
+        json={
+            "name": "Export Dag Reader",
+            "permissions": ["task.view", "task.view_dag"],
+        },
+    )
+    assert export_reader.status_code == 201, export_reader.text
+    create_local_user(client, "export-dag-reader")
+    grant_task_acl(client, dag_id, "export-dag-reader", "Export Dag Reader")
+    reader_headers = login(client, "export-dag-reader")
+    allowed = client.get(f"/dags/{dag_id}/export", headers=reader_headers)
     assert allowed.status_code == 200, allowed.text
 
     create_local_user(client, "export-outsider")
@@ -584,9 +599,17 @@ def test_export_redacts_out_of_scope_connection_names_for_team_b_viewer(client):
         "connection_refs"
     ].values()
 
+    privacy_role = client.post(
+        "/roles",
+        json={
+            "name": "Export Privacy Dag Reader",
+            "permissions": ["task.view", "task.view_dag"],
+        },
+    )
+    assert privacy_role.status_code == 201, privacy_role.text
     create_local_user(client, "export-privacy-viewer")
     add_team_member(client, team_b, "export-privacy-viewer")
-    grant_task_acl(client, dag_id, "export-privacy-viewer", "Viewer")
+    grant_task_acl(client, dag_id, "export-privacy-viewer", "Export Privacy Dag Reader")
     headers_b = login(client, "export-privacy-viewer")
     response = client.get(f"/dags/{dag_id}/export", headers=headers_b)
     assert response.status_code == 200, response.text
@@ -1082,8 +1105,19 @@ def test_clone_permissions_source_selection_and_team_scope(client):
     grant_folder_acl(client, target_folder, "clone-target-editor", "Editor")
     grant_folder_acl(client, target_folder, "clone-b", "Editor")
     grant_folder_acl(client, source_folder, "clone-viewer", "Viewer")
-    grant_folder_acl(client, source_folder, "clone-b", "Viewer")
+    clone_source_role = client.post(
+        "/roles",
+        json={
+            "name": "Clone Source Dag Reader",
+            "permissions": ["task.view", "task.view_dag", "task.download_artifacts"],
+        },
+    )
+    assert clone_source_role.status_code == 201, clone_source_role.text
+    grant_folder_acl(client, source_folder, "clone-b", "Clone Source Dag Reader")
     grant_folder_acl(client, source_folder, "clone-target-editor", "Viewer")
+    grant_folder_acl(
+        client, source_folder, "clone-target-editor", "Clone Source Dag Reader"
+    )
     add_team_member(client, team_b, "clone-b")
     outsider_headers = login(client, "clone-outsider")
     target_editor_headers = login(client, "clone-target-editor")
@@ -1211,9 +1245,17 @@ def test_export_redacts_all_digit_out_of_scope_connection_name(client):
         dag_id,
         _definition(_sql_node("987654321", "digit-name")),
     )
+    digit_role = client.post(
+        "/roles",
+        json={
+            "name": "Digit Export Dag Reader",
+            "permissions": ["task.view", "task.view_dag"],
+        },
+    )
+    assert digit_role.status_code == 201, digit_role.text
     create_local_user(client, "digit-export-viewer")
     add_team_member(client, team_b, "digit-export-viewer")
-    grant_task_acl(client, dag_id, "digit-export-viewer", "Viewer")
+    grant_task_acl(client, dag_id, "digit-export-viewer", "Digit Export Dag Reader")
     headers = login(client, "digit-export-viewer")
     response = client.get(f"/dags/{dag_id}/export", headers=headers)
     assert response.status_code == 200, response.text

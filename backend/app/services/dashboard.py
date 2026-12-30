@@ -33,6 +33,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.services.access import (
+    can_view_run_dag,
     can_view_technical_logs_many,
     is_global_admin,
     is_service_account,
@@ -393,8 +394,10 @@ def _issues(
     can_tech_by_dag = can_view_technical_logs_many(session, actor, run_dags.keys())
     items: list[dict] = []
     for run, dag_name in rows:
-        can_clear = "task.clear" in permissions.get(run.dag_id, frozenset())
+        run_permissions = permissions.get(run.dag_id, frozenset())
+        can_clear = "task.clear" in run_permissions
         can_tech = can_tech_by_dag.get(run.dag_id, False)
+        can_see_nodes = can_view_run_dag(actor, run_permissions)
         nodes = node_errors.get(run.id)
         items.append(
             {
@@ -408,7 +411,7 @@ def _issues(
                 "finished_at": _iso(run.finished_at),
                 "queue_delay_ms": _queue_delay_ms(run),
                 "failed_nodes": nodes["count"] if nodes else 0,
-                "node_id": nodes["node_id"] if nodes else None,
+                "node_id": nodes["node_id"] if (nodes and can_see_nodes) else None,
                 "failure_cause": nodes["failure_cause"] if (nodes and can_tech) else None,
                 "can_clear": can_clear,
             }

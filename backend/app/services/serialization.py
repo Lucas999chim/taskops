@@ -215,6 +215,100 @@ def strip_run_definition(payload: dict) -> dict:
     version endpoints, which strip it the same way.
     """
     payload.pop("definition", None)
+    payload.pop("try_node_id", None)
+    # Keep machine clients' attempt rows for polling/log access while removing
+    # node identity and topology fields they must never see.
+    attempts = payload.get("attempts")
+    if isinstance(attempts, list):
+        for attempt in attempts:
+            if isinstance(attempt, dict):
+                attempt["node_id"] = None
+                attempt["operator"] = None
+                attempt["node_class"] = None
+                attempt["selected_edge"] = None
+                attempt["selected_nodes"] = None
+    return payload
+
+
+def strip_run_summary_node_ids(payload: dict) -> dict:
+    """Null node identifier fields in a run list/summary payload."""
+    if "try_node_id" in payload:
+        payload["try_node_id"] = None
+    if "node_id" in payload:
+        payload["node_id"] = None
+    return payload
+
+
+def strip_run_node_structure(payload: dict) -> dict:
+    """Remove the graph snapshot and every node-level detail from a run payload.
+
+    Used for human callers without ``task.view_dag`` on the run's task. The
+    run-level summary stays intact: status, timestamps, trigger actor, inputs,
+    progress counters, permissions, and technical-log visibility. Per-node
+    attempts (which carry node ids, labels, operators, and node-level timing)
+    and the single-node ``try_node_id`` field are dropped so a caller cannot
+    reconstruct the internal topology through the API.
+    """
+    strip_run_definition(payload)
+    payload["attempts"] = []
+    payload.pop("try_node_id", None)
+    return payload
+
+
+def redact_run_log_node_identity(payload: dict) -> dict:
+    """Merge aggregated log segments into one neutral run-output segment.
+
+    Callers without ``task.view_dag`` may still read the run-level output log,
+    but segment node ids, labels, operators, and per-node statuses would reveal
+    the hidden graph. The concatenated log text, run timestamps, and run status
+    stay available so the All logs view keeps working.
+    """
+    nodes = payload.get("nodes")
+    if not isinstance(nodes, list):
+        return payload
+    texts: list[str] = []
+    omitted = False
+    truncated = False
+    for row in nodes:
+        if not isinstance(row, dict):
+            continue
+        text = row.get("log")
+        if isinstance(text, str) and text:
+            texts.append(text)
+        omitted = omitted or bool(row.get("log_omitted"))
+        truncated = truncated or bool(row.get("log_truncated"))
+    combined = "\n".join(texts)
+    payload["nodes"] = [
+        {
+            "node_id": "run-output",
+            "label": "Run output",
+            "operator_type": None,
+            "attempt_id": None,
+            "attempt_number": None,
+            "retry_index": None,
+            "status": payload.get("status") or "running",
+            "started_at": payload.get("started_at"),
+            "finished_at": payload.get("finished_at"),
+            "duration_ms": None,
+            "error": None,
+            "log": combined,
+            "log_truncated": truncated,
+            "log_omitted": omitted,
+            "log_bytes": len(combined.encode("utf-8")),
+            "failure_cause": None,
+        }
+    ]
+    return payload
+
+
+def redact_run_artifact_producers(payload: dict) -> dict:
+    """Hide node attribution from run artifacts for callers without view_dag."""
+    artifacts = payload.get("artifacts")
+    if isinstance(artifacts, list):
+        for row in artifacts:
+            if isinstance(row, dict):
+                row["producer_node_id"] = None
+                row["producer_node_name"] = None
     return payload
 
 
@@ -498,6 +592,39 @@ def _operators(definition: object) -> dict[str, str]:
         if isinstance(node_id, str) and isinstance(operator, str):
             found[node_id] = operator
     return found
+
+
+_AUDIT_NODE_DETAIL_KEYS: frozenset[str] = frozenset(
+    {
+        "node_id",
+        "node_ids",
+        "try_node_id",
+        "marked_node_ids",
+        "selected_node_ids",
+        "dispatched_node_ids",
+        "failed_node_ids",
+        "selected_nodes",
+        "marked_nodes",
+        "failed_nodes",
+        "node_name",
+        "node_names",
+        "node_label",
+        "node_labels",
+    }
+)
+
+
+def strip_audit_node_identifiers(value: object) -> object:
+    """Return a deep copy with every node-identifying detail key removed."""
+    if isinstance(value, dict):
+        return {
+            key: strip_audit_node_identifiers(item)
+            for key, item in value.items()
+            if str(key) not in _AUDIT_NODE_DETAIL_KEYS
+        }
+    if isinstance(value, list):
+        return [strip_audit_node_identifiers(item) for item in value]
+    return value
 
 
 def audit_payload(row: Audit) -> dict:

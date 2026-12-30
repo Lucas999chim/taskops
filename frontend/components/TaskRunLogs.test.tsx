@@ -115,6 +115,7 @@ describe("TaskRunLogs search", () => {
       producer_node_name: string | null;
     }>,
     artifactsTruncated?: boolean,
+    hideNodeIdentity = false,
   ) {
     act(() => {
       root.render(
@@ -126,6 +127,7 @@ describe("TaskRunLogs search", () => {
           onRetry={() => undefined}
           artifacts={artifacts}
           artifactsTruncated={artifactsTruncated}
+          hideNodeIdentity={hideNodeIdentity}
         />,
       );
     });
@@ -455,6 +457,17 @@ describe("TaskRunLogs search", () => {
       btn.textContent?.includes("say-hi"),
     )!;
     expect(sayHeaderRun8.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("merges output into a neutral stream when node identities are hidden", async () => {
+    await render(sampleLogs(), 7, undefined, undefined, true);
+    expect(container.textContent).toContain("Run output");
+    expect(container.textContent).toContain("Needle one");
+    expect(container.textContent).not.toContain("say-hi");
+    expect(container.textContent).not.toContain("fail-step");
+    expect(container.textContent).not.toContain("exit 1");
+    expect(container.querySelector('[aria-label="Node filter"]')).toBeNull();
+    expect(container.querySelector('[data-testid="log-node-run-output"]')).not.toBeNull();
   });
 
   it("allows editors to toggle between All logs and Output only and hides raw header errors in Output only", async () => {

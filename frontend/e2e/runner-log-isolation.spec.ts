@@ -117,12 +117,21 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
       },
     }),
   );
-  const roles = (await json(await page.request.get("/api/roles"))) as Array<{
-    id: number;
-    name: string;
-  }>;
-  const runnerRole = roles.find((r) => r.name === "Runner");
-  expect(runnerRole).toBeTruthy();
+  // This spec exercises log-channel isolation with the DAG visible; the
+  // default no-DAG behavior for Runner is covered by run-dag-permission.spec.
+  const runnerRole = (await json(
+    await page.request.post("/api/roles", {
+      data: {
+        name: `E2E Runner DAG Observer ${suffix}`,
+        permissions: [
+          "task.view",
+          "task.view_dag",
+          "task.download_artifacts",
+          "task.trigger",
+        ],
+      },
+    }),
+  )) as { id: number };
   await json(
     await page.request.put(`/api/dags/${dagId}/acls`, {
       data: {
@@ -130,7 +139,7 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
           {
             subject_type: "user",
             subject_id: runnerUser,
-            role_id: runnerRole!.id,
+            role_id: runnerRole.id,
             effect: "allow",
           },
         ],

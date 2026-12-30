@@ -109,11 +109,14 @@ export function TaskHistoryPanel({
   taskId,
   onViewRun,
   active = true,
+  canCompare = true,
 }: {
   taskId: number;
   onViewRun: (runId: number) => void;
   /** False while another workspace tab is showing; re-checks the draft on return. */
   active?: boolean;
+  /** False when the caller lacks task.view_dag and task.edit on this task. */
+  canCompare?: boolean;
 }) {
   const [page, setPage] = useState(1);
   const cacheKey = `task-runs:${taskId}:p=${page}`;
@@ -309,11 +312,13 @@ export function TaskHistoryPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="small" onClick={openCompare} data-testid="compare-versions-button">
-            <GitCompare className="size-4" aria-hidden="true" />
-            Compare
-          </Button>
-          {draftAhead && activeSelection ? (
+          {canCompare ? (
+            <Button size="small" onClick={openCompare} data-testid="compare-versions-button">
+              <GitCompare className="size-4" aria-hidden="true" />
+              Compare
+            </Button>
+          ) : null}
+          {canCompare && draftAhead && activeSelection ? (
             <Button
               size="small"
               onClick={openCompareWithActive}

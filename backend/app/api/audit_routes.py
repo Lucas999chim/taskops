@@ -15,13 +15,21 @@ from app.api.multi_query import split_multi
 from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
 from app.database import get_db
 from app.models.audit import Audit
+from app.models.dag import Dag
+from app.models.run import Run
 from app.schemas import (
     AuditPurgeCreate,
+)
+from app.services.access import (
+    can_view_run_dag,
+    is_global_admin,
+    task_permissions_many,
 )
 from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.serialization import (
     audit_payload,
+    strip_audit_node_identifiers,
 )
 
 router = APIRouter()
@@ -32,6 +40,69 @@ def _audit_bound(value: datetime | None) -> datetime | None:
     if value is None or value.tzinfo is None:
         return value
     return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _audit_items_for_actor(
+    session: Session, actor, rows: list[Audit]
+) -> list[dict]:
+    """Serialize audit rows, hiding node identifiers the caller may not see.
+
+    A non-admin keeps full detail only for rows about a task where they hold
+    an effective ``task.view_dag``. Everything else has node_id/node_ids/
+    marked_node_ids/try_node_id-style keys removed recursively from ``detail``.
+    Global Admins always keep the complete detail.
+    """
+    if is_global_admin(actor):
+        return [audit_payload(row) for row in rows]
+    run_ids: set[int] = set()
+    dag_ids: set[int] = set()
+    for row in rows:
+        if row.resource_type == "run":
+            try:
+                run_ids.add(int(str(row.resource_id)))
+            except (TypeError, ValueError):
+                continue
+        elif row.resource_type == "dag":
+            try:
+                dag_ids.add(int(str(row.resource_id)))
+            except (TypeError, ValueError):
+                continue
+    run_dag: dict[int, int] = {}
+    for run_id, dag_id in session.execute(
+        select(Run.id, Run.dag_id).where(Run.id.in_(run_ids))
+    ).all():
+        run_dag[int(run_id)] = int(dag_id)
+        dag_ids.add(int(dag_id))
+    dags = (
+        session.scalars(select(Dag).where(Dag.id.in_(dag_ids))).all()
+        if dag_ids
+        else []
+    )
+    permissions = task_permissions_many(session, actor, dags)
+    visible_dags = {
+        dag.id
+        for dag in dags
+        if can_view_run_dag(actor, permissions.get(dag.id, frozenset()))
+    }
+    items: list[dict] = []
+    for row in rows:
+        payload = audit_payload(row)
+        target_dag: int | None = None
+        if row.resource_type == "run":
+            try:
+                target_dag = run_dag.get(int(str(row.resource_id)))
+            except (TypeError, ValueError):
+                target_dag = None
+        elif row.resource_type == "dag":
+            try:
+                target_dag = int(str(row.resource_id))
+            except (TypeError, ValueError):
+                target_dag = None
+        if target_dag is None or target_dag not in visible_dags:
+            if payload.get("detail") is not None:
+                payload["detail"] = strip_audit_node_identifiers(payload["detail"])
+        items.append(payload)
+    return items
 
 
 @router.get("/audits")
@@ -84,19 +155,19 @@ def list_audits(
         query = query.where(Audit.created_at <= end)
     if q and q.strip():
         needle = f"%{q.strip()}%"
-        query = query.where(
-            or_(
-                Audit.actor.ilike(needle),
-                Audit.action.ilike(needle),
-                Audit.resource_type.ilike(needle),
-                Audit.resource_id.ilike(needle),
-                cast(Audit.detail, Text).ilike(needle),
-            )
-        )
+        search_clauses = [
+            Audit.actor.ilike(needle),
+            Audit.action.ilike(needle),
+            Audit.resource_type.ilike(needle),
+            Audit.resource_id.ilike(needle),
+        ]
+        if is_global_admin(actor):
+            search_clauses.append(cast(Audit.detail, Text).ilike(needle))
+        query = query.where(or_(*search_clauses))
     ordered = query.order_by(Audit.id.desc())
     total = count_rows(session, ordered)
     rows = session.scalars(ordered.limit(page.limit).offset(page.offset)).all()
-    items = [audit_payload(row) for row in rows]
+    items = _audit_items_for_actor(session, actor, rows)
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 

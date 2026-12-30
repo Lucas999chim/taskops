@@ -1,4 +1,4 @@
-"""W10-PR1: 13 atomic permissions, one-time backfill, and editable/resettable system roles."""
+"""W10-PR1: atomic permissions, one-time backfill, and editable/resettable system roles."""
 
 from __future__ import annotations
 
@@ -102,8 +102,8 @@ def _seed_failed_run_with_artifacts_xcom_logs(client, dag_id: int) -> tuple[int,
 
 
 def test_atomic_permissions_count_and_system_role_metadata(client) -> None:
-    assert len(ATOMIC_PERMISSIONS) == 13
-    assert len(ALL_PERMISSIONS) == 13
+    assert len(ATOMIC_PERMISSIONS) == 14
+    assert len(ALL_PERMISSIONS) == 14
 
     roles = client.get("/roles")
     assert roles.status_code == 200, roles.text
@@ -189,11 +189,13 @@ def test_ensure_system_roles_one_time_upgrade_and_custom_role_backfill(client) -
             "task.download_artifacts",
             "task.clear",
             "task.mark_success",
+            "task.view_dag",
         }
         assert by_name["Legacy Editor"] == {
             "task.view",
             "task.download_artifacts",
             "task.edit",
+            "task.view_dag",
             "task.view_logs",
             "task.view_xcom",
             "task.select_version",

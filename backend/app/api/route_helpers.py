@@ -41,10 +41,12 @@ from app.models.run import ListKind, Run, RunStatus
 from app.services.access import (
     AccessDenied,
     can_select_run_version,
+    can_view_run_dag,
     is_global_admin,
     is_service_account,
     require_task_perm,
     service_account_permissions,
+    task_permissions,
     visible_dag_ids,
 )
 from app.services.audit_log import RUN_CANCELLED, RUN_COMPLETED, append_audit
@@ -63,6 +65,9 @@ from app.services.serialization import (
     dag_payload,
     run_payload,
     run_summary_payload,
+    strip_run_definition,
+    strip_run_node_structure,
+    strip_run_summary_node_ids,
     version_payload,
 )
 from app.services.service_accounts import granted_published_task
@@ -152,7 +157,14 @@ def _dag_runs(
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
-    items = [run_summary_payload(row, version=number) for row, number in rows]
+    permissions = task_permissions(session, actor, dag)
+    show_node_ids = can_view_run_dag(actor, permissions)
+    items = []
+    for row, number in rows:
+        item = run_summary_payload(row, version=number)
+        if not show_node_ids:
+            strip_run_summary_node_ids(item)
+        items.append(item)
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
@@ -213,6 +225,12 @@ def _one_dag_body(
     # match the version number the next POST /dags/{id}/versions will create.
     payload["next_version"] = next_version_number(session, dag.id)
     payload["failure_alerts"] = failure_alerts_payload(dag)
+    if (
+        actor is not None
+        and isinstance(payload.get("latest_run"), dict)
+        and not can_view_run_dag(actor, permissions or ())
+    ):
+        strip_run_summary_node_ids(payload["latest_run"])
     return payload
 
 
@@ -313,15 +331,33 @@ def _run_reader(request: Request) -> Actor:
 
 def require_task_perm_new_session(
     dag_id: int, actor: Actor, permission: str
-) -> None:
+) -> frozenset[str]:
     """Check a task permission when the caller will open its own transaction."""
     from app.database import get_session_factory
 
     session = get_session_factory()()
     try:
-        require_task_perm(session, actor, dag_id, permission)
+        _dag, permissions = require_task_perm(session, actor, dag_id, permission)
+        return permissions
     finally:
         session.close()
+
+
+def apply_run_dag_visibility(
+    payload: dict, actor: Actor, permissions: frozenset[str]
+) -> dict:
+    """Strip run graph details the caller is not allowed to see.
+
+    Service accounts keep the existing machine boundary: the graph snapshot is
+    always removed even when their bound role includes ``task.view_dag``. Human
+    callers without an effective ``task.view_dag`` on the run's task lose the
+    snapshot and every per-node attempt detail; Global Admins always keep both.
+    """
+    if actor.service_account_id is not None:
+        return strip_run_definition(payload)
+    if not can_view_run_dag(actor, permissions):
+        return strip_run_node_structure(payload)
+    return payload
 
 
 def _service_version_payload(row: DagVersion, *, is_active: bool = False) -> dict:

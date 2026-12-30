@@ -11,7 +11,7 @@ import { getQueryCache, getQueryCacheEpoch, setQueryCache } from "@/lib/queryCac
 import { useTabQuery } from "@/lib/useTabQuery";
 import { cn } from "@/lib/utils";
 
-type TaskOption = { id: number; name: string };
+type TaskOption = { id: number; name: string; permissions: string[] };
 
 const TABS = [
   { value: "task-runs", label: "Task Runs", icon: Play },
@@ -26,8 +26,18 @@ export function RunsView() {
     "task-runs",
   );
   const [tasks, setTasks] = useState<TaskOption[]>(() => {
-    const cached = getQueryCache<{ id: number; name: string }[]>("dags:list");
-    return cached ? cached.map((row) => ({ id: row.id, name: row.name })) : [];
+    const cached = getQueryCache<
+      { id: number; name: string; permissions?: unknown }[]
+    >("dags:list");
+    return cached
+      ? cached.map((row) => ({
+          id: row.id,
+          name: row.name,
+          permissions: Array.isArray(row.permissions)
+            ? row.permissions.filter((value): value is string => typeof value === "string")
+            : [],
+        }))
+      : [];
   });
 
   useEffect(() => {
@@ -45,7 +55,13 @@ export function RunsView() {
           if (!item || typeof item !== "object") continue;
           const row = item as Record<string, unknown>;
           if (typeof row.id === "number" && typeof row.name === "string") {
-            parsed.push({ id: row.id, name: row.name });
+            parsed.push({
+              id: row.id,
+              name: row.name,
+              permissions: Array.isArray(row.permissions)
+                ? row.permissions.filter((value): value is string => typeof value === "string")
+                : [],
+            });
           }
         }
         setTasks(parsed);
@@ -57,6 +73,8 @@ export function RunsView() {
       cancelled = true;
     };
   }, []);
+
+  const dagTasks = tasks.filter((task) => task.permissions.includes("task.view_dag"));
 
   return (
     <>
@@ -95,7 +113,7 @@ export function RunsView() {
         <TaskRunsView tasks={tasks} />
       </div>
       <div hidden={tab !== "node-runs"} role="tabpanel" aria-label="Node Runs">
-        <NodeRunsView tasks={tasks} />
+        <NodeRunsView tasks={dagTasks} hasAnyTasks={tasks.length > 0} />
       </div>
     </>
   );

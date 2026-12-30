@@ -11,6 +11,7 @@ from app.api.deps import (
 from app.api.route_helpers import (
     _raise_queue_error,
     _require_service_task,
+    apply_run_dag_visibility,
     require_task_perm_new_session,
 )
 from app.database import get_db
@@ -32,6 +33,7 @@ from app.schemas import (
     TryRunCreate,
 )
 from app.services.access import (
+    can_view_run_dag,
     can_view_technical_logs,
     require_task_perm,
     require_visible_task_perm,
@@ -40,10 +42,7 @@ from app.services.access import (
 from app.services.service_accounts import has_service_task_grant
 from app.services.system_settings import scheduler_maintenance
 from app.services.run_inputs import schema_payload
-from app.services.serialization import (
-    sanitize_run_payload,
-    strip_run_definition,
-)
+from app.services.serialization import sanitize_run_payload
 from app.services.trigger import (
     debug_dag,
     dry_run_dag,
@@ -77,8 +76,12 @@ def get_input_schema(
         if dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
         _require_service_task(session, actor, dag_id, "task.view")
+        show_node_id = False
     else:
-        require_visible_task_perm(session, actor, dag_id, "task.view")
+        _dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
+        show_node_id = can_view_run_dag(actor, permissions)
+        if node_id is not None and not show_node_id:
+            raise HTTPException(status_code=403, detail="forbidden")
     try:
         version = resolve_run_version(
             session,
@@ -86,7 +89,10 @@ def get_input_schema(
             dag_version_id,
             published_only=dag_version_id is None or actor.service_account_id is not None,
         )
-        return schema_payload(dag_id, version.id, version.definition, node_id=node_id)
+        payload = schema_payload(dag_id, version.id, version.definition, node_id=node_id)
+        if not show_node_id:
+            payload["node_id"] = None
+        return payload
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
     except DagVersionNotFound:
@@ -117,10 +123,10 @@ def get_input_schema(
 @router.post("/dags/{dag_id}/debug", status_code=201)
 def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = None) -> dict:
     actor = current_actor(request)
-    require_task_perm_new_session(dag_id, actor, "task.edit")
+    permissions = require_task_perm_new_session(dag_id, actor, "task.edit")
     payload = body or DebugCreate()
     try:
-        return debug_dag(
+        result = debug_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
             definition=payload.definition,
@@ -128,6 +134,7 @@ def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = No
             inputs=payload.inputs,
             actor=actor,
         )
+        return apply_run_dag_visibility(result, actor, permissions)
     except Exception as exc:
         _raise_queue_error(exc)
         raise
@@ -136,10 +143,10 @@ def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = No
 @router.post("/dags/{dag_id}/dry-run", status_code=201)
 def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = None) -> dict:
     actor = current_actor(request)
-    require_task_perm_new_session(dag_id, actor, "task.edit")
+    permissions = require_task_perm_new_session(dag_id, actor, "task.edit")
     payload = body or DryRunCreate()
     try:
-        return dry_run_dag(
+        result = dry_run_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
             definition=payload.definition,
@@ -147,6 +154,7 @@ def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = Non
             inputs=payload.inputs,
             actor=actor,
         )
+        return apply_run_dag_visibility(result, actor, permissions)
     except Exception as exc:
         _raise_queue_error(exc)
         raise
@@ -155,9 +163,9 @@ def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = Non
 @router.post("/dags/{dag_id}/try-run", status_code=201)
 def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
     actor = current_actor(request)
-    require_task_perm_new_session(dag_id, actor, "task.edit")
+    permissions = require_task_perm_new_session(dag_id, actor, "task.edit")
     try:
-        return try_run_node(
+        result = try_run_node(
             dag_id=dag_id,
             triggered_by=actor.username,
             node_id=body.node_id,
@@ -166,6 +174,7 @@ def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
             inputs=body.inputs,
             actor=actor,
         )
+        return apply_run_dag_visibility(result, actor, permissions)
     except Exception as exc:
         _raise_queue_error(exc)
         raise
@@ -188,7 +197,8 @@ def trigger_dag_route(
     if actor.service_account_id is not None:
         if payload.dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
-        if "task.trigger" not in service_account_permissions(session, actor.service_account_id):
+        permissions = service_account_permissions(session, actor.service_account_id)
+        if "task.trigger" not in permissions:
             raise HTTPException(status_code=403, detail="forbidden")
         target = session.get(Dag, dag_id)
         if (
@@ -204,7 +214,7 @@ def trigger_dag_route(
         # The request session must not hold a read lock across the trigger write.
         session.rollback()
     else:
-        require_task_perm(session, actor, dag_id, "task.trigger")
+        _dag, permissions = require_task_perm(session, actor, dag_id, "task.trigger")
     maintenance = scheduler_maintenance(session)
     if maintenance["paused"] and maintenance["block_manual_triggers"]:
         raise HTTPException(
@@ -223,9 +233,7 @@ def trigger_dag_route(
             sanitize_run_payload(queued)
         else:
             queued["can_view_technical_logs"] = True
-        if actor.service_account_id is not None:
-            strip_run_definition(queued)
-        return queued
+        return apply_run_dag_visibility(queued, actor, permissions)
     except ConcurrencyConflict as exc:
         raise HTTPException(
             status_code=409,

@@ -1308,6 +1308,17 @@ def test_export_import_clone_alert_team_scope(client):
     grant_folder_acl(client, folder_a, "alerts-port-a", "Editor")
     grant_folder_acl(client, folder_b, "alerts-port-b", "Editor")
     grant_folder_acl(client, source_folder, "alerts-port-b", "Viewer")
+    source_dag_reader = client.post(
+        "/roles",
+        json={
+            "name": "Alerts Source Dag Reader",
+            "permissions": ["task.view", "task.view_dag", "task.download_artifacts"],
+        },
+    )
+    assert source_dag_reader.status_code == 201, source_dag_reader.text
+    grant_folder_acl(
+        client, source_folder, "alerts-port-b", "Alerts Source Dag Reader"
+    )
     add_team_member(client, team_a, "alerts-port-a")
     add_team_member(client, team_b, "alerts-port-b")
     headers_a = login(client, "alerts-port-a")

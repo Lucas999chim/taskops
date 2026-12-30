@@ -432,7 +432,7 @@ test("version diff redacts camelCase secrets, string env values, and sensitive i
   }
 });
 
-test("a task.view viewer can compare published versions and Active vs Current Draft", async ({
+test("a viewer without task.view_dag cannot open version diff, while task.view_dag unlocks it", async ({
   page,
   browser,
 }) => {
@@ -449,6 +449,48 @@ test("a task.view viewer can compare published versions and Active vs Current Dr
   try {
     await signIn(viewerPage, viewer, "secret123");
     await viewerPage.goto(`/tasks/${task.dagId}?tab=history`);
+    await expect(viewerPage.getByRole("heading", { name: "History", exact: true })).toBeVisible();
+    // Default Viewer has no task.view_dag: the definition is stripped server-side.
+    await expect(viewerPage.getByTestId("compare-versions-button")).toHaveCount(0);
+    await expect(viewerPage.getByTestId("compare-with-active-button")).toHaveCount(0);
+    const deniedDetail = await viewerPage.request.get(
+      `/api/dags/${task.dagId}/versions/${task.v1Id}`,
+    );
+    expect(deniedDetail.status()).toBe(200);
+    expect((await deniedDetail.json()).definition).toBeUndefined();
+
+    // Granting task.view_dag through a second role restores version diff.
+    const dagRole = await json(
+      await page.request.post("/api/roles", {
+        data: {
+          name: `E2E Diff Dag Reader ${suffix}`,
+          permissions: ["task.view", "task.view_dag"],
+        },
+      }),
+    );
+    const currentAcl = await json(
+      await page.request.get(`/api/dags/${task.dagId}/acls`),
+    );
+    const entries = (currentAcl.entries as Array<Record<string, unknown>>).map(
+      (entry) => ({
+        subject_type: entry.subject_type,
+        subject_id: entry.subject_id,
+        role_id: entry.role_id,
+        effect: entry.effect,
+      }),
+    );
+    entries.push({
+      subject_type: "user",
+      subject_id: viewer,
+      role_id: dagRole.id,
+      effect: "allow",
+    });
+    const savedAcl = await page.request.put(`/api/dags/${task.dagId}/acls`, {
+      data: { entries },
+    });
+    expect(savedAcl.ok(), await savedAcl.text()).toBeTruthy();
+
+    await viewerPage.reload();
     await expect(viewerPage.getByRole("heading", { name: "History", exact: true })).toBeVisible();
     await expect(viewerPage.getByTestId("compare-with-active-button")).toBeVisible();
 

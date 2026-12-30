@@ -261,7 +261,10 @@ def test_artifact_producer_rbac_filter_and_allow_download_redline(client):
     viewer_list = client.get(f"/runs/{run_id}/artifacts", headers=viewer)
     assert viewer_list.status_code == 200, viewer_list.text
     assert [row["path"] for row in viewer_list.json()["artifacts"]] == ["public.csv"]
-    assert viewer_list.json()["artifacts"][0]["producer_node_id"] == "emit"
+    # Without task.view_dag a Viewer still lists and downloads artifacts but
+    # their node attribution stays hidden.
+    assert viewer_list.json()["artifacts"][0]["producer_node_id"] is None
+    assert viewer_list.json()["artifacts"][0]["producer_node_name"] is None
     assert client.get(f"/runs/{run_id}/artifacts/public.csv", headers=viewer).status_code == 200
     assert client.get(f"/runs/{run_id}/artifacts/private.csv", headers=viewer).status_code == 404
 

@@ -267,6 +267,72 @@ def filter_user_log_lines(text: str) -> str:
     return "\n".join(kept) + "\n"
 
 
+_TECH_LIFECYCLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^operator\s+\S+\s+node(?:\s|$)", re.I),
+    re.compile(r"^running\s", re.I),
+    re.compile(r"^started\s", re.I),
+    re.compile(r"^cancelled\s+\S+\s*$", re.I),
+    re.compile(r"^[\w.-]+\s+failed\s*:", re.I),
+    re.compile(r"^[\w.-]+\s+exited with code\b", re.I),
+    re.compile(r"^connecting\s+\S+\s*:", re.I),
+    re.compile(r"^control node reached the node runner\b", re.I),
+    re.compile(r"^node runner internal error\b", re.I),
+    # Absolute filesystem paths inside technical tracebacks/errors.
+    re.compile(r"(?:^|[\s\"'(=])(?:/[\w.@+-]+){2,}", re.I),
+    re.compile(r"[A-Za-z]:\\\\(?:[\w. -]+\\\\)+[\w. -]+"),
+)
+
+
+def sanitize_log_text_no_dag(
+    text: str,
+    *,
+    node_ids: Iterable[str] = (),
+    operators: Iterable[str] = (),
+    labels: Iterable[str] = (),
+) -> str:
+    """Strip node topology, operator names, commands, and paths from technical log lines.
+
+    ``[USER]`` lines are always kept verbatim: they are the run output the
+    caller is allowed to read. Technical lines are dropped when their message
+    matches an engine lifecycle header or when the line mentions a known node
+    id, node label, or operator name. This removes lines such as
+    ``operator bash node secret_step`` and ``running bash: echo ...`` without
+    hiding unrelated technical output.
+    """
+    if not text:
+        return text
+    tokens = sorted(
+        {
+            value.strip()
+            for value in (*node_ids, *operators, *labels)
+            if isinstance(value, str) and value.strip()
+        },
+        key=len,
+        reverse=True,
+    )
+    token_re = None
+    if tokens:
+        token_re = re.compile(
+            r"(?<![A-Za-z0-9_])(?:"
+            + "|".join(re.escape(token) for token in tokens)
+            + r")(?![A-Za-z0-9_])"
+        )
+    kept: list[str] = []
+    for line in text.splitlines():
+        if log_channel(line) == "user":
+            kept.append(line)
+            continue
+        message = log_message(line)
+        if any(pattern.search(message) for pattern in _TECH_LIFECYCLE_PATTERNS):
+            continue
+        if token_re is not None and token_re.search(line):
+            continue
+        kept.append(line)
+    if not kept:
+        return ""
+    return "\n".join(kept) + "\n"
+
+
 class LogMasker:
     """Secrets registered while a process is already logging.
 

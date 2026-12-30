@@ -16,6 +16,7 @@ from app.schemas import TaskCloneRequest, TaskImportRequest
 from app.services.access import (
     ALL_PERMISSIONS,
     can_create_task,
+    can_view_task_definition,
     folder_permissions,
     is_global_admin,
     is_service_account,
@@ -57,6 +58,13 @@ def _visible_dag_or_deny(session: Session, actor, dag_id: int) -> Dag:
     return dag
 
 
+def _require_definition_read(session: Session, actor, dag: Dag) -> None:
+    """Task definition export/clone requires edit or view-DAG access on the source."""
+    permissions = task_permissions(session, actor, dag)
+    if not can_view_task_definition(actor, permissions):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
 def _require_target_folder(session: Session, actor, folder_id: int | None) -> None:
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
@@ -88,6 +96,7 @@ def export_dag(
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     dag = _visible_dag_or_deny(session, actor, dag_id)
+    _require_definition_read(session, actor, dag)
     try:
         definition = select_export_definition(
             session, dag, source=source, version_id=version_id
@@ -235,6 +244,7 @@ def clone_dag(
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     source_dag = _visible_dag_or_deny(session, actor, dag_id)
+    _require_definition_read(session, actor, source_dag)
     _require_target_folder(session, actor, body.folder_id)
     name = body.name.strip()
     if name == "":
