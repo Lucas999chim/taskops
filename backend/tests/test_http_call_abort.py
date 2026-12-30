@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import socket
 import threading
 import time
 from typing import Any
@@ -10,7 +11,9 @@ from typing import Any
 import httpcore
 import httpx
 import pytest
-from app.services.http_call import HttpCall, HttpCallError
+
+from app.config import get_settings
+from app.services.http_call import HttpCall, HttpCallError, build_call
 
 
 class _NotCancelled:
@@ -228,6 +231,87 @@ def test_abort_wakes_a_stream_blocked_in_read():
     assert stream.close_calls == 1
     assert errors and isinstance(errors[0], HttpCallError)
     assert call._abort_state._streams == set()
+
+
+def test_abort_wakes_real_tls_handshake_blocked_on_loopback(monkeypatch):
+    """A server that reads ClientHello and never replies must not hold abort()."""
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    hello_received = threading.Event()
+    peer: dict[str, Any] = {}
+
+    def serve() -> None:
+        conn, _ = listener.accept()
+        conn.settimeout(5)
+        try:
+            head = conn.recv(4096)
+            peer["hello_bytes"] = len(head)
+            hello_received.set()
+            # Hang without sending ServerHello until the client closes.
+            while True:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    peer["eof"] = True
+                    break
+        except OSError as exc:
+            peer["error"] = exc
+        finally:
+            conn.close()
+
+    server = threading.Thread(target=serve, name="tls-hello-peer", daemon=True)
+    server.start()
+    url = f"https://127.0.0.1:{port}/"
+    call = build_call(base_url=url, username=None, password=None)
+    failures: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            call.perform(
+                method="GET",
+                url=url,
+                headers=(),
+                body=None,
+                timeout_seconds=4,
+                sink=io.BytesIO(),
+                cancel=_NotCancelled(),
+            )
+        except Exception as exc:  # asserted below
+            failures.append(exc)
+
+    worker = threading.Thread(target=run, name="http-abort-tls", daemon=True)
+    try:
+        worker.start()
+        assert hello_received.wait(3), "server never received a TLS ClientHello"
+        assert peer["hello_bytes"] > 0
+
+        started = time.monotonic()
+        call.abort()
+        worker.join(timeout=1.5)
+        elapsed = time.monotonic() - started
+
+        assert worker.is_alive() is False, "abort() left TLS handshake blocked"
+        assert elapsed < 1.5
+        assert failures and isinstance(failures[0], HttpCallError)
+        reason = failures[0].reason.lower()
+        assert "abort" in reason
+        assert "timed out" not in reason
+        server.join(timeout=2)
+        assert server.is_alive() is False
+        assert peer.get("eof") is True or isinstance(
+            peer.get("error"), (ConnectionResetError, BrokenPipeError)
+        ), peer
+        assert call._abort_state._streams == set()
+        assert call._abort_state._handles == set()
+    finally:
+        call.abort()
+        listener.close()
+        worker.join(timeout=1)
+        server.join(timeout=1)
 
 
 def test_normal_close_untracks_stream_without_leaking():

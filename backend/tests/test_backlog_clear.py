@@ -196,7 +196,12 @@ def test_node_timeout_kill_grace_is_capped_at_one_second(
                 "slow",
                 "bash",
                 {
-                    "command": f"echo $$ > {marker}; sleep 5",
+                    # Ignore SIGTERM so the node only ends at SIGKILL: without
+                    # the clamp it would wait the full 5 s grace, while the
+                    # clamped path kills it after 1 s. The trailing command
+                    # keeps bash as the parent so its sleep child outlives the
+                    # runner's parent-death SIGKILL and still ignores SIGTERM.
+                    "command": f"trap '' TERM; echo $$ > {marker}; sleep 5; echo done",
                     "timeout_seconds": 1,
                 },
             )
@@ -213,8 +218,10 @@ def test_node_timeout_kill_grace_is_capped_at_one_second(
     attempt = _attempt(body, "slow")
     assert attempt["status"] == "failed"
     assert attempt["failure_cause"] == "timeout"
-    # deadline 1 s + at most 1 s grace + scheduling margin under parallel runs
-    # (old behaviour: ~6 s). The upper bound still separates the two paths.
+    # deadline 1 s + clamped 1 s grace + scheduling margin under parallel runs
+    # (old behaviour: ~6 s). The lower bound proves SIGTERM was ignored, and
+    # the upper bound still separates the clamped path from the old grace.
+    assert elapsed >= 1.7, f"node exited before the clamp window: {elapsed:.2f}s"
     assert elapsed <= 3.5, f"timeout path took {elapsed:.2f}s"
 
     good_dag = _publish(
