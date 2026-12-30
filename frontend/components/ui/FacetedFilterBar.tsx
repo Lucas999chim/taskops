@@ -36,6 +36,10 @@ export type FacetSearch = {
   onChange: (value: string) => void;
   label: string;
   placeholder?: string;
+  /** Optional Tailwind min-width class for wider search prompts. */
+  minWidthClass?: string;
+  /** Optional Tailwind max-width class for wider search prompts. */
+  maxWidthClass?: string;
 };
 
 export type FacetDateRange = {
@@ -238,7 +242,13 @@ export function FacetedFilterBar({
     >
       <div className="flex flex-wrap items-center gap-2">
         {search ? (
-          <label className="relative block min-w-[10rem] flex-1 sm:max-w-[17rem] sm:flex-none">
+          <label
+            className={cn(
+              "relative block flex-1 sm:flex-none",
+              search.minWidthClass ?? "min-w-[10rem]",
+              search.maxWidthClass ?? "sm:max-w-[17rem]",
+            )}
+          >
             <span className="sr-only">{search.label}</span>
             <Search
               className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-muted"
@@ -246,7 +256,7 @@ export function FacetedFilterBar({
             />
             <input
               ref={searchInputRef}
-              type="search"
+              type="text"
               aria-label={search.label}
               placeholder={search.placeholder ?? search.label}
               value={search.value}
@@ -376,35 +386,40 @@ export function FacetedFilterBar({
           data-testid="active-filter-chips"
           className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border pt-2"
         >
-          {chipFields.map((field) => {
-            const labels = field.selected.map(
-              (value) => field.options.find((option) => option.value === value)?.label ?? value,
-            );
-            const label = `${field.label}: ${labels.join(", ")}`;
-            return (
-              <span
-                key={`field-${field.key}`}
-                className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/35 bg-primary/10 py-0.5 pr-1 pl-2.5 text-[11px] font-medium text-primary"
-              >
-                <button
-                  type="button"
-                  onClick={() => openAt(field.key)}
-                  className="min-w-0 max-w-[20rem] truncate text-left outline-none hover:underline focus-visible:underline"
-                  title={label}
+          {chipFields.flatMap((field) =>
+            field.selected.map((value) => {
+              const label =
+                field.options.find((option) => option.value === value)?.label ?? value;
+              const chipLabel = `${field.label}: ${label}`;
+              return (
+                <span
+                  key={`field-${field.key}-${value}`}
+                  data-chip-field={field.key}
+                  data-chip-value={value}
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/35 bg-primary/10 py-0.5 pr-1 pl-2.5 text-[11px] font-medium text-primary"
                 >
-                  {label}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Remove ${field.label} chip`}
-                  onClick={() => field.onChange([])}
-                  className="inline-flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-primary/20"
-                >
-                  <X className="size-3" aria-hidden="true" />
-                </button>
-              </span>
-            );
-          })}
+                  <button
+                    type="button"
+                    onClick={() => openAt(field.key)}
+                    className="min-w-0 max-w-[20rem] truncate text-left outline-none hover:underline focus-visible:underline"
+                    title={chipLabel}
+                  >
+                    {chipLabel}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${chipLabel} chip`}
+                    onClick={() =>
+                      field.onChange(field.selected.filter((item) => item !== value))
+                    }
+                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-primary/20"
+                  >
+                    <X className="size-3" aria-hidden="true" />
+                  </button>
+                </span>
+              );
+            }),
+          )}
           {search && search.value.trim() ? (
             <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/35 bg-primary/10 py-0.5 pr-1 pl-2.5 text-[11px] font-medium text-primary">
               <button
@@ -507,7 +522,7 @@ export function FacetedFilterBar({
                   />
                   <input
                     autoFocus
-                    type="search"
+                    type="text"
                     aria-label={`Search ${activeField.label.toLowerCase()} options`}
                     placeholder={`Search ${activeField.label.toLowerCase()}…`}
                     value={optionSearch}

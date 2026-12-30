@@ -149,7 +149,10 @@ export function AdminView() {
             key: "roles",
             label: "Roles",
             children: (
-              <Section title="Custom roles">
+              <Section
+                title="System and custom roles"
+                description="Five built-in system roles (Viewer, Runner, Operator, Editor, and Service Account) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted."
+              >
                 <RolesPanel canManage />
               </Section>
             ),

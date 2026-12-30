@@ -3132,6 +3132,29 @@
   white-space: nowrap;
 }
 
+@media (max-width: 639px) {
+  /* On narrow viewports the hint gets its own full-width row above the
+     actions, so it wraps and stays readable instead of collapsing to "A…". */
+  .run-detail-canvas__bar {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .run-detail-canvas__hint {
+    flex: 1 1 100%;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    line-height: 1.45;
+  }
+
+  .run-detail-canvas__actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+}
+
 .run-snapshot.is-fill {
   flex: 1;
   height: 100%;

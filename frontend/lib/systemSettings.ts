@@ -1,5 +1,7 @@
 /** Parsing helpers for the server-wide switches in Admin → Folders and System Health. */
 
+import { formatInMacau } from "@/lib/runDisplay";
+
 export function readExamplesSetting(body: unknown): boolean | null {
   if (!body || typeof body !== "object") return null;
   const value = (body as { show_builtin_examples?: unknown }).show_builtin_examples;
@@ -53,15 +55,13 @@ export function schedulerMaintenanceMessage(paused: boolean): string {
 
 /**
  * The API stores `paused_at` as naive UTC ISO text (`utcnow().isoformat()`).
- * Treat a timestamp without an explicit offset as UTC so the banner time is
- * correct in every browser timezone.
+ * The shared formatter treats a timestamp without an explicit offset as UTC
+ * and renders it in Asia/Macau, matching Manage secrets, Users directory,
+ * and Audit Log timestamps.
  */
 export function formatPausedAt(value: string | null | undefined): string {
   if (!value) return "";
-  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
-  const parsed = new Date(hasZone ? value : `${value}Z`);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString("en-US", { hour12: false });
+  return formatInMacau(value);
 }
 
 export type OracleDriverMode = "thin" | "thick";

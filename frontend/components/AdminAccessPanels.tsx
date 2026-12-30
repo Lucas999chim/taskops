@@ -568,6 +568,8 @@ export function UsersPanel() {
           },
           label: "Search users",
           placeholder: "Search users",
+          minWidthClass: "min-w-[14rem]",
+          maxWidthClass: "sm:max-w-[20rem]",
         }}
         shown={filtered.length}
         total={rows.length}

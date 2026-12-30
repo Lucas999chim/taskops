@@ -124,7 +124,8 @@ describe("FacetedFilterBar", () => {
       "2",
     );
     const chip = container.querySelector('[data-testid="active-filter-chips"]');
-    expect(chip?.textContent).toContain("Status: Failed, Running");
+    expect(chip?.textContent).toContain("Status: Failed");
+    expect(chip?.textContent).toContain("Status: Running");
 
     const popoverSearch = document.body.querySelector<HTMLInputElement>(
       'input[aria-label="Search status options"]',
@@ -142,9 +143,9 @@ describe("FacetedFilterBar", () => {
     expect(chip?.textContent).toContain("Status: Failed");
 
     click(Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent === "Select all"));
-    expect(container.querySelector('[data-testid="active-filter-chips"]')?.textContent).toContain(
-      "Status: Failed, Running",
-    );
+    const selectedChips = container.querySelector('[data-testid="active-filter-chips"]');
+    expect(selectedChips?.textContent).toContain("Status: Failed");
+    expect(selectedChips?.textContent).toContain("Status: Running");
     click(Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent === "Clear"));
     expect(container.querySelector('[data-testid="active-filter-chips"]')).toBeNull();
 
@@ -163,6 +164,7 @@ describe("FacetedFilterBar", () => {
     click(option("alice"));
 
     const search = container.querySelector<HTMLInputElement>('input[aria-label="Search audit entries"]');
+    expect(search?.type).toBe("text");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(search, "needle");
@@ -173,7 +175,7 @@ describe("FacetedFilterBar", () => {
     expect(chipsNow()?.textContent).toContain("Actor: alice");
     expect(chipsNow()?.textContent).toContain("Search: needle");
 
-    click(container.querySelector('[aria-label="Remove Status chip"]'));
+    click(container.querySelector('[aria-label="Remove Status: Failed chip"]'));
     expect(chipsNow()?.textContent).not.toContain("Status: Failed");
     expect(chipsNow()?.textContent).toContain("Actor: alice");
 
@@ -184,6 +186,66 @@ describe("FacetedFilterBar", () => {
     expect(onReset).toHaveBeenCalledTimes(1);
     expect(chipsNow()).toBeNull();
     expect(container.textContent).not.toContain("Search: needle");
+  });
+
+  it("renders one chip per selected value and removes only the clicked value", () => {
+    act(() => root.render(<Harness />));
+    click(container.querySelector('[data-testid="facet-pill-status"]'));
+    click(option("failed"));
+    click(option("running"));
+    click(option("success"));
+    click(document.body.querySelector('[aria-label="Search status options"]'));
+    expect(
+      document.body.querySelector<HTMLInputElement>('input[aria-label="Search status options"]')
+        ?.type,
+    ).toBe("text");
+
+    const chips = container.querySelectorAll<HTMLElement>(
+      '[data-testid="active-filter-chips"] [data-chip-field="status"]',
+    );
+    expect(Array.from(chips).map((chip) => chip.textContent?.trim())).toEqual([
+      "Status: Failed",
+      "Status: Running",
+      "Status: Succeeded",
+    ]);
+
+    click(container.querySelector('[aria-label="Remove Status: Running chip"]'));
+    const remaining = Array.from(
+      container.querySelectorAll('[data-testid="active-filter-chips"] [data-chip-field="status"]'),
+    ).map((chip) => chip.textContent?.trim());
+    expect(remaining).toEqual(["Status: Failed", "Status: Succeeded"]);
+    expect(container.querySelector('[data-testid="active-filter-chips"]')?.textContent).toContain(
+      "Clear all",
+    );
+    expect(container.querySelector('[data-testid="facet-pill-status"]')?.textContent).toContain(
+      "Failed +1",
+    );
+  });
+
+  it("uses a wider search field when a facet search asks for one", () => {
+    function WideHarness() {
+      const [search, setSearch] = useState("");
+      return (
+        <FacetedFilterBar
+          fields={[]}
+          search={{
+            value: search,
+            onChange: setSearch,
+            label: "Search users",
+            minWidthClass: "min-w-[14rem]",
+            maxWidthClass: "sm:max-w-[20rem]",
+          }}
+          shown={0}
+          total={0}
+          onReset={() => undefined}
+        />
+      );
+    }
+    act(() => root.render(<WideHarness />));
+    const label = container.querySelector<HTMLElement>('input[aria-label="Search users"]')
+      ?.parentElement;
+    expect(label?.className).toContain("min-w-[14rem]");
+    expect(label?.className).toContain("sm:max-w-[20rem]");
   });
 
   it("closes on Escape and outside clicks, and commits a valid date range", () => {

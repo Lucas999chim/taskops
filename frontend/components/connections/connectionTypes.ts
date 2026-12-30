@@ -187,3 +187,45 @@ export const CONNECTION_FILTERS = ["all", "sources", "hosts", "http", "smtp"] as
 export const CONNECTION_FILTER_ALIASES = {
   "data-sources": "sources",
 } as const satisfies Record<string, ConnectionFilter>;
+
+export type ConnectionType = (typeof CONNECTION_TABS)[number];
+
+export const CONNECTION_TYPE_QUERY_KEY = "type";
+export const CONNECTION_LEGACY_TAB_QUERY_KEY = "tab";
+
+function isConnectionType(value: string): value is ConnectionType {
+  return (CONNECTION_TABS as readonly string[]).includes(value);
+}
+
+/**
+ * Read the Type multi-select from `?type=` (repeated or comma-separated).
+ * Legacy `?tab=smtp` / `?tab=http` bookmarks and the `data-sources` alias
+ * still seed the same filter when no `type` query is present.
+ */
+export function connectionTypesFromSearch(search: string): ConnectionType[] {
+  const params = new URLSearchParams(search);
+  if (params.has(CONNECTION_TYPE_QUERY_KEY)) {
+    const values = params
+      .getAll(CONNECTION_TYPE_QUERY_KEY)
+      .flatMap((value) => value.split(","))
+      .map((value) => value.trim())
+      .filter(isConnectionType);
+    return Array.from(new Set(values));
+  }
+  const tab = params.get(CONNECTION_LEGACY_TAB_QUERY_KEY);
+  if (tab === null) return [];
+  if (isConnectionType(tab)) return [tab];
+  const alias = (CONNECTION_FILTER_ALIASES as Record<string, ConnectionFilter>)[tab];
+  return alias && isConnectionType(alias) ? [alias] : [];
+}
+
+/** Build the URL for a Type[] selection, dropping legacy `?tab=` and never writing `?tab=all`. */
+export function connectionTypesUrl(href: string, types: readonly string[]): string {
+  const url = new URL(href);
+  url.searchParams.delete(CONNECTION_LEGACY_TAB_QUERY_KEY);
+  url.searchParams.delete(CONNECTION_TYPE_QUERY_KEY);
+  for (const type of Array.from(new Set(types))) {
+    if (isConnectionType(type)) url.searchParams.append(CONNECTION_TYPE_QUERY_KEY, type);
+  }
+  return `${url.pathname}${url.search}${url.hash}`;
+}

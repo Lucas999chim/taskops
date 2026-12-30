@@ -144,8 +144,19 @@ test("run detail shows run inputs, all logs, node artifact scopes and history ro
   )) as { artifacts: Array<{ path: string }> };
   expect(summaryOnly.artifacts.map((row) => row.path)).toEqual(["summary.csv"]);
 
+  const artifactRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") return;
+    const url = new URL(request.url());
+    if (url.pathname === `/api/runs/${runId}/artifacts`) {
+      artifactRequests.push(url.search);
+    }
+  });
   await page.goto(`/runs/${runId}`);
   await expect(page.getByRole("heading", { name: `Run ${runId}` })).toBeVisible();
+  await expect(page.getByTestId("run-canvas-hint")).toHaveText(
+    "All logs below. Click a node to focus its logs, XCom and artifacts.",
+  );
 
   // Run Inputs is a visible strip above the DAG and masks sensitive values.
   const inputs = page.getByTestId("run-inputs");
@@ -190,9 +201,19 @@ test("run detail shows run inputs, all logs, node artifact scopes and history ro
   await expect(page.locator(".run-console__log")).toContainText("USER_OUTPUT_BUILD_REPORT", {
     timeout: 20_000,
   });
+  await expect
+    .poll(() => artifactRequests.some((search) => new URLSearchParams(search).get("node_id") === "build_report"))
+    .toBe(true);
   const scopedBar = page.getByTestId("console-artifacts-bar");
   await expect(scopedBar).toContainText("data.csv");
   await expect(scopedBar).not.toContainText("summary.csv");
+
+  // Output only replaces raw technical log bytes with filtered line counts.
+  await page.getByTestId("log-view-output").click();
+  await expect(page.getByTestId("log-eof-note")).toContainText("filtered line");
+  await expect(page.getByTestId("log-eof-note")).not.toContainText("bytes");
+  await page.getByTestId("log-view-all").click();
+  await expect(page.getByTestId("log-eof-note")).toContainText("bytes");
 
   await page.getByRole("tab", { name: "Artifacts" }).click();
   const artifactsPanel = page.getByTestId("run-artifacts").first();
@@ -205,6 +226,9 @@ test("run detail shows run inputs, all logs, node artifact scopes and history ro
   await expect(page.locator(".run-console__title")).toContainText("All logs");
   await expect(aggregated).toBeVisible();
   await expect(aggregated).toContainText("USER_OUTPUT_SUMMARIZE");
+  await expect
+    .poll(() => artifactRequests.filter((search) => search === "").length)
+    .toBeGreaterThanOrEqual(2);
   await expect(page.getByTestId("console-artifacts-bar")).toContainText("summary.csv");
 
   // History: the run link supports direct/new-tab routing, and row + View logs
@@ -331,6 +355,10 @@ test("runner and view-only users stay log, XCom and artifact isolated on run det
       await runnerPage.goto(`/runs/${runId}`);
       const runnerConsole = runnerPage.getByRole("region", { name: "Run log console" });
       await expect(runnerConsole).toBeVisible();
+      const runnerHint = runnerPage.getByTestId("run-canvas-hint");
+      await expect(runnerHint).toContainText("artifacts");
+      await expect(runnerHint).not.toContainText("XCom");
+      await expect(runnerHint).not.toContainText("logs");
       await expect(runnerConsole.getByTestId("log-view-all")).toHaveCount(0);
       await expect(runnerConsole.getByTestId("log-view-output")).toHaveCount(0);
       await expect(runnerConsole).toContainText("Build Report");
@@ -376,6 +404,11 @@ test("runner and view-only users stay log, XCom and artifact isolated on run det
       const strictPage = strictSession.page;
       await strictPage.goto(`/runs/${runId}`);
       await expect(strictPage.getByRole("region", { name: "Run log console" })).toBeVisible();
+      const strictHint = strictPage.getByTestId("run-canvas-hint");
+      await expect(strictHint).toHaveText("Run output below.");
+      await expect(strictHint).not.toContainText("XCom");
+      await expect(strictHint).not.toContainText("artifacts");
+      await expect(strictHint).not.toContainText("logs");
       await expect(strictPage.getByTestId("log-view-all")).toHaveCount(0);
       await expect(strictPage.getByRole("tab", { name: "XCom Output" })).toHaveCount(0);
       await expect(strictPage.getByRole("tab", { name: "Artifacts" })).toHaveCount(0);
@@ -392,5 +425,98 @@ test("runner and view-only users stay log, XCom and artifact isolated on run det
     await page.request.delete(`/api/local-users/${runner.userId}`).catch(() => undefined);
     await page.request.delete(`/api/local-users/${strict.userId}`).catch(() => undefined);
     await page.request.delete(`/api/roles/${strictRoleId}`).catch(() => undefined);
+  }
+});
+
+test("node-focused artifacts query node_id and ignore a stale response", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const { dagId, runId } = await seedAttributedRun(page);
+  const artifactsPattern = `**/api/runs/${runId}/artifacts**`;
+  try {
+    let releaseBuild!: () => void;
+    const buildGate = new Promise<void>((resolve) => {
+      releaseBuild = resolve;
+    });
+    let buildRequested!: () => void;
+    const buildRequestedPromise = new Promise<void>((resolve) => {
+      buildRequested = resolve;
+    });
+    let buildHandled!: () => void;
+    const buildHandledPromise = new Promise<void>((resolve) => {
+      buildHandled = resolve;
+    });
+    const requestedNodeIds: string[] = [];
+    await page.route(artifactsPattern, async (route) => {
+      const url = new URL(route.request().url());
+      const nodeId = url.searchParams.get("node_id");
+      requestedNodeIds.push(nodeId ?? "");
+      if (nodeId === "build_report") {
+        buildRequested();
+        await buildGate;
+        try {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              artifacts: [
+                {
+                  path: "data.csv",
+                  name: "data.csv",
+                  size_bytes: 12,
+                  content_type: "text/csv",
+                  modified_at: "2026-12-20T10:00:00Z",
+                  producer_node_id: "build_report",
+                  producer_node_name: "Build Report",
+                },
+              ],
+              truncated: false,
+            }),
+          });
+        } catch {
+          // The component aborted the superseded request.
+        } finally {
+          buildHandled();
+        }
+        return;
+      }
+      try {
+        await route.continue();
+      } catch {
+        // The component aborted a superseded request.
+      }
+    });
+
+    await page.goto(`/runs/${runId}`);
+    await expect(page.getByRole("heading", { name: `Run ${runId}` })).toBeVisible();
+    await page.getByRole("tab", { name: "Artifacts" }).click();
+    const panel = page.getByTestId("run-artifacts").first();
+    await expect(panel).toContainText("data.csv");
+    await expect(panel).toContainText("summary.csv");
+    expect(requestedNodeIds).toContain("");
+
+    await page.locator(".react-flow__node").filter({ hasText: "Build Report" }).click();
+    await buildRequestedPromise;
+    // Switch nodes while the first node's artifact response is still in flight.
+    await page.locator(".react-flow__node").filter({ hasText: "Summarize" }).click();
+    await page.getByRole("tab", { name: "Artifacts" }).click();
+    await expect(panel).toContainText("summary.csv");
+    await expect(panel).not.toContainText("data.csv");
+    expect(requestedNodeIds).toContain("build_report");
+    expect(requestedNodeIds).toContain("summarize");
+
+    releaseBuild();
+    await buildHandledPromise;
+    await expect(panel).toContainText("summary.csv");
+    await expect(panel).not.toContainText("data.csv");
+
+    await page.getByTestId("back-to-all-logs").click();
+    await page.getByRole("tab", { name: "Artifacts" }).click();
+    await expect(panel).toContainText("data.csv");
+    await expect(panel).toContainText("summary.csv");
+    expect(requestedNodeIds.filter((value) => value === "").length).toBeGreaterThanOrEqual(2);
+  } finally {
+    await page.unroute(artifactsPattern).catch(() => undefined);
+    await page.request.delete(`/api/dags/${dagId}`).catch(() => undefined);
   }
 });

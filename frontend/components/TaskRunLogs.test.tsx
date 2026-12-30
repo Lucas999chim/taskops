@@ -506,5 +506,6 @@ describe("TaskRunLogs search", () => {
     expect(container.querySelector('[data-testid="log-node-failed-notice-fail_raw"]')?.textContent).toContain(
       "Node failed. Switch to All logs to view technical details.",
     );
+    expect(container.textContent).not.toMatch(/\b\d+\s+bytes\b/i);
   });
 });

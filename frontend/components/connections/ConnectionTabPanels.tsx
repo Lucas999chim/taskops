@@ -29,12 +29,12 @@ import {
   CONNECTION_FILTERS,
   CONNECTION_FILTER_ALIASES,
   LIST_PAGE_SIZE,
-  type ConnectionFilter,
+  connectionTypesFromSearch,
+  connectionTypesUrl,
   type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
 import type { ConnectionsController } from "@/components/connections/useConnectionsController";
 import { clampPage, pageSlice } from "@/lib/pagination";
-import { tabFromSearch } from "@/lib/useTabQuery";
 
 const TYPE_LABELS: Record<string, string> = {
   sources: "Data sources",
@@ -56,20 +56,6 @@ const STATUS_OPTIONS = [
   { value: "testing", label: "Testing" },
   { value: "idle", label: "Not tested" },
 ];
-
-function typesFromTab(tab: ConnectionFilter): string[] {
-  return tab === "all" ? [] : [tab];
-}
-
-function currentTabTypes(): string[] {
-  const tab = tabFromSearch(
-    window.location.search,
-    CONNECTION_FILTERS,
-    "all",
-    CONNECTION_FILTER_ALIASES,
-  );
-  return typesFromTab(tab);
-}
 
 export function UnifiedConnectionsPanel({
   controller,
@@ -102,20 +88,27 @@ export function UnifiedConnectionsPanel({
   } = controller;
 
   const [query, setQuery] = useState("");
-  const [types, setTypes] = useState<string[]>(() => currentTabTypes());
+  const [types, setTypes] = useState<string[]>(() =>
+    connectionTypesFromSearch(window.location.search),
+  );
   const [scopes, setScopes] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [page, setPage] = useState(1);
 
   useEffect(() => {
     function onPop() {
-      setTypes(currentTabTypes());
+      setTypes(connectionTypesFromSearch(window.location.search));
       setPage(1);
     }
     window.addEventListener("popstate", onPop);
     // Normalize legacy aliased ?tab= keys (for example data-sources) in place.
-    const raw = new URLSearchParams(window.location.search).get("tab");
-    if (raw && !(CONNECTION_FILTERS as readonly string[]).includes(raw)) {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("tab");
+    if (
+      raw &&
+      !params.has("type") &&
+      !(CONNECTION_FILTERS as readonly string[]).includes(raw)
+    ) {
       const aliases = CONNECTION_FILTER_ALIASES as Record<string, string>;
       if (Object.prototype.hasOwnProperty.call(aliases, raw)) {
         const url = new URL(window.location.href);
@@ -129,11 +122,12 @@ export function UnifiedConnectionsPanel({
   function changeTypes(next: string[]) {
     setTypes(next);
     setPage(1);
-    const tab: ConnectionFilter = next.length === 1 ? (next[0] as ConnectionFilter) : "all";
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("tab") === tab) return;
-    url.searchParams.set("tab", tab);
-    window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    const nextUrl = connectionTypesUrl(window.location.href, next);
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl === current) return;
+    // Filter toggles and Clear replace the current entry so intermediate
+    // multi-select states never pile up history or emit ?tab=all.
+    window.history.replaceState(null, "", nextUrl);
   }
 
   const allRows = useMemo(

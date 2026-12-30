@@ -256,6 +256,23 @@ describe("AppShell change-password entry", () => {
     ).toBe("/favicon.ico");
   });
 
+  it("truncates a long workspace name with full-title tooltip in the brand", async () => {
+    const longName = "Lucas Regional Data Platform Operations";
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral", workspace_name: longName });
+    session.me = { username: "admin", role: "admin", auth_source: "local" };
+    render();
+    await settle();
+
+    const name = document.querySelector<HTMLElement>('[data-testid="workspace-brand-name"]');
+    expect(name).not.toBeNull();
+    expect(name?.textContent).toBe(longName);
+    expect(name?.title).toBe(longName);
+    expect(name?.className).toContain("max-w-[160px]");
+    expect(name?.className).toContain("overflow-hidden");
+    expect(name?.className).toContain("text-ellipsis");
+    expect(name?.className).toContain("whitespace-nowrap");
+  });
+
   it("shows an amber maintenance banner with the reason while schedules are paused", async () => {
     mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
     session.me = {
