@@ -396,6 +396,20 @@ describe("operator guide factual accuracy", () => {
   });
 });
 
+describe("sql_export quick example", () => {
+  it("stays short enough for the narrow guide drawer and remains valid JSON", () => {
+    const example = OPERATOR_GUIDE.sql_export.examples[0];
+    expect(example.language).toBe("json");
+    const parsed = JSON.parse(example.code) as Record<string, string>;
+    expect(parsed.data_source).toBe("warehouse");
+    expect(parsed.format).toBe("csv");
+    expect(parsed.sql).toContain("{{ ds }}");
+    for (const line of example.code.split("\n")) {
+      expect(line.length, line).toBeLessThanOrEqual(50);
+    }
+  });
+});
+
 describe("operator XCom usage hints", () => {
   it("returns operator-specific instructions for every operator with the XCom switch", () => {
     for (const id of OPERATORS) {

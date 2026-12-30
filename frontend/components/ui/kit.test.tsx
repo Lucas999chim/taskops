@@ -448,4 +448,57 @@ describe("kit.UIProvider toasts", () => {
     );
     expect(statuses).toEqual(["Toast 2", "Toast 3", "Toast 4"]);
   });
+
+  it("caps stacked toasts to 2 on narrow viewports", () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(max-width: 640px)",
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    try {
+      function Trigger() {
+        const { message } = App.useApp();
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              message.info("Toast 1");
+              message.info("Toast 2");
+              message.info("Toast 3");
+            }}
+          >
+            Fire
+          </button>
+        );
+      }
+
+      act(() => {
+        root.render(
+          <UIProvider>
+            <Trigger />
+          </UIProvider>,
+        );
+      });
+      const toastContainer = document.querySelector("[data-toast-container]");
+      expect(toastContainer).not.toBeNull();
+      expect(toastContainer?.className).toContain("left-4");
+      expect(toastContainer?.className).toContain("bottom-4");
+
+      act(() => {
+        container.querySelector("button")!.click();
+      });
+      const statuses = Array.from(toastContainer!.querySelectorAll('[role="status"]')).map(
+        (el) => el.textContent,
+      );
+      expect(statuses).toEqual(["Toast 2", "Toast 3"]);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
 });

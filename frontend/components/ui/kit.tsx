@@ -2155,11 +2155,17 @@ export function UIProvider({ children }: { children: ReactNode }) {
         duration: config.duration ?? (kind === "error" ? 5 : 3.6),
         key: config.key,
       };
+      const maxToasts =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(max-width: 640px)").matches
+          ? 2
+          : 3;
       setToasts((current) => {
         const withoutSameKey = config.key
           ? current.filter((toast) => toast.key !== config.key)
           : current;
-        return [...withoutSameKey.slice(-2), item];
+        return [...withoutSameKey.slice(-(maxToasts - 1)), item];
       });
     },
     [],
@@ -2186,7 +2192,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         data-toast-container=""
-        className="pointer-events-none fixed left-4 bottom-4 z-[80] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+        className="toast-container pointer-events-none fixed left-4 bottom-4 z-[80] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       >
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} onClose={() => remove(toast.id)} />
@@ -2239,7 +2245,7 @@ function Toast({ toast, onClose }: { toast: ToastItem; onClose: () => void }) {
     <div
       role="status"
       className={cn(
-        "pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg",
+        "toast-item pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg",
         tone,
       )}
     >

@@ -857,7 +857,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Daily CSV report ready for email or SFTP",
         language: "json",
-        code: '{\n  "data_source": "warehouse",\n  "format": "csv",\n  "filename": "orders_{{ ds_nodash }}",\n  "sql": "SELECT * FROM orders WHERE order_date = \'{{ ds }}\'"\n}',
+        code: '{\n  "data_source": "warehouse",\n  "format": "csv",\n  "filename": "orders_{{ ds_nodash }}.csv",\n  "sql":\n    "SELECT * FROM orders WHERE ds = \'{{ ds }}\'"\n}',
       },
     ],
     rules: [

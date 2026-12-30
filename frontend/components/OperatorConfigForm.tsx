@@ -683,9 +683,11 @@ export function OperatorConfigForm({
                   fieldNames={["env", "keep_working_directory"]}
                 >
                   <Fields readOnly={readOnly}>
+                    {/* Row-level alerts inside EnvVarsEditor are the single source of truth. */}
                     <Field
                       label="Environment variables"
                       fieldName="env"
+                      error={null}
                       hint="Added to the operator process. Paste KEY=value lines into a key field to add multiple rows at once."
                     >
                       <EnvVarsEditor

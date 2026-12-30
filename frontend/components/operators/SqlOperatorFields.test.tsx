@@ -133,6 +133,28 @@ describe("SqlExecuteFields", () => {
     expect(container.querySelector('[data-testid="sql-execute-xcom-confirmed"]')).toBeNull();
   });
 
+  it("enables Share output (XCom) when switching between Scalar and First row with XCom off", () => {
+    const state = renderSqlExecute({ data_source: "wh", fetch_mode: "scalar" }, false);
+    const publishBox = container.querySelector<HTMLElement>(
+      '[data-field="fetch_mode"] [role="combobox"]',
+    )!;
+    expect(state.getState().passOutput).toBe(false);
+    expect(container.querySelector('[data-testid="sql-execute-xcom-hint"]')).not.toBeNull();
+
+    pickOption(publishBox, "First row (JSON object)");
+    expect(state.getState().config.fetch_mode).toBe("first_row");
+    expect(state.getState().passOutput).toBe(true);
+    expect(container.querySelector('[data-testid="sql-execute-xcom-confirmed"]')).not.toBeNull();
+
+    const scalarState = renderSqlExecute({ data_source: "wh", fetch_mode: "first_row" }, false);
+    const scalarBox = container.querySelector<HTMLElement>(
+      '[data-field="fetch_mode"] [role="combobox"]',
+    )!;
+    pickOption(scalarBox, "Scalar (first row, first column)");
+    expect(scalarState.getState().config.fetch_mode).toBe("scalar");
+    expect(scalarState.getState().passOutput).toBe(true);
+  });
+
   it("updates allow_multi_statement and autocommit via the 3-option Transaction mode Select", () => {
     const state = renderSqlExecute({ data_source: "wh" }, false);
     expect(container.querySelectorAll('[role="switch"]')).toHaveLength(0);

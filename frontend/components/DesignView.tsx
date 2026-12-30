@@ -18,7 +18,11 @@ import {
 } from "@/components/OperatorGuideDrawer";
 import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { CanvasValidationProvider } from "@/components/operators/NodeValidationContext";
-import { firstEnvRowError, type EnvRow } from "@/components/operators/EnvVarsEditor";
+import {
+  envDraftRowsDirty,
+  firstEnvRowError,
+  type EnvRow,
+} from "@/components/operators/EnvVarsEditor";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { OperatorPalette } from "@/components/OperatorPalette";
 import { useRunInputsModal } from "@/components/RunInputsForm";
@@ -1399,7 +1403,12 @@ export function DesignView({
   const selectedEntry = selected
     ? operatorCatalog.byId.get(selected.data.operator) ?? null
     : null;
-  const dirty = canvasSignature(nodes, edges, variables) !== savedSignature;
+  const dirty =
+    canvasSignature(nodes, edges, variables) !== savedSignature ||
+    nodes.some((node) => {
+      const rows = envDraftRowsByNode[node.id];
+      return rows !== undefined && envDraftRowsDirty(rows, node.data.config.env);
+    });
   const workCount = nodes.filter((node) => node.data.operator !== "start").length;
   const runsCanvas = runsCurrentCanvas(dirty, versionChoice);
   const chosenVersion = runsCanvas
@@ -1591,34 +1600,36 @@ export function DesignView({
         extra={
           <div className="design-toolbar">
             <span className="design-target-label">Version</span>
-            <Select<VersionChoice>
-              aria-label="Version"
-              loading={loading}
-              style={{ width: 216 }}
-              value={versionChoice}
-              onChange={(value) => {
-                if (value === CANVAS_VERSION) {
-                  backToDraft();
-                  return;
-                }
-                if (dirty) return;
-                const row = versions.find((item) => item.id === value);
-                if (!row) return;
-                setVersionChoice(row.id);
-                applyDefinition(row.definition);
-                setSavedSignature(signatureOf(row.definition));
-                setSelectedId(null);
-              }}
-              options={[
-                { value: CANVAS_VERSION, label: "Draft (editable)" },
-                ...versions.map((row) => ({
-                  value: row.id,
-                  label: versionOptionLabel(row),
-                  disabled: dirty,
-                  description: dirty ? "Save or publish draft to switch versions" : undefined,
-                })),
-              ]}
-            />
+            <div className="design-version-select">
+              <Select<VersionChoice>
+                aria-label="Version"
+                loading={loading}
+                style={{ width: "100%" }}
+                value={versionChoice}
+                onChange={(value) => {
+                  if (value === CANVAS_VERSION) {
+                    backToDraft();
+                    return;
+                  }
+                  if (dirty) return;
+                  const row = versions.find((item) => item.id === value);
+                  if (!row) return;
+                  setVersionChoice(row.id);
+                  applyDefinition(row.definition);
+                  setSavedSignature(signatureOf(row.definition));
+                  setSelectedId(null);
+                }}
+                options={[
+                  { value: CANVAS_VERSION, label: "Draft (editable)" },
+                  ...versions.map((row) => ({
+                    value: row.id,
+                    label: versionOptionLabel(row),
+                    disabled: dirty,
+                    description: dirty ? "Save or publish draft to switch versions" : undefined,
+                  })),
+                ]}
+              />
+            </div>
             {dirty ? <Tag color="orange">Unsaved</Tag> : null}
             {!readOnly ? (
               <Button loading={savingDraft} onClick={() => void saveDraft()}>

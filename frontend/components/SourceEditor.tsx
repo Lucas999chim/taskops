@@ -441,6 +441,8 @@ export function SourceEditor({
     }
 
     function onEscape(view: EditorView): boolean {
+      // Only a rendered completion list owns Escape. A pending (still-querying)
+      // completion must not swallow the key, so the modal closes right away.
       if (completionStatus(view.state) === "active") {
         return closeCompletion(view);
       }
@@ -956,7 +958,7 @@ function revealLine(view: EditorView, line: number): void {
   view.focus();
 }
 
-function openPlaceholder(
+export function openPlaceholder(
   state: EditorState,
   pos: number,
 ): { from: number; to: number; query: string } | null {
@@ -964,10 +966,12 @@ function openPlaceholder(
   const open = before.lastIndexOf("{{");
   if (open < 0) return null;
   const between = before.slice(open + 2);
-  if (between.includes("}}")) return null;
-  const after = state.sliceDoc(pos);
-  const closeAt = after.indexOf("}}");
-  const nextOpen = after.indexOf("{{");
+  // Placeholders are single-line. A newline ends the scan so a stale `{{`
+  // on an earlier line never keeps autocomplete pending while typing below it.
+  if (between.includes("\n") || between.includes("}}")) return null;
+  const afterLine = state.sliceDoc(pos).split("\n", 1)[0] ?? "";
+  const closeAt = afterLine.indexOf("}}");
+  const nextOpen = afterLine.indexOf("{{");
   let to = pos;
   if (closeAt >= 0 && (nextOpen < 0 || closeAt < nextOpen)) to = pos + closeAt + 2;
   return { from: open, to, query: between };

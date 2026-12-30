@@ -116,7 +116,7 @@ export function SqlExecuteFields({
             <Field
               label="Publish result"
               fieldName="fetch_mode"
-              hint="Off by default. Scalar stores the first column; First row stores a JSON object. Switching between Do not publish and Scalar/First row automatically turns Share output (XCom) on or off."
+              hint="Off by default. Scalar stores the first column; First row stores a JSON object. Choosing Scalar or First row, or switching between them, automatically turns Share output (XCom) on; Do not publish turns it off."
             >
               <Select<SqlFetchMode>
                 style={{ width: "100%" }}
@@ -128,9 +128,9 @@ export function SqlExecuteFields({
                 ]}
                 onChange={(value) => {
                   const nextFetchMode = value === "none" ? undefined : value;
-                  if (value === "none" && fetchMode !== "none") {
-                    patch({ fetch_mode: undefined }, false);
-                  } else if (value !== "none" && fetchMode === "none") {
+                  if (value === "none") {
+                    if (fetchMode !== "none") patch({ fetch_mode: undefined }, false);
+                  } else if (fetchMode === "none" || !passOutput) {
                     patch({ fetch_mode: nextFetchMode }, true);
                   } else {
                     patch({ fetch_mode: nextFetchMode });

@@ -80,6 +80,23 @@ export function firstEnvRowError(rows: readonly EnvRow[]): string | null {
   return null;
 }
 
+/**
+ * Compares editable draft rows with the committed env object. Blank rows are
+ * ignored; orphan rows (empty key with a value) and invalid/duplicate rows
+ * count as unsaved edits even when they cannot be serialized yet.
+ */
+export function envDraftRowsDirty(
+  rows: readonly EnvRow[],
+  committed: Record<string, string> | undefined,
+): boolean {
+  const draft = rows
+    .filter((row) => row.key.trim() !== "" || row.value !== "")
+    .map((row) => [row.key.trim(), row.value] as const);
+  const saved = Object.entries(committed ?? {}).map(([key, value]) => [key, String(value)] as const);
+  if (draft.length !== saved.length) return true;
+  return draft.some(([key, value], index) => key !== saved[index]?.[0] || value !== saved[index]?.[1]);
+}
+
 function stableEnvKey(env: Record<string, string> | undefined): string {
   if (!env) return "";
   return JSON.stringify(
@@ -177,8 +194,7 @@ export function EnvVarsEditor({
     if (readOnly) return;
     const text = event.clipboardData.getData("text/plain");
     if (!text || !text.includes("=")) return;
-    const parsed = parseEnvText(text);
-    const entries = Object.entries(parsed);
+    const entries = parseEnvText(text);
     if (entries.length === 0) return;
 
     event.preventDefault();

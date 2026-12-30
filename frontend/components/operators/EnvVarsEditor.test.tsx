@@ -4,13 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  envDraftRowsDirty,
   envFromRows,
   EnvVarsEditor,
   firstEnvRowError,
   validateEnvRows,
   type EnvRow,
 } from "@/components/operators/EnvVarsEditor";
-import { envDefinitionError } from "@/lib/dagDefinition";
+import { envDefinitionError, parseEnvText } from "@/lib/dagDefinition";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,6 +50,30 @@ describe("EnvVarsEditor helpers", () => {
     expect(errors.c).toMatch(/Duplicate key "DUP_KEY"/);
     expect(errors.d).toMatch(/Duplicate key "DUP_KEY"/);
     expect(errors.e).toBeUndefined();
+  });
+
+  it("parses pasted lines into entries and keeps duplicate keys in order", () => {
+    expect(parseEnvText("# comment\nDUP=1\nDUP=2\n\nFOO=a=b=c\r\n=BROKEN\nNO_EQUALS")).toEqual([
+      ["DUP", "1"],
+      ["DUP", "2"],
+      ["FOO", "a=b=c"],
+    ]);
+  });
+
+  it("marks orphan, duplicate, and invalid draft rows as dirty but ignores blank rows", () => {
+    expect(envDraftRowsDirty([], undefined)).toBe(false);
+    expect(envDraftRowsDirty([{ id: "blank", key: "", value: "" }], undefined)).toBe(false);
+    expect(envDraftRowsDirty([{ id: "ok", key: "A", value: "1" }], { A: "1" })).toBe(false);
+    expect(envDraftRowsDirty([{ id: "orphan", key: "", value: "keep-me" }], undefined)).toBe(true);
+    expect(
+      envDraftRowsDirty(
+        [
+          { id: "one", key: "DUP", value: "1" },
+          { id: "two", key: "DUP", value: "2" },
+        ],
+        { DUP: "1" },
+      ),
+    ).toBe(true);
   });
 
   it("returns the first row validation error in order and ignores blank rows", () => {
@@ -216,6 +241,47 @@ describe("EnvVarsEditor component", () => {
 
     expect(onChange).toHaveBeenLastCalledWith({ FOO: "bar", QUOTED: "a=b" });
     expect(container.querySelectorAll('[data-testid^="env-kv-row-"]')).toHaveLength(2);
+  });
+
+  it("keeps both rows and blocks onChange when pasting duplicate keys across lines", () => {
+    const onChange = vi.fn();
+    act(() => {
+      root.render(<EnvVarsEditor value={undefined} onChange={onChange} />);
+    });
+    const addButton = container.querySelector<HTMLButtonElement>('[data-testid="env-kv-add"]')!;
+    act(() => addButton.click());
+    const keyInput = container.querySelector<HTMLInputElement>('input[aria-label="Environment key 1"]')!;
+
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as Event & {
+      clipboardData: { getData: (type: string) => string };
+    };
+    pasteEvent.clipboardData = {
+      getData: () => "DUP=1\nDUP=2\n",
+    };
+    act(() => {
+      keyInput.dispatchEvent(pasteEvent);
+    });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('[data-testid^="env-kv-row-"]')).toHaveLength(2);
+    expect(
+      container
+        .querySelector<HTMLInputElement>('input[aria-label="Environment value 1"]')
+        ?.value,
+    ).toBe("1");
+    expect(
+      container
+        .querySelector<HTMLInputElement>('input[aria-label="Environment value 2"]')
+        ?.value,
+    ).toBe("2");
+    const alerts = Array.from(container.querySelectorAll('[role="alert"]')).map(
+      (element) => element.textContent,
+    );
+    expect(alerts).toEqual(['Duplicate key "DUP".', 'Duplicate key "DUP".']);
+    expect(
+      container.querySelector<HTMLInputElement>('input[aria-label="Environment key 1"]')
+        ?.getAttribute("data-focus-target"),
+    ).toBe("true");
   });
 
   it("preserves orphan draft rows when controlled rows survive unmount/remount", () => {
