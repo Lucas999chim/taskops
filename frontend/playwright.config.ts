@@ -27,9 +27,12 @@ export default defineConfig({
     },
     {
       // These specs mutate shared global state (scheduler maintenance switches
-      // and admin/global-variable fixtures). Run them strictly serially
-      // (workers: 1) after chromium completes. Pass --no-deps when running
-      // --project=maintenance-serial standalone.
+      // and admin/global-variable fixtures). Locally they run strictly serially
+      // (workers: 1) after chromium completes through the project dependency.
+      // CI runs this project as a standalone parallel job against its own
+      // stack with --no-deps, so it never shares a database with chromium.
+      // The chromium project can be sharded with --shard=N/3; local
+      // `npm run e2e` still runs both projects in dependency order.
       name: "maintenance-serial",
       testMatch: SERIAL_SPECS,
       fullyParallel: false,

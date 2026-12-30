@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import shlex
+import tempfile
 
 from app.config import get_settings
 from app.services.logs import log_message, redact, redacting
@@ -284,37 +285,45 @@ def test_try_resolves_task_variables_without_the_start_schema(client):
     assert "pro d-2" not in log
 
 
-def test_file_temp_path_is_removed_and_a_sensitive_name_is_not_logged(client):
-    dag_id = _dag(client, "quote-file")
-    plain = {
-        "name": "notes.txt",
-        "content_base64": base64.b64encode(FILE_BYTES).decode("ascii"),
-    }
-    secret_file = {
-        "name": FILE_NAME,
-        "content_base64": base64.b64encode(b"secret-bytes").decode("ascii"),
-    }
-    ran = _debug(
-        client,
-        dag_id,
-        _bash(
-            "cat {{ input.notes }}; printf '%s\\n' {{ input.report }}",
-            [
-                {"name": "notes", "type": "file", "required": True},
-                {"name": "report", "type": "file", "required": True, "sensitive": True},
-            ],
-        ),
-        {"notes": plain, "report": secret_file},
-    )
-    log = _logs(client, ran["id"])
-    assert ran["status"] == "success", log
-    assert "notes.txt" in log
-    assert FILE_BYTES.decode() in log
-    assert b"secret-bytes".decode() not in log
-    assert FILE_NAME not in log
-    assert FILE_NAME not in str(ran)
-    root = get_settings().operator_workdir_path()
-    assert f"{root}/to-input-{ran['id']}-" in log
-    assert "/report/input" in log
-    left = list(root.glob(f"to-input-{ran['id']}-*"))
-    assert left == []
+def test_file_temp_path_is_removed_and_a_sensitive_name_is_not_logged(
+    client, monkeypatch
+):
+    # xdist worker temp directories include a popen-gwN segment, which pushes
+    # the staged path past the 120-character command log limit. A short
+    # per-test work root keeps the logged command showing the plain filename.
+    with tempfile.TemporaryDirectory(prefix="ops-") as workdir:
+        monkeypatch.setenv("OPERATOR_WORKDIR_ROOT", workdir)
+        get_settings.cache_clear()
+        dag_id = _dag(client, "quote-file")
+        plain = {
+            "name": "notes.txt",
+            "content_base64": base64.b64encode(FILE_BYTES).decode("ascii"),
+        }
+        secret_file = {
+            "name": FILE_NAME,
+            "content_base64": base64.b64encode(b"secret-bytes").decode("ascii"),
+        }
+        ran = _debug(
+            client,
+            dag_id,
+            _bash(
+                "cat {{ input.notes }}; printf '%s\\n' {{ input.report }}",
+                [
+                    {"name": "notes", "type": "file", "required": True},
+                    {"name": "report", "type": "file", "required": True, "sensitive": True},
+                ],
+            ),
+            {"notes": plain, "report": secret_file},
+        )
+        log = _logs(client, ran["id"])
+        assert ran["status"] == "success", log
+        assert "notes.txt" in log
+        assert FILE_BYTES.decode() in log
+        assert b"secret-bytes".decode() not in log
+        assert FILE_NAME not in log
+        assert FILE_NAME not in str(ran)
+        root = get_settings().operator_workdir_path()
+        assert f"{root}/to-input-{ran['id']}-" in log
+        assert "/report/input" in log
+        left = list(root.glob(f"to-input-{ran['id']}-*"))
+        assert left == []

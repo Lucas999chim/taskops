@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   backend-postgres:
     runs-on: ubuntu-24.04
@@ -16,20 +20,25 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-runtime.txt
       - working-directory: backend
         run: pip install -r requirements.txt
-      - run: docker compose -f docker-compose.live-sql.yml up -d --wait
-      - working-directory: backend
-        run: pytest
+      - run: docker compose -f docker-compose.live-sql.yml -f docker-compose.live-sql.ci.yml up -d --wait
+      - name: Run backend tests in parallel
+        working-directory: backend
+        run: pytest -n 4 --dist loadscope
         env:
           LIVE_SQL: "1"
           TEST_POSTGRES_URL: postgresql+psycopg://orchestrator:live-sql-secret@127.0.0.1:5432/orchestrator
       - name: Collect each test file on its own
         working-directory: backend
-        run: |
-          for file in tests/test_*.py; do
-            python -m pytest --collect-only -q "$file" > /dev/null
-          done
+        run: printf '%s\n' tests/test_*.py | xargs -P 4 -I{} python -m pytest --collect-only -q {} > /dev/null
+      - name: Stop the live SQL stack
+        if: always()
+        run: docker compose -f docker-compose.live-sql.yml -f docker-compose.live-sql.ci.yml down -v
 
   frontend:
     runs-on: ubuntu-24.04
@@ -39,6 +48,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - working-directory: frontend
         run: npm ci
       - working-directory: frontend
@@ -48,12 +59,17 @@ jobs:
       - working-directory: frontend
         run: npm run build
 
-  e2e:
+  e2e-chromium:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Compose requires LOCAL_ADMIN_PASSWORD on every subcommand, including the
     # cleanup steps, so the value lives at job level.
     env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.e2e.ci.yml
       LOCAL_ADMIN_PASSWORD: change-me
       SECRET_KEY: e2e-secret
       # Phase 5 exit criterion: exercise a real parallel DAG end to end.
@@ -63,11 +79,21 @@ jobs:
       NODE_MAX_PARALLEL_GLOBAL: "16"
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build images with GHA cache
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: |
+            docker-compose.yml
+            docker-compose.e2e.ci.yml
+          targets: api,frontend
+          load: true
       - name: Start the stack
-        run: docker compose up -d --build
+        run: docker compose up -d --no-build
       - name: Wait for the API and frontend
         run: |
-          for attempt in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8765/health > /dev/null \
               && curl -fsS http://127.0.0.1:43123/login > /dev/null; then
               exit 0
@@ -79,12 +105,27 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - working-directory: frontend
         run: npm ci
-      - working-directory: frontend
-        run: npx playwright install --with-deps chromium
-      - working-directory: frontend
-        run: npm run e2e
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+      - name: Install Playwright browsers and system dependencies
+        working-directory: frontend
+        run: |
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Run Playwright chromium shard
+        working-directory: frontend
+        run: npx playwright test --project=chromium --shard=${{ matrix.shard }}/3 --fail-on-flaky-tests
         env:
           E2E_BASE_URL: http://127.0.0.1:43123
           E2E_USERNAME: admin
@@ -93,7 +134,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-test-results
+          name: playwright-test-results-chromium-${{ matrix.shard }}
           path: frontend/test-results
       - name: Dump compose logs
         if: always()
@@ -101,3 +142,98 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down -v
+
+  e2e-serial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.e2e.ci.yml
+      LOCAL_ADMIN_PASSWORD: change-me
+      SECRET_KEY: e2e-secret
+      NODE_LEVEL_CONCURRENCY: "1"
+      NODE_MAX_PARALLEL_PER_RUN: "4"
+      WORKER_NODE_SLOTS: "4"
+      NODE_MAX_PARALLEL_GLOBAL: "16"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build images with GHA cache
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: |
+            docker-compose.yml
+            docker-compose.e2e.ci.yml
+          targets: api,frontend
+          load: true
+      - name: Start the stack
+        run: docker compose up -d --no-build
+      - name: Wait for the API and frontend
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8765/health > /dev/null \
+              && curl -fsS http://127.0.0.1:43123/login > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API or frontend did not become ready" >&2
+          exit 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+      - name: Install Playwright browsers and system dependencies
+        working-directory: frontend
+        run: |
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Run Playwright maintenance serial specs
+        working-directory: frontend
+        run: npx playwright test --project=maintenance-serial --no-deps --fail-on-flaky-tests
+        env:
+          E2E_BASE_URL: http://127.0.0.1:43123
+          E2E_USERNAME: admin
+          E2E_PASSWORD: change-me
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-test-results-serial
+          path: frontend/test-results
+      - name: Dump compose logs
+        if: always()
+        run: docker compose logs
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
+
+  e2e:
+    needs: [e2e-chromium, e2e-serial]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every E2E job to succeed
+        env:
+          CHROMIUM_RESULT: ${{ needs.e2e-chromium.result }}
+          SERIAL_RESULT: ${{ needs.e2e-serial.result }}
+        run: |
+          echo "e2e-chromium: $CHROMIUM_RESULT"
+          echo "e2e-serial: $SERIAL_RESULT"
+          if [ "$CHROMIUM_RESULT" != "success" ] || [ "$SERIAL_RESULT" != "success" ]; then
+            echo "E2E failed: every chromium shard and the serial job must succeed" >&2
+            exit 1
+          fi

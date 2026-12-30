@@ -605,6 +605,18 @@ class _HangingHttpServer:
         except OSError:
             return
         self._connection = connection
+        request = b""
+        try:
+            connection.settimeout(5)
+            while b"\r\n\r\n" not in request and not self._stop.is_set():
+                chunk = connection.recv(4096)
+                if not chunk:
+                    return
+                request += chunk
+        except OSError:
+            return
+        if b"\r\n\r\n" not in request:
+            return
         self.accepted.set()
         self._stop.wait(30)
 

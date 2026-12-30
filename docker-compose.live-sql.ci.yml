@@ -1,0 +1,25 @@
+# CI-only overrides for the live SQL test stack. Never use these settings for
+# a real deployment: both databases are ephemeral and trade crash durability
+# for speed. Always layer this file on top of docker-compose.live-sql.yml.
+services:
+  mysql:
+    # Store the disposable data directory in RAM instead of a named volume.
+    tmpfs:
+      - /var/lib/mysql
+    volumes: !override []
+
+  postgres:
+    # Store the disposable data directory in RAM instead of a named volume.
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes: !override []
+    # The test database is recreated on every CI run, so fsync and full-page
+    # writes only slow down schema and fixture setup.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
