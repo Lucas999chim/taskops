@@ -24,6 +24,7 @@ import {
   Modal,
   Popconfirm,
   RowActionsMenu,
+  Select,
   Switch,
   Table,
   Tabs,
@@ -32,7 +33,7 @@ import {
   Typography,
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
-import { taskAccessBadge } from "@/lib/adminAccess";
+import { PERMISSION_GROUPS, taskAccessBadge } from "@/lib/adminAccess";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { clampPage, pageSlice } from "@/lib/pagination";
@@ -151,7 +152,7 @@ export function AdminView() {
             children: (
               <Section
                 title="System and custom roles"
-                description="Five built-in system roles (Viewer, Runner, Operator, Editor, and Service Account) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted."
+                description="Four built-in system roles (Viewer, Runner, Operator, and Editor) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted."
               >
                 <RolesPanel canManage />
               </Section>
@@ -236,10 +237,81 @@ type ServiceAccountRow = {
   name: string;
   client_id: string;
   enabled: boolean;
+  role_id: number;
+  role_name: string;
+  role_permissions: string[];
   tasks: ServiceTask[];
   secrets: ServiceSecret[];
 };
+type RoleOption = {
+  id: number;
+  name: string;
+  permissions: string[];
+  is_system?: boolean;
+};
 type RevealedSecret = { clientSecret: string; account: string };
+
+const PERMISSION_LABELS: Record<string, string> = Object.fromEntries(
+  PERMISSION_GROUPS.flatMap((group) => group.permissions.map(([key, label]) => [key, label])),
+);
+
+function permissionLabel(key: string): string {
+  return PERMISSION_LABELS[key] ?? key;
+}
+
+function defaultRoleId(roles: RoleOption[]): number | null {
+  return roles.find((role) => role.name === "Runner")?.id ?? roles[0]?.id ?? null;
+}
+
+function RolePermissionPreview({ permissions }: { permissions: string[] }) {
+  return (
+    <div
+      className="flex min-h-8 flex-wrap items-center gap-1.5 rounded-md border border-border bg-surface-2/50 px-2.5 py-1.5"
+      data-testid="role-permission-preview"
+      aria-label="Role permissions preview"
+    >
+      {permissions.length === 0 ? (
+        <span className="text-xs text-fg-muted">No permissions</span>
+      ) : (
+        permissions.map((permission) => (
+          <Tag key={permission} color="blue">
+            {permissionLabel(permission)}
+          </Tag>
+        ))
+      )}
+    </div>
+  );
+}
+
+function RoleSelectField({
+  roles,
+  value,
+  onChange,
+}: {
+  roles: RoleOption[];
+  value: number | null;
+  onChange: (next: number) => void;
+}) {
+  const selected = roles.find((role) => role.id === value) ?? null;
+  return (
+    <div className="flex flex-col gap-1.5 text-xs text-fg-secondary">
+      <span>Role</span>
+      <Select<number>
+        aria-label="Role"
+        value={value ?? undefined}
+        placeholder={roles.length === 0 ? "Loading roles…" : "Select a role"}
+        options={roles.map((role) => ({
+          value: role.id,
+          label: role.is_system ? `${role.name} (System)` : role.name,
+        }))}
+        onChange={(next) => {
+          if (typeof next === "number") onChange(next);
+        }}
+      />
+      <RolePermissionPreview permissions={selected?.permissions ?? []} />
+    </div>
+  );
+}
 
 function TaskAccessPicker({
   tasks,
@@ -315,13 +387,16 @@ function TaskAccessPicker({
   );
 }
 
-function ServiceAccounts() {
+export function ServiceAccounts() {
   const { message, modal } = App.useApp();
   const [rows, setRows] = useState<ServiceAccountRow[]>(
     () => getQueryCache<ServiceAccountRow[]>("admin:service-accounts") ?? [],
   );
   const [tasks, setTasks] = useState<PublishedTask[]>(
     () => getQueryCache<PublishedTask[]>("dags:list") ?? [],
+  );
+  const [roles, setRoles] = useState<RoleOption[]>(
+    () => getQueryCache<RoleOption[]>("admin:roles") ?? [],
   );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(
@@ -330,11 +405,13 @@ function ServiceAccounts() {
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [dagIds, setDagIds] = useState<number[]>([]);
+  const [createRoleId, setCreateRoleId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState<RevealedSecret | null>(null);
   const [query, setQuery] = useState("");
   const [taskAccount, setTaskAccount] = useState<ServiceAccountRow | null>(null);
   const [taskDraft, setTaskDraft] = useState<number[]>([]);
+  const [taskRoleId, setTaskRoleId] = useState<number | null>(null);
   const [savingTasks, setSavingTasks] = useState(false);
   const [managingSecretsAccountId, setManagingSecretsAccountId] = useState<number | null>(null);
   const [showRevokedSecrets, setShowRevokedSecrets] = useState(false);
@@ -351,12 +428,14 @@ function ServiceAccounts() {
     if (getQueryCache("admin:service-accounts") === undefined) setLoading(true);
     setError(null);
     try {
-      const [accountResponse, dagResponse] = await Promise.all([
+      const [accountResponse, dagResponse, roleResponse] = await Promise.all([
         apiFetch("/service-accounts"),
         apiFetch("/dags"),
+        apiFetch("/roles"),
       ]);
       const accountBody: unknown = await accountResponse.json().catch(() => null);
       const dagBody: unknown = await dagResponse.json().catch(() => null);
+      const roleBody: unknown = await roleResponse.json().catch(() => null);
       if (!accountResponse.ok || !Array.isArray(accountBody)) {
         invalidateQueryCacheForStatus("admin:service-accounts", accountResponse.status);
         setRows([]);
@@ -371,6 +450,18 @@ function ServiceAccounts() {
         setQueryCache("dags:list", dagBody, { epoch });
       }
       setTasks(nextTasks);
+      if (roleResponse.ok && Array.isArray(roleBody)) {
+        const nextRoles = (roleBody as RoleOption[]).filter(
+          (role) =>
+            role &&
+            typeof role.id === "number" &&
+            typeof role.name === "string" &&
+            Array.isArray(role.permissions),
+        );
+        setQueryCache("admin:roles", roleBody, { epoch });
+        setRoles(nextRoles);
+        setCreateRoleId((current) => current ?? defaultRoleId(nextRoles));
+      }
     } catch (cause: unknown) {
       setRows([]);
       setError(cause instanceof Error ? cause.message : "Request failed");
@@ -392,12 +483,17 @@ function ServiceAccounts() {
       message.error("Enter a service account name");
       return;
     }
+    const chosenRoleId = createRoleId ?? defaultRoleId(roles);
+    if (chosenRoleId === null) {
+      message.error("Select a role");
+      return;
+    }
     setSaving(true);
     try {
       const response = await apiFetch("/service-accounts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: accountName, dag_ids: dagIds }),
+        body: JSON.stringify({ name: accountName, dag_ids: dagIds, role_id: chosenRoleId }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -410,6 +506,7 @@ function ServiceAccounts() {
       if (secret) setRevealed(secret);
       setName("");
       setDagIds([]);
+      setCreateRoleId(defaultRoleId(roles));
       setCreateOpen(false);
       message.success("Service account created");
       await load();
@@ -544,6 +641,7 @@ function ServiceAccounts() {
   function editTasks(row: ServiceAccountRow) {
     setTaskAccount(row);
     setTaskDraft(row.tasks.map((task) => task.id));
+    setTaskRoleId(row.role_id);
   }
 
   async function saveTasks() {
@@ -553,14 +651,17 @@ function ServiceAccounts() {
       const response = await apiFetch(`/service-accounts/${taskAccount.id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dag_ids: taskDraft }),
+        body: JSON.stringify({
+          dag_ids: taskDraft,
+          role_id: taskRoleId ?? taskAccount.role_id,
+        }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         message.error(explain(body, response.status));
         return;
       }
-      message.success("Tasks access updated");
+      message.success("API client updated");
       setTaskAccount(null);
       await load();
     } finally {
@@ -570,6 +671,24 @@ function ServiceAccounts() {
 
   const columns: TableColumnsType<ServiceAccountRow> = [
     { title: "Name", dataIndex: "name" },
+    {
+      title: "Role",
+      key: "role",
+      width: 170,
+      render: (_value: unknown, row) => (
+        <Tooltip
+          title={
+            row.role_permissions.length === 0
+              ? "No permissions"
+              : `Permissions: ${row.role_permissions.map(permissionLabel).join(", ")}`
+          }
+        >
+          <span data-testid={`client-role-${row.name}`}>
+            <Tag color="blue">{row.role_name || "—"}</Tag>
+          </span>
+        </Tooltip>
+      ),
+    },
     {
       title: "Client ID",
       key: "client_id",
@@ -677,6 +796,7 @@ function ServiceAccounts() {
     (row, needle) =>
       row.name.toLowerCase().includes(needle) ||
       row.client_id.toLowerCase().includes(needle) ||
+      row.role_name.toLowerCase().includes(needle) ||
       row.tasks.some((task) => task.name.toLowerCase().includes(needle)),
   );
 
@@ -702,7 +822,12 @@ function ServiceAccounts() {
         <Button
           type="primary"
           className="ml-auto"
-          onClick={() => setCreateOpen(true)}
+          onClick={() => {
+            setName("");
+            setDagIds([]);
+            setCreateRoleId(defaultRoleId(roles));
+            setCreateOpen(true);
+          }}
         >
           + Create service account
         </Button>
@@ -738,6 +863,11 @@ function ServiceAccounts() {
               onChange={(event) => setName(event.target.value)}
             />
           </label>
+          <RoleSelectField
+            roles={roles}
+            value={createRoleId ?? defaultRoleId(roles)}
+            onChange={setCreateRoleId}
+          />
           <div className="flex flex-col gap-1 text-xs text-fg-secondary">
             <span>Tasks access</span>
             <TaskAccessPicker tasks={tasks} value={dagIds} onChange={setDagIds} />
@@ -767,7 +897,7 @@ function ServiceAccounts() {
         />
       </div>
       <Modal
-        title={taskAccount ? `Tasks access for ${taskAccount.name}` : "Tasks access"}
+        title={taskAccount ? `Edit API client · ${taskAccount.name}` : "Edit API client"}
         open={taskAccount !== null}
         okText="Save"
         cancelText="Cancel"
@@ -779,12 +909,22 @@ function ServiceAccounts() {
         onOk={() => void saveTasks()}
         destroyOnHidden
       >
-        <TaskAccessPicker
-          key={taskAccount?.id ?? "closed"}
-          tasks={tasks}
-          value={taskDraft}
-          onChange={setTaskDraft}
-        />
+        <div className="flex flex-col gap-4">
+          <RoleSelectField
+            roles={roles}
+            value={taskRoleId ?? taskAccount?.role_id ?? defaultRoleId(roles)}
+            onChange={setTaskRoleId}
+          />
+          <div className="flex flex-col gap-1 text-xs text-fg-secondary">
+            <span>Tasks access</span>
+            <TaskAccessPicker
+              key={taskAccount?.id ?? "closed"}
+              tasks={tasks}
+              value={taskDraft}
+              onChange={setTaskDraft}
+            />
+          </div>
+        </div>
       </Modal>
       <Modal
         title={managingAccount ? `Manage secrets · ${managingAccount.name}` : "Manage secrets"}
@@ -966,6 +1106,11 @@ function readAccount(item: unknown): ServiceAccountRow[] {
       name: record.name,
       client_id: record.client_id,
       enabled: record.enabled,
+      role_id: typeof record.role_id === "number" ? record.role_id : 0,
+      role_name: typeof record.role_name === "string" ? record.role_name : "",
+      role_permissions: Array.isArray(record.role_permissions)
+        ? record.role_permissions.filter((item): item is string => typeof item === "string")
+        : [],
       tasks: Array.isArray(record.tasks) ? record.tasks.flatMap(readTask) : [],
       secrets: Array.isArray(record.secrets) ? record.secrets.flatMap(readSecret) : [],
     },

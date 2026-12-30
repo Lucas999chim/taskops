@@ -130,7 +130,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -172,7 +172,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -268,7 +268,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -297,7 +297,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -369,7 +369,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -411,7 +411,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -459,7 +459,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -510,7 +510,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -555,7 +555,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
 
     assert "alert_on_failure" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert {
         "alert_on_failure",
         "alert_smtp_connection_id",
@@ -634,7 +634,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "alert_on_failure" in _columns(database, "dags")
     assert _scalar(
         database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
@@ -704,7 +704,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0009_users_admin_drop_mappings"
+            ).scalar_one() == "0010_service_account_role_id"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -752,7 +752,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert "variables" not in _tables(database)
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "variables" in _tables(database)
     assert {
         "id",
@@ -857,7 +857,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "variables" in _tables(database)
     assert _variable_global_index_is_partial(database)
 
@@ -909,7 +909,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert "sla_alerted_at" not in _columns(database, "runs")
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     checks = _check_constraints(database, "dags")
@@ -987,7 +987,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert _scalar(database, f"SELECT count(*) FROM runs WHERE id = {int(run_id)}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT sla_seconds FROM dags WHERE name = 'sla-existing-task'") is None
@@ -1026,7 +1026,7 @@ def test_trigger_task_parent_migration_round_trip_and_constraints(database):
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
     foreign_keys = [
         fk
@@ -1075,7 +1075,7 @@ def test_trigger_task_parent_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT count(*) FROM runs") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT trigger_depth FROM runs") == 0
     assert _scalar(database, "SELECT parent_run_id FROM runs") is None
@@ -1099,7 +1099,7 @@ def test_dag_enabled_switch_migration_round_trip_and_index(database):
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "is_enabled" in _columns(database, "dags")
     assert "ix_dags_is_enabled" in _index_names(database, "dags")
     assert _scalar(
@@ -1130,7 +1130,7 @@ def test_dag_enabled_switch_migration_round_trip_and_index(database):
     assert _scalar(database, "SELECT count(*) FROM dags") == 2
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert _scalar(database, "SELECT count(*) FROM dags WHERE is_enabled IS TRUE") == 2
 
 
@@ -1174,7 +1174,7 @@ def test_users_global_admin_and_drop_role_mappings_round_trip(database):
 
     # 0008 -> 0009
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "role_mappings" not in _tables(database)
     assert "is_global_admin" in _columns(database, "user_identities")
     assert _scalar(
@@ -1202,7 +1202,7 @@ def test_users_global_admin_and_drop_role_mappings_round_trip(database):
 
     # 0008 -> 0009 again
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0009_users_admin_drop_mappings"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
     assert "role_mappings" not in _tables(database)
     assert "is_global_admin" in _columns(database, "user_identities")
     assert _scalar(
@@ -1211,3 +1211,218 @@ def test_users_global_admin_and_drop_role_mappings_round_trip(database):
     assert _scalar(
         database, "SELECT is_global_admin FROM user_identities WHERE username = 'builtin-root'"
     ) is True
+
+
+def _service_account_role_fk(url: str) -> dict | None:
+    for foreign_key in _foreign_keys(url, "service_accounts"):
+        if list(foreign_key.get("constrained_columns") or []) == ["role_id"]:
+            return foreign_key
+    return None
+
+
+def test_service_account_role_migration_default_legacy_role_moves_clients_to_runner(database):
+    from app.database import _alembic_config
+
+    legacy = "0009_users_admin_drop_mappings"
+    _run_alembic(database, "upgrade", legacy)
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            service_role_id = connection.execute(
+                text(
+                    "INSERT INTO rbac_roles (name, permissions, is_system) "
+                    "VALUES ('Service Account', '[\"task.trigger\", \"task.view\"]'::json, TRUE) "
+                    "RETURNING id"
+                )
+            ).scalar_one()
+            runner_id = connection.execute(
+                text(
+                    "INSERT INTO rbac_roles (name, permissions, is_system) "
+                    "VALUES ('Runner', '[\"task.download_artifacts\", \"task.trigger\", \"task.view\"]'::json, TRUE) "
+                    "RETURNING id"
+                )
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO service_accounts (name, client_id, enabled, created_at) "
+                    "VALUES ('billing-sync', 'cid-billing', TRUE, now()), "
+                    "('etl-bot', 'cid-etl', TRUE, now())"
+                )
+            )
+            folder_id = connection.execute(
+                text("INSERT INTO task_folders (name) VALUES ('Finance') RETURNING id")
+            ).scalar_one()
+            dag_id = connection.execute(
+                text(
+                    "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
+                    "VALUES ('billing-task', 1, FALSE) RETURNING id"
+                )
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO task_acls (dag_id, subject_type, subject_id, role_id, effect, created_at) "
+                    "VALUES (:dag, 'user', 'alice', :role, 'allow', now())"
+                ),
+                {"dag": dag_id, "role": service_role_id},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO folder_acls (folder_id, subject_type, subject_id, role_id, effect, created_at) "
+                    "VALUES (:folder, 'user', 'bob', :role, 'deny', now())"
+                ),
+                {"folder": folder_id, "role": service_role_id},
+            )
+    finally:
+        engine.dispose()
+
+    assert "role_id" not in _columns(database, "service_accounts")
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert "role_id" in _columns(database, "service_accounts")
+    assert _scalar(database, "SELECT count(*) FROM service_accounts WHERE role_id = %d" % int(runner_id)) == 2
+    assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account'") == 0
+    assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Runner'") == 1
+    assert _scalar(database, "SELECT role_id FROM task_acls WHERE subject_id = 'alice'") == runner_id
+    assert _scalar(database, "SELECT role_id FROM folder_acls WHERE subject_id = 'bob'") == runner_id
+
+    foreign_key = _service_account_role_fk(database)
+    assert foreign_key is not None
+    assert foreign_key["referred_table"] == "rbac_roles"
+    assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
+    assert "ix_service_accounts_role_id" in _index_names(database, "service_accounts")
+    assert _scalar(
+        database,
+        "SELECT is_nullable FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = 'service_accounts' "
+        "AND column_name = 'role_id'",
+    ) == "NO"
+
+    # ON DELETE RESTRICT is enforced by the database, not only by the route.
+    engine = create_engine(database)
+    try:
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("DELETE FROM rbac_roles WHERE id = :role"), {"role": runner_id}
+                )
+    finally:
+        engine.dispose()
+
+    engine = get_engine_for_check(database)
+    try:
+        with engine.begin() as connection:
+            command.check(_alembic_config(connection))
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "downgrade", legacy)
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == legacy
+    assert "role_id" not in _columns(database, "service_accounts")
+    assert _scalar(database, "SELECT count(*) FROM service_accounts") == 2
+    assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account' AND is_system IS TRUE") == 1
+    assert _scalar(
+        database,
+        "SELECT permissions::text FROM rbac_roles WHERE name = 'Service Account'",
+    ) == '["task.trigger", "task.view"]'
+
+    # Re-upgrading is idempotent and moves the clients back to Runner.
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT count(*) FROM service_accounts WHERE role_id = %d" % int(runner_id)) == 2
+    assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account'") == 0
+
+
+def test_service_account_role_migration_customized_legacy_role_becomes_custom(database):
+    legacy = "0009_users_admin_drop_mappings"
+    _run_alembic(database, "upgrade", legacy)
+    custom_permissions = ["task.trigger", "task.view", "task.view_logs"]
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            custom_role_id = connection.execute(
+                text(
+                    "INSERT INTO rbac_roles (name, permissions, is_system) "
+                    "VALUES ('Service Account', '[\"task.trigger\", \"task.view\", \"task.view_logs\"]'::json, TRUE) "
+                    "RETURNING id"
+                )
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO rbac_roles (name, permissions, is_system) "
+                    "VALUES ('Runner', '[\"task.download_artifacts\", \"task.trigger\", \"task.view\"]'::json, TRUE)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO service_accounts (name, client_id, enabled, created_at) "
+                    "VALUES ('billing-sync', 'cid-billing', TRUE, now())"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT role_id FROM service_accounts WHERE name = 'billing-sync'") == custom_role_id
+    assert _scalar(database, "SELECT is_system FROM rbac_roles WHERE id = %d" % int(custom_role_id)) is False
+    assert _scalar(database, "SELECT name FROM rbac_roles WHERE id = %d" % int(custom_role_id)) == "Service Account"
+    permissions_text = _scalar(
+        database, "SELECT permissions::text FROM rbac_roles WHERE id = %d" % int(custom_role_id)
+    )
+    import json
+
+    assert sorted(json.loads(permissions_text)) == custom_permissions
+    assert _scalar(
+        database,
+        "SELECT count(*) FROM rbac_roles WHERE is_system IS TRUE AND name <> 'Service Account'",
+    ) == 1
+
+    _run_alembic(database, "downgrade", legacy)
+    assert "role_id" not in _columns(database, "service_accounts")
+    assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account'") == 1
+    assert _scalar(database, "SELECT is_system FROM rbac_roles WHERE id = %d" % int(custom_role_id)) is True
+    assert sorted(
+        json.loads(
+            _scalar(
+                database,
+                "SELECT permissions::text FROM rbac_roles WHERE id = %d" % int(custom_role_id),
+            )
+        )
+    ) == custom_permissions
+
+
+def test_service_account_role_migration_creates_runner_when_legacy_roles_are_missing(database):
+    legacy = "0009_users_admin_drop_mappings"
+    _run_alembic(database, "upgrade", legacy)
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO service_accounts (name, client_id, enabled, created_at) "
+                    "VALUES ('orphan-bot', 'cid-orphan', TRUE, now())"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "upgrade", "head")
+    runner_id = _scalar(database, "SELECT id FROM rbac_roles WHERE name = 'Runner'")
+    assert runner_id is not None
+    assert _scalar(database, "SELECT is_system FROM rbac_roles WHERE id = %d" % int(runner_id)) is True
+    assert sorted(
+        __import__("json").loads(
+            _scalar(database, "SELECT permissions::text FROM rbac_roles WHERE id = %d" % int(runner_id))
+        )
+    ) == ["task.download_artifacts", "task.trigger", "task.view"]
+    assert _scalar(database, "SELECT role_id FROM service_accounts WHERE name = 'orphan-bot'") == runner_id
+    assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account'") == 0
+
+    _run_alembic(database, "downgrade", legacy)
+    assert _scalar(
+        database,
+        "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account' AND is_system IS TRUE",
+    ) == 1
+
+
+def get_engine_for_check(url: str):
+    return create_engine(url)

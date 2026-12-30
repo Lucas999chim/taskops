@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.access import RbacRole
 from app.models.dag import Dag
 from app.models.service_account import (
     ServiceAccount,
@@ -21,6 +22,7 @@ from app.models.service_account import (
     ServiceAccountSecret,
     ServiceToken,
 )
+from app.services.access import ALL_PERMISSIONS, ensure_system_roles
 from app.services.auth import _token_hash
 from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
@@ -36,14 +38,22 @@ class ServiceAccountRejected(Exception):
         super().__init__(detail)
 
 
-def create_service_account(session: Session, *, name: str, dag_ids: list[int]) -> dict:
+def create_service_account(
+    session: Session,
+    *,
+    name: str,
+    dag_ids: list[int],
+    role_id: int | None = None,
+) -> dict:
     clean_name = _clean_name(name)
     chosen = _unique_dag_ids(session, dag_ids)
+    role = _resolve_role(session, role_id) if role_id is not None else _default_role(session)
     if _name_taken(session, clean_name, None):
         raise ServiceAccountRejected(409, "service account name already exists")
     account = ServiceAccount(
         name=clean_name,
         client_id=_new_client_id(session),
+        role_id=role.id,
         enabled=True,
         created_at=utcnow(),
     )
@@ -77,8 +87,11 @@ def update_service_account(
     name: str | None,
     enabled: bool | None,
     dag_ids: list[int] | None,
+    role_id: int | None = None,
 ) -> dict:
     account = _require_account(session, account_id)
+    if role_id is not None:
+        account.role_id = _resolve_role(session, role_id).id
     if name is not None:
         clean_name = _clean_name(name)
         if _name_taken(session, clean_name, account.id):
@@ -202,6 +215,23 @@ def _require_account(session: Session, account_id: int) -> ServiceAccount:
     return account
 
 
+def _resolve_role(session: Session, role_id: int) -> RbacRole:
+    role = session.get(RbacRole, role_id)
+    if role is None:
+        raise ServiceAccountRejected(404, "role not found")
+    return role
+
+
+def _default_role(session: Session) -> RbacRole:
+    role = session.scalar(select(RbacRole).where(RbacRole.name == "Runner"))
+    if role is None:
+        ensure_system_roles(session)
+        role = session.scalar(select(RbacRole).where(RbacRole.name == "Runner"))
+    if role is None:  # pragma: no cover - ensure_system_roles seeds Runner
+        raise ServiceAccountRejected(400, "default Runner role is missing")
+    return role
+
+
 def _clean_name(name: str) -> str:
     stripped = name.strip()
     if not stripped or len(stripped) > 255:
@@ -297,11 +327,20 @@ def _account_payload(session: Session, account: ServiceAccount) -> dict:
         .where(ServiceAccountSecret.service_account_id == account.id)
         .order_by(ServiceAccountSecret.id)
     ).all()
+    role = session.get(RbacRole, account.role_id)
+    role_permissions = (
+        sorted(perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS)
+        if role is not None
+        else []
+    )
     return {
         "id": account.id,
         "name": account.name,
         "client_id": account.client_id,
         "enabled": bool(account.enabled),
+        "role_id": account.role_id,
+        "role_name": role.name if role is not None else None,
+        "role_permissions": role_permissions,
         "tasks": tasks,
         "secrets": [_secret_payload(row) for row in secrets],
     }

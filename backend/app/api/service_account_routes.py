@@ -38,7 +38,9 @@ def create_account(
 ) -> dict:
     actor = require(request, "manage_roles")
     payload = _call(
-        lambda: create_service_account(session, name=body.name, dag_ids=body.dag_ids)
+        lambda: create_service_account(
+            session, name=body.name, dag_ids=body.dag_ids, role_id=body.role_id
+        )
     )
     append_audit(
         session,
@@ -50,6 +52,7 @@ def create_account(
             "account_id": payload["id"],
             "name": payload["name"],
             "client_id": payload["client_id"],
+            "role_id": payload["role_id"],
             "dag_ids": [task["id"] for task in payload["tasks"]],
         },
     )
@@ -90,6 +93,7 @@ def patch_account(
             name=body.name if "name" in fields else None,
             enabled=body.enabled if "enabled" in fields else None,
             dag_ids=body.dag_ids if "dag_ids" in fields else None,
+            role_id=body.role_id if "role_id" in fields else None,
         )
     )
     append_audit(
@@ -102,6 +106,7 @@ def patch_account(
             "account_id": account_id,
             "name": payload["name"],
             "enabled": payload["enabled"],
+            "role_id": payload["role_id"],
             "dag_ids": [task["id"] for task in payload["tasks"]],
             "changed_fields": sorted(fields),
         },

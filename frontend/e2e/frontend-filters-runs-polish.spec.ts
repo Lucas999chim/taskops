@@ -157,14 +157,14 @@ test("workspace brand truncates without overlapping navigation, admin, or search
   await page.unroute("**/api/system/env");
 });
 
-test("admin Roles copy covers the five system roles and custom roles", async ({ page }) => {
+test("admin Roles copy covers the four system roles and custom roles", async ({ page }) => {
   test.setTimeout(60_000);
   await signIn(page);
   await page.goto("/admin?tab=roles");
   await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "System and custom roles" })).toBeVisible();
   const description = page.getByText(
-    /Five built-in system roles \(Viewer, Runner, Operator, Editor, and Service Account\) plus any custom roles/,
+    /Four built-in system roles \(Viewer, Runner, Operator, and Editor\) plus any custom roles/,
   );
   await expect(description).toBeVisible();
   await expect(page.getByText("Custom roles", { exact: true })).toHaveCount(0);

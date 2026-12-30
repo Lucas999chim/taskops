@@ -33,7 +33,7 @@ function taskDefinition() {
   };
 }
 
-test("admin users merge LDAP allowlist, refine API clients, and manage Service Account role", async ({
+test("admin users merge LDAP allowlist, refine API clients, and manage system roles", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -205,57 +205,74 @@ test("admin users merge LDAP allowlist, refine API clients, and manage Service A
     await expect(clientRow).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Tasks Access", exact: true })).toBeVisible();
     await expect(clientRow).toContainText(`${publishedTaskCount} tasks`);
+    await expect(clientRow).toContainText("Runner");
     await clientRow
       .getByRole("button", { name: `Copy Client ID for ${clientName}` })
       .click();
     await expect(page.locator("[data-toast-container]")).toContainText("Client ID copied");
 
-    // Roles: Tasks/Runs permission tabs, Service Account edit, no Delete, and Reset with audit.
+    // Roles: only four system roles remain; edit, reset (with audit), and no Delete for system roles.
+    const rolesBefore = await json<
+      Array<{ id: number; name: string; is_system: boolean; permissions: string[] }>
+    >(await page.request.get("/api/roles"));
+    expect(
+      rolesBefore
+        .filter((row) => row.is_system)
+        .map((row) => row.name)
+        .sort(),
+    ).toEqual(["Editor", "Operator", "Runner", "Viewer"]);
+    expect(rolesBefore.some((row) => row.name === "Service Account")).toBe(false);
+
     await page.getByRole("tab", { name: "Roles" }).click();
     await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Runs", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toContainText("(7)");
     await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(6)");
-    await page.getByLabel("Search roles").fill("Service Account");
-    const serviceRow = page.getByRole("row").filter({ hasText: "Service Account" });
-    await expect(serviceRow).toBeVisible({ timeout: 20_000 });
-    await expect(serviceRow).toContainText("System");
+    await page.getByLabel("Search roles").fill("Runner");
+    const runnerRow = page.getByRole("row").filter({ hasText: /^Runner/ });
+    await expect(runnerRow).toBeVisible({ timeout: 20_000 });
+    await expect(runnerRow).toContainText("System");
     await page.getByRole("tab", { name: "Runs", exact: true }).click();
-    const technicalLogs = serviceRow.getByRole("checkbox", { name: "View technical logs" });
+    const technicalLogs = runnerRow.getByRole("checkbox", { name: "View technical logs" });
     await expect(technicalLogs).toBeEnabled();
     await technicalLogs.check();
-    await serviceRow.getByRole("button", { name: "Actions for Service Account" }).click();
-    await page.getByTestId("role-save-Service Account").click();
-    await expect(serviceRow).toContainText("Customized");
-    await serviceRow.getByRole("button", { name: "Actions for Service Account" }).click();
+    await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
+    await page.getByTestId("role-save-Runner").click();
+    await expect(runnerRow).toContainText("Customized");
+    await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
     await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "View usage", exact: true })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Reset", exact: true })).toBeVisible();
-    await page.getByTestId("role-reset-Service Account").click();
+    await page.getByTestId("role-reset-Runner").click();
     const resetDialog = page.getByRole("dialog");
     await expect(
-      resetDialog.getByRole("heading", { name: "Reset Service Account to default permissions?" }),
+      resetDialog.getByRole("heading", { name: "Reset Runner to default permissions?" }),
     ).toBeVisible();
     await resetDialog.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(resetDialog).toBeHidden();
-    await expect(serviceRow.getByText("Customized", { exact: true })).toHaveCount(0);
+    await expect(runnerRow.getByText("Customized", { exact: true })).toHaveCount(0);
 
-    const roles = await json<Array<{ id: number; name: string }>>(
-      await page.request.get("/api/roles"),
-    );
-    const serviceRole = roles.find((row) => row.name === "Service Account");
-    expect(serviceRole).toBeTruthy();
+    const runnerRole = rolesBefore.find((row) => row.name === "Runner");
+    expect(runnerRole).toBeTruthy();
     const audits = await json<{ items: Array<{ resource_id: string }> }>(
       await page.request.get("/api/audits?action=role_reset&limit=50"),
     );
-    expect(audits.items.some((row) => row.resource_id === String(serviceRole!.id))).toBe(true);
+    expect(audits.items.some((row) => row.resource_id === String(runnerRole!.id))).toBe(true);
   } finally {
-    // Always restore the global Service Account role before removing fixtures.
+    // Always restore the customized system role before removing fixtures.
     const rolesResponse = await page.request.get("/api/roles").catch(() => null);
     if (rolesResponse?.ok()) {
-      const roles = (await rolesResponse.json()) as Array<{ id: number; name: string }>;
-      const serviceRole = roles.find((row) => row.name === "Service Account");
-      if (serviceRole) {
-        await page.request.post(`/api/roles/${serviceRole.id}/reset`).catch(() => undefined);
+      const roles = (await rolesResponse.json()) as Array<{
+        id: number;
+        name: string;
+        is_system: boolean;
+        is_customized: boolean;
+      }>;
+      const customized = roles.find(
+        (row) => row.is_system && row.name === "Runner" && row.is_customized,
+      );
+      if (customized) {
+        await page.request.post(`/api/roles/${customized.id}/reset`).catch(() => undefined);
       }
     }
     const whitelistResponse = await page.request.get("/api/login-whitelist").catch(() => null);

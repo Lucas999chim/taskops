@@ -169,7 +169,7 @@ test("API client tasks can be edited after creation", async ({ page }) => {
   await row.getByRole("button", { name: `Actions for ${account.name}` }).click();
   await page.getByRole("menuitem", { name: "Edit tasks", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: `Tasks access for ${account.name}` })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: `Edit API client · ${account.name}` })).toBeVisible();
   await dialog.getByLabel("Search tasks").fill(task.name);
   await dialog.getByRole("checkbox", { name: task.name, exact: true }).check();
   await expect(dialog.getByText("1 selected")).toBeVisible();

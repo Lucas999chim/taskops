@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import socket
 import stat
@@ -26,11 +25,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.models.system_setting import SystemSetting
 from app.services import sql_driver
-from app.services.access import (
-    RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY,
-    ensure_system_roles,
-    role_permission_set,
-)
+from app.services.access import ensure_system_roles, role_permission_set
 from app.services.execution import execute_claimed_run
 from app.services.heartbeat import (
     WORKER_ORACLE_DRIVER_MODES_KEY,
@@ -406,43 +401,40 @@ def test_saved_connection_test_endpoints_enforce_team_scope(client, monkeypatch)
     assert missing.status_code == 404, missing.text
 
 
-def test_legacy_custom_service_account_role_keeps_permissions(client, caplog):
+def test_legacy_custom_service_account_named_role_stays_custom(client):
+    """A pre-existing custom role that merely used the old reserved name is
+    preserved as a normal custom role: bootstrap neither promotes nor resets it."""
     custom = ["task.view_logs", "task.view"]
-    with get_session_factory()() as session:
-        marker = session.get(SystemSetting, RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY)
-        if marker is not None:
-            session.delete(marker)
-        role = session.scalar(
-            select(RbacRole).where(RbacRole.name == "Service Account")
-        )
-        assert role is not None
-        role.is_system = False
-        role.permissions = list(custom)
-        session.commit()
-
-    with caplog.at_level(logging.WARNING):
-        with get_session_factory()() as session:
-            ensure_system_roles(session)
-            session.commit()
-            role = session.scalar(
-                select(RbacRole).where(RbacRole.name == "Service Account")
-            )
-            assert role is not None
-            assert role.is_system is True
-            assert sorted(role.permissions or []) == sorted(custom)
-            assert role_permission_set(role) == frozenset(custom)
-            marker = session.get(
-                SystemSetting, RBAC_SERVICE_ACCOUNT_ROLE_VERSION_KEY
-            )
-            assert marker is not None
-    assert any("Service Account" in record.message for record in caplog.records)
-
-    role_id = next(
-        row["id"] for row in client.get("/roles").json() if row["name"] == "Service Account"
+    created = client.post(
+        "/roles", json={"name": "Service Account", "permissions": custom}
     )
+    assert created.status_code == 201, created.text
+    role_id = created.json()["id"]
+    assert created.json()["is_system"] is False
+
+    with get_session_factory()() as session:
+        ensure_system_roles(session)
+        session.commit()
+        role = session.get(RbacRole, role_id)
+        assert role is not None
+        assert role.is_system is False
+        assert sorted(role.permissions or []) == sorted(custom)
+        assert role_permission_set(role) == frozenset(custom)
+
+    listed = {row["name"]: row for row in client.get("/roles").json()}
+    assert listed["Service Account"]["is_system"] is False
+    assert listed["Service Account"]["permissions"] == sorted(custom)
+    assert listed["Service Account"]["default_permissions"] is None
+    assert sorted(name for name, row in listed.items() if row["is_system"]) == [
+        "Editor",
+        "Operator",
+        "Runner",
+        "Viewer",
+    ]
+
     reset = client.post(f"/roles/{role_id}/reset")
-    assert reset.status_code == 200, reset.text
-    assert reset.json()["permissions"] == ["task.trigger", "task.view"]
+    assert reset.status_code == 400
+    assert reset.json()["detail"] == "only system roles can be reset"
 
 
 def test_node_run_batch_clear_rejects_non_positive_dag_ids(client):
