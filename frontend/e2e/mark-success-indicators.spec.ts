@@ -160,6 +160,7 @@ test.describe("mark success indicators", () => {
     await expect(page.getByText("Run status updated to Succeeded.")).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success");
     const summary = page.getByTestId("manual-mark-summary");
     await expect(summary).toContainText(`Marked by ${USERNAME} · `);
@@ -230,6 +231,7 @@ test.describe("mark success indicators", () => {
     await expect(page.getByText("Node status updated to Succeeded.")).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
 
     // Run stays failed because downstream n3 is still cancelled.
     await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed");
@@ -293,6 +295,7 @@ test.describe("mark success indicators", () => {
     await expect(page.getByText("Node status updated to Succeeded.")).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success");
     await expect(
       page.locator('[data-testid="snapshot-node-n2"]').getByTestId("manual-badge"),
