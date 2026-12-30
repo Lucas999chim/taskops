@@ -9,6 +9,19 @@ export function apiUrl(path: string) {
   return `/api${path}`;
 }
 
+/**
+ * The backend percent-encodes X-TaskOps-User so non-ASCII usernames and
+ * control characters stay header-safe. Fall back to the raw value when the
+ * header is not valid percent-encoding.
+ */
+export function decodeTaskOpsUserHeader(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   return fetch(apiUrl(path), {
@@ -17,7 +30,7 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
   }).then((response) => {
     const responseUser = response.headers.get("X-TaskOps-User");
     if (responseUser) {
-      observeQueryCacheResponseUser(responseUser);
+      observeQueryCacheResponseUser(decodeTaskOpsUserHeader(responseUser));
     }
     if (response.status === 401 && !path.startsWith("/auth/login")) {
       clearQueryCache();

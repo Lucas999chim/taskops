@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api";
 import {
   oracleDriverMismatchMessage,
   oracleDriverModeLabel,
+  oracleDriverWorkerLabel,
   readOracleDriverStatus,
   type OracleDriverStatus,
 } from "@/lib/systemSettings";
@@ -70,6 +71,9 @@ export function OracleDriverStatus() {
   const [status, setStatus] = useState<OracleDriverStatus | null>(null);
   const [failed, setFailed] = useState(false);
   const mode = status?.mode ?? null;
+  const workerLabel = status
+    ? oracleDriverWorkerLabel(status.workerMode, status.workerModes)
+    : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -105,12 +109,12 @@ export function OracleDriverStatus() {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {status?.workerMode ? (
+          {workerLabel ? (
             <span
               data-testid="worker-oracle-driver-mode"
               className="inline-flex h-5 items-center rounded-full border border-border bg-surface px-2 text-[11px] font-medium text-fg-secondary"
             >
-              Worker: {oracleDriverModeLabel(status.workerMode)}
+              Worker: {workerLabel}
             </span>
           ) : null}
           <span
@@ -130,7 +134,11 @@ export function OracleDriverStatus() {
           type="warning"
           showIcon
           title="API and worker Oracle driver modes do not match"
-          description={oracleDriverMismatchMessage(status.mode, status.workerMode)}
+          description={oracleDriverMismatchMessage(
+            status.mode,
+            status.workerMode,
+            status.workerModes,
+          )}
         />
       ) : null}
     </div>

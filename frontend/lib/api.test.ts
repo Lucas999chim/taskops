@@ -66,4 +66,41 @@ describe("apiFetch account isolation", () => {
     expect(cache.setQueryCache("dags:list", [{ id: 1 }], { epoch })).toBe(true);
     expect(cache.getQueryCache("dags:list")).toEqual([{ id: 1 }]);
   });
+
+  it("decodes percent-encoded unicode owners and evicts a different account", async () => {
+    const cache = await import("@/lib/queryCache");
+    const session = await import("@/lib/session");
+    session.endSessionEnd();
+    cache.setQueryCacheOwner("用户-qa");
+    expect(cache.setQueryCache("dags:list", { who: "用户-qa" })).toBe(true);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(responseFor("%E7%94%A8%E6%88%B7-qa"))
+      .mockResolvedValueOnce(responseFor("%E7%94%A8%E6%88%B7-qb"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { apiFetch } = await import("@/lib/api");
+
+    await apiFetch("/dags");
+    expect(cache.getQueryCache("dags:list")).toEqual({ who: "用户-qa" });
+    expect(cache.getQueryCacheOwner()).toBe("用户-qa");
+
+    await apiFetch("/runs");
+    expect(cache.getQueryCache("dags:list")).toBeUndefined();
+    expect(cache.getQueryCacheStats().entries).toBe(0);
+  });
+
+  it("falls back to the raw header value when percent-encoding is malformed", async () => {
+    const cache = await import("@/lib/queryCache");
+    const session = await import("@/lib/session");
+    session.endSessionEnd();
+    cache.setQueryCacheOwner("bad%ZZ");
+    expect(cache.setQueryCache("dags:list", { who: "raw" })).toBe(true);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(responseFor("bad%ZZ")));
+    const { apiFetch, decodeTaskOpsUserHeader } = await import("@/lib/api");
+
+    expect(decodeTaskOpsUserHeader("%E7%94%A8%E6%88%B7-qa")).toBe("用户-qa");
+    expect(decodeTaskOpsUserHeader("bad%ZZ")).toBe("bad%ZZ");
+    await expect(apiFetch("/dags")).resolves.toMatchObject({ status: 200 });
+    expect(cache.getQueryCache("dags:list")).toEqual({ who: "raw" });
+  });
 });

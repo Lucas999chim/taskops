@@ -5,10 +5,16 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
 import stat
+import threading
+import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
+import httpx
 import pytest
+import uvicorn
 from sqlalchemy import select
 
 from app.api import connection_routes
@@ -113,6 +119,87 @@ def test_authenticated_responses_expose_taskops_user_header(client):
         assert "x-taskops-user" not in login_response.headers
     finally:
         client.headers["Authorization"] = saved
+
+
+def test_taskops_user_header_percent_encodes_unicode_username(client):
+    create_local_user(client, "用户-qa")
+    headers = login(client, "用户-qa")
+
+    me = client.get("/auth/me", headers=headers)
+
+    assert me.status_code == 200, me.text
+    raw_header = me.headers["x-taskops-user"]
+    assert raw_header == "%E7%94%A8%E6%88%B7-qa"
+    raw_header.encode("ascii")
+    assert unquote(raw_header) == "用户-qa"
+
+
+def test_taskops_user_header_percent_encodes_crlf_username(client):
+    username = "bad\r\nX-Injected: yes"
+    create_local_user(client, username)
+    headers = login(client, username)
+
+    me = client.get("/auth/me", headers=headers)
+
+    assert me.status_code == 200, me.text
+    raw_header = me.headers["x-taskops-user"]
+    assert raw_header == "bad%0D%0AX-Injected%3A%20yes"
+    assert "\r" not in raw_header
+    assert "\n" not in raw_header
+    assert "x-injected" not in me.headers
+    raw_header.encode("ascii")
+    assert unquote(raw_header) == username
+
+
+def test_taskops_user_header_is_safe_over_real_http(client):
+    from app.main import app
+
+    usernames = {
+        "用户-qa": "%E7%94%A8%E6%88%B7-qa",
+        "bad\r\nX-Injected: yes": "bad%0D%0AX-Injected%3A%20yes",
+    }
+    tokens: dict[str, str] = {}
+    for username in usernames:
+        create_local_user(client, username)
+        tokens[username] = login(client, username)["Authorization"]
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="error",
+        lifespan="off",
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(
+        target=server.run, kwargs={"sockets": [sock]}, daemon=True
+    )
+    thread.start()
+    deadline = time.monotonic() + 10
+    try:
+        while not server.started:
+            assert time.monotonic() < deadline, "uvicorn did not start"
+            time.sleep(0.05)
+        for username, expected in usernames.items():
+            response = httpx.get(
+                f"http://127.0.0.1:{port}/auth/me",
+                headers={"Authorization": tokens[username]},
+                timeout=5,
+            )
+            assert response.status_code == 200, response.text
+            assert response.headers["x-taskops-user"] == expected
+            assert "x-injected" not in response.headers
+            for _name, value in response.headers.raw:
+                assert b"\r" not in value
+                assert b"\n" not in value
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+        sock.close()
 
 
 def test_worker_oracle_driver_mode_mismatch_and_stale_pruning(client, monkeypatch):

@@ -236,6 +236,22 @@ describe("queryCache", () => {
     expect(freshCache.getQueryCache("dashboard:24h")).toEqual({ kpis: { total: 1 } });
   });
 
+  it("evicts cache entries when distinct unicode account names are observed", async () => {
+    vi.resetModules();
+    const freshCache = await import("@/lib/queryCache");
+    const freshSession = await import("@/lib/session");
+    freshSession.endSessionEnd();
+    freshCache.setQueryCacheOwner("用户-qa");
+    expect(freshCache.setQueryCache("dags:list", { who: "用户-qa" })).toBe(true);
+
+    expect(freshCache.observeQueryCacheResponseUser("用户-qa")).toBe(true);
+    expect(freshCache.getQueryCache("dags:list")).toEqual({ who: "用户-qa" });
+
+    expect(freshCache.observeQueryCacheResponseUser("用户-qb")).toBe(false);
+    expect(freshCache.getQueryCache("dags:list")).toBeUndefined();
+    expect(freshCache.getQueryCacheStats().entries).toBe(0);
+  });
+
   it("rejects a response from another account and clears the active owner cache", async () => {
     vi.resetModules();
     const freshCache = await import("@/lib/queryCache");

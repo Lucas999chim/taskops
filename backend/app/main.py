@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -91,7 +92,9 @@ def create_app() -> FastAPI:
         actor = getattr(request.state, "actor", None)
         username = getattr(actor, "username", None)
         if isinstance(username, str) and username:
-            response.headers["X-TaskOps-User"] = username
+            # HTTP header values are latin-1 and cannot carry CR/LF: encode the
+            # username losslessly as header-safe ASCII and let the UI decode it.
+            response.headers["X-TaskOps-User"] = quote(username, safe="")
         return response
 
     @app.get("/health")

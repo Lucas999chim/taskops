@@ -66,8 +66,46 @@ export function formatPausedAt(value: string | null | undefined): string {
 
 export type OracleDriverMode = "thin" | "thick";
 
+const ORACLE_DRIVER_MODES: readonly OracleDriverMode[] = ["thin", "thick"];
+
 function oracleDriverModeValue(value: unknown): OracleDriverMode | null {
   return value === "thin" || value === "thick" ? value : null;
+}
+
+function normalizeOracleDriverWorkerModes(
+  workerMode: OracleDriverMode | null | undefined,
+  workerModes?: readonly OracleDriverMode[] | null,
+): OracleDriverMode[] {
+  const present = new Set<OracleDriverMode>();
+  for (const mode of workerModes ?? []) {
+    const valid = oracleDriverModeValue(mode);
+    if (valid) present.add(valid);
+  }
+  if (present.size === 0) {
+    const fallback = oracleDriverModeValue(workerMode);
+    if (fallback) present.add(fallback);
+  }
+  return ORACLE_DRIVER_MODES.filter((mode) => present.has(mode));
+}
+
+/** Read the map or list of active-worker driver modes returned by system health. */
+export function readOracleDriverWorkerModes(value: unknown): OracleDriverMode[] {
+  const entries: unknown[] = [];
+  if (Array.isArray(value)) {
+    entries.push(...value);
+  } else if (value && typeof value === "object") {
+    entries.push(...Object.values(value as Record<string, unknown>));
+  }
+  const present = new Set<OracleDriverMode>();
+  for (const entry of entries) {
+    const raw =
+      entry && typeof entry === "object"
+        ? (entry as { mode?: unknown }).mode
+        : entry;
+    const mode = oracleDriverModeValue(raw);
+    if (mode) present.add(mode);
+  }
+  return ORACLE_DRIVER_MODES.filter((mode) => present.has(mode));
 }
 
 export function readOracleDriverMode(body: unknown): OracleDriverMode | null {
@@ -78,6 +116,7 @@ export function readOracleDriverMode(body: unknown): OracleDriverMode | null {
 export type OracleDriverStatus = {
   mode: OracleDriverMode;
   workerMode: OracleDriverMode | null;
+  workerModes: OracleDriverMode[];
   mismatch: boolean;
 };
 
@@ -86,22 +125,49 @@ export function readOracleDriverStatus(body: unknown): OracleDriverStatus | null
   const record = body as Record<string, unknown>;
   const mode = oracleDriverModeValue(record.oracle_driver_mode);
   if (!mode) return null;
-  return {
-    mode,
-    workerMode: oracleDriverModeValue(record.worker_oracle_driver_mode),
-    mismatch: record.oracle_driver_mismatch === true,
-  };
+  const listedWorkerModes = readOracleDriverWorkerModes(
+    record.worker_oracle_driver_modes,
+  );
+  const workerModes = normalizeOracleDriverWorkerModes(
+    oracleDriverModeValue(record.worker_oracle_driver_mode),
+    listedWorkerModes,
+  );
+  const workerMode = workerModes.length === 1 ? workerModes[0] : null;
+  const mismatch =
+    record.oracle_driver_mismatch === true ||
+    workerModes.some((worker) => worker !== mode);
+  return { mode, workerMode, workerModes, mismatch };
 }
 
 export function oracleDriverModeLabel(mode: OracleDriverMode): string {
   return mode === "thick" ? "Thick" : "Thin";
 }
 
+/** Display label for active workers, e.g. "Thin", "Thick" or "Mixed (Thin + Thick)". */
+export function oracleDriverWorkerLabel(
+  workerMode: OracleDriverMode | null | undefined,
+  workerModes?: readonly OracleDriverMode[] | null,
+): string | null {
+  const modes = normalizeOracleDriverWorkerModes(workerMode, workerModes);
+  if (modes.length === 0) return null;
+  if (modes.length === 1) return oracleDriverModeLabel(modes[0]);
+  return `Mixed (${modes.map(oracleDriverModeLabel).join(" + ")})`;
+}
+
 export function oracleDriverMismatchMessage(
   apiMode: OracleDriverMode | null | undefined,
   workerMode: OracleDriverMode | null | undefined,
+  workerModes?: readonly OracleDriverMode[] | null,
 ): string {
   const api = apiMode ? oracleDriverModeLabel(apiMode) : "unknown";
-  const worker = workerMode ? oracleDriverModeLabel(workerMode) : "a different";
-  return `Oracle driver mismatch: the API runs in ${api} mode while active workers run in ${worker} mode. Set ORACLE_CLIENT_LIB_DIR identically on the API and every worker, then restart both.`;
+  const modes = normalizeOracleDriverWorkerModes(workerMode, workerModes);
+  let worker: string;
+  if (modes.length === 0) {
+    worker = "a different mode";
+  } else if (modes.length === 1) {
+    worker = `${oracleDriverModeLabel(modes[0])} mode`;
+  } else {
+    worker = `mixed ${modes.map(oracleDriverModeLabel).join(" + ")} modes`;
+  }
+  return `Oracle driver mismatch: the API runs in ${api} mode while active workers run in ${worker}. Set ORACLE_CLIENT_LIB_DIR identically on the API and every worker, then restart both.`;
 }

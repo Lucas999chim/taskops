@@ -51,7 +51,12 @@ import {
   macauDate,
   type DashboardRangeKind,
 } from "@/lib/dashboardRange";
-import { oracleDriverMismatchMessage } from "@/lib/systemSettings";
+import {
+  oracleDriverMismatchMessage,
+  oracleDriverModeLabel,
+  oracleDriverWorkerLabel,
+  readOracleDriverStatus,
+} from "@/lib/systemSettings";
 import { clampPage, pageSlice } from "@/lib/pagination";
 import { useDocumentVisible } from "@/lib/useDocumentVisible";
 import {
@@ -122,6 +127,7 @@ type SystemHealth = {
   stale_runs: number;
   oracle_driver_mode?: "thin" | "thick";
   worker_oracle_driver_mode?: "thin" | "thick" | null;
+  worker_oracle_driver_modes?: unknown;
   oracle_driver_mismatch?: boolean;
 };
 
@@ -928,6 +934,10 @@ function IssueItem({ issue, now }: { issue: IssueRow; now: number }) {
 }
 
 function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }) {
+  const oracleStatus = readOracleDriverStatus(health);
+  const workerOracleLabel = oracleStatus
+    ? oracleDriverWorkerLabel(oracleStatus.workerMode, oracleStatus.workerModes)
+    : null;
   return (
     <section
       data-testid="system-health"
@@ -953,19 +963,17 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
               : "—"
           }
         />
-        {health.oracle_driver_mode ? (
+        {oracleStatus ? (
           <div className="col-span-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
             <dt className="text-[10px] tracking-wide text-fg-muted">Oracle driver</dt>
             <dd className="text-sm font-semibold tabular-nums text-foreground">
-              API {health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
-              {health.worker_oracle_driver_mode
-                ? ` · Worker ${health.worker_oracle_driver_mode === "thick" ? "Thick" : "Thin"}`
-                : ""}
+              API {oracleDriverModeLabel(oracleStatus.mode)}
+              {workerOracleLabel ? ` · Worker ${workerOracleLabel}` : ""}
             </dd>
           </div>
         ) : null}
       </dl>
-      {health.oracle_driver_mismatch ? (
+      {oracleStatus?.mismatch ? (
         <div
           role="alert"
           data-testid="oracle-driver-mismatch"
@@ -974,8 +982,9 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <span>
             {oracleDriverMismatchMessage(
-              health.oracle_driver_mode,
-              health.worker_oracle_driver_mode,
+              oracleStatus.mode,
+              oracleStatus.workerMode,
+              oracleStatus.workerModes,
             )}
           </span>
         </div>
