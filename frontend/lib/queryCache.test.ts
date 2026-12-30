@@ -236,6 +236,79 @@ describe("queryCache", () => {
     expect(freshCache.getQueryCache("dashboard:24h")).toEqual({ kpis: { total: 1 } });
   });
 
+  it("evicts cache entries when distinct unicode account names are observed", async () => {
+    vi.resetModules();
+    const freshCache = await import("@/lib/queryCache");
+    const freshSession = await import("@/lib/session");
+    freshSession.endSessionEnd();
+    freshCache.setQueryCacheOwner("用户-qa");
+    expect(freshCache.setQueryCache("dags:list", { who: "用户-qa" })).toBe(true);
+
+    expect(freshCache.observeQueryCacheResponseUser("用户-qa")).toBe(true);
+    expect(freshCache.getQueryCache("dags:list")).toEqual({ who: "用户-qa" });
+
+    expect(freshCache.observeQueryCacheResponseUser("用户-qb")).toBe(false);
+    expect(freshCache.getQueryCache("dags:list")).toBeUndefined();
+    expect(freshCache.getQueryCacheStats().entries).toBe(0);
+  });
+
+  it("rejects a response from another account and clears the active owner cache", async () => {
+    vi.resetModules();
+    const freshCache = await import("@/lib/queryCache");
+    const freshSession = await import("@/lib/session");
+    freshSession.endSessionEnd();
+    freshCache.setQueryCacheOwner("alice");
+    expect(freshCache.setQueryCache("task-detail:1", { secret: "alice" })).toBe(true);
+    expect(freshCache.observeQueryCacheResponseUser("bob")).toBe(false);
+    expect(freshCache.getQueryCache("task-detail:1")).toBeUndefined();
+    expect(freshCache.getQueryCacheStats().entries).toBe(0);
+    expect(
+      freshCache.setQueryCache("task-detail:2", { secret: "bob" }, { responseUser: "bob" }),
+    ).toBe(false);
+    expect(freshCache.getQueryCache("task-detail:2")).toBeUndefined();
+  });
+
+  it("clears earlier cold-start entries when response users conflict", async () => {
+    vi.resetModules();
+    const freshCache = await import("@/lib/queryCache");
+    const freshSession = await import("@/lib/session");
+    freshSession.endSessionEnd();
+    const aliceEpoch = freshCache.getQueryCacheEpoch();
+    expect(
+      freshCache.setQueryCache(
+        "dashboard:24h",
+        { secret: "alice" },
+        { epoch: aliceEpoch, responseUser: "alice" },
+      ),
+    ).toBe(true);
+    expect(freshCache.getQueryCache("dashboard:24h")).toEqual({ secret: "alice" });
+
+    // A different account arriving during bootstrap wipes the earlier entries
+    // and invalidates the conflicting response's stale-epoch write.
+    expect(
+      freshCache.setQueryCache(
+        "runs:list",
+        { secret: "bob" },
+        { epoch: aliceEpoch, responseUser: "bob" },
+      ),
+    ).toBe(false);
+    expect(freshCache.getQueryCache("dashboard:24h")).toBeUndefined();
+    expect(freshCache.getQueryCache("runs:list")).toBeUndefined();
+    expect(freshCache.getQueryCacheStats().entries).toBe(0);
+
+    const bobEpoch = freshCache.getQueryCacheEpoch();
+    expect(bobEpoch).not.toBe(aliceEpoch);
+    expect(
+      freshCache.setQueryCache(
+        "runs:list",
+        { secret: "bob" },
+        { epoch: bobEpoch, responseUser: "bob" },
+      ),
+    ).toBe(true);
+    freshCache.setQueryCacheOwner("bob");
+    expect(freshCache.getQueryCache("runs:list")).toEqual({ secret: "bob" });
+  });
+
   it("blocks pre-clear owner=null writes when a 401/clear occurs during cold start", async () => {
     vi.resetModules();
     const freshCache = await import("@/lib/queryCache");

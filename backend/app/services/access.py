@@ -15,6 +15,7 @@ Nothing is cached in a token or a session row.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from typing import Literal
 
@@ -153,6 +154,8 @@ _CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
 SubjectType = Literal["user", "team"]
 Effect = Literal["allow", "deny"]
 
+logger = logging.getLogger("task_orchestrator.access")
+
 
 class AccessDenied(Exception):
     """A route-level authorization failure with a safe response body."""
@@ -244,6 +247,7 @@ def ensure_system_roles(session: Session) -> None:
         ).all()
     }
     changed = False
+    preserved_service_permissions = False
     for name in SYSTEM_ROLE_ORDER:
         wanted = sorted(SYSTEM_ROLES[name])
         row = existing.get(name)
@@ -255,6 +259,15 @@ def ensure_system_roles(session: Session) -> None:
         elif not row.is_system:
             row.is_system = True
             changed = True
+            if name == "Service Account":
+                # A pre-existing custom role happened to use the reserved name.
+                # Promote it to a system role without replacing its permissions;
+                # Global Admins can still reset it explicitly in Admin -> Roles.
+                preserved_service_permissions = True
+                logger.warning(
+                    "promoting legacy custom role 'Service Account' to a system "
+                    "role while preserving its custom permissions"
+                )
 
     if _current_rbac_atomic_version(session) < RBAC_ATOMIC_PERMISSIONS_VERSION:
         # One-time idempotent upgrade from the 8-permission model to 13 atomic
@@ -295,6 +308,7 @@ def ensure_system_roles(session: Session) -> None:
     ):
         # One-time Service Account default backfill. Never touches the four
         # human system roles and never reruns after the marker is persisted.
+        # A legacy non-system role promoted above keeps its custom permissions.
         service_role = existing["Service Account"]
         wanted = sorted(ServiceAccountPermissions)
         current = sorted(
@@ -302,7 +316,7 @@ def ensure_system_roles(session: Session) -> None:
             for perm in (service_role.permissions or [])
             if perm in ALL_PERMISSIONS
         )
-        if current != wanted:
+        if current != wanted and not preserved_service_permissions:
             service_role.permissions = wanted
             changed = True
         if not service_role.is_system:

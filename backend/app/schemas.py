@@ -646,7 +646,7 @@ class NodeRunFilter(BaseModel):
 
     kind: Literal["formal", "debug", "dry"] = "formal"
     dag_id: int | None = Field(default=None, ge=1)
-    dag_ids: list[int] | None = None
+    dag_ids: list[Annotated[int, Field(ge=1)]] | None = None
     node: str | None = None
     operator: str | None = None
     operators: list[str] | None = None

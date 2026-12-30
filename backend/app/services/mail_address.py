@@ -84,6 +84,38 @@ def _unquoted_angle_positions(text: str) -> tuple[list[int], list[int]]:
     return opens, closes
 
 
+_DISPLAY_NAME_SPECIALS = frozenset('@<>();:\\"[]')
+
+
+def _valid_display_name(prefix: str) -> bool:
+    """Accept an optional RFC-style display name before ``<addr>``.
+
+    The prefix must be either one fully quoted string or a plain phrase of
+    printable characters without address syntax. Unquoted address-like text
+    containing ``@`` is never accepted as a display name.
+    """
+    if prefix == "":
+        return True
+    if prefix.startswith('"'):
+        index = 1
+        escaped = False
+        while index < len(prefix):
+            char = prefix[index]
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                return prefix[index + 1 :] == ""
+            index += 1
+        return False
+    if "@" in prefix or '"' in prefix:
+        return False
+    if any(char in _DISPLAY_NAME_SPECIALS for char in prefix):
+        return False
+    return any(not char.isspace() for char in prefix)
+
+
 def parse_address_list(value: str) -> list[str]:
     _reject_control_characters(value)
     found: list[str] = []
@@ -96,6 +128,9 @@ def parse_address_list(value: str) -> list[str]:
             if len(opens) != 1 or len(closes) != 1 or opens[0] > closes[0]:
                 raise MailboxInvalid("address is invalid")
             if text[closes[0] + 1 :].strip() != "":
+                raise MailboxInvalid("address is invalid")
+            prefix = text[: opens[0]].strip()
+            if not _valid_display_name(prefix):
                 raise MailboxInvalid("address is invalid")
             mailbox = text[opens[0] + 1 : closes[0]].strip()
         else:

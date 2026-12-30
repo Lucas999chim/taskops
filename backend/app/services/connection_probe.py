@@ -48,8 +48,14 @@ class ProbeTargetMissing(Exception):
         super().__init__(detail)
 
 
-def probe_data_source(session: Session, source_id: int) -> dict:
-    row = session.get(DataSource, source_id)
+def probe_data_source(
+    session: Session,
+    source_id: int,
+    *,
+    row: DataSource | None = None,
+) -> dict:
+    if row is None:
+        row = session.get(DataSource, source_id)
     if row is None:
         raise ProbeTargetMissing("data source not found")
     if not row.jdbc_url:
@@ -118,8 +124,14 @@ def probe_data_source_draft(
     return {"ok": True}
 
 
-def probe_host(session: Session, host_id: int) -> dict:
-    row = session.get(Host, host_id)
+def probe_host(
+    session: Session,
+    host_id: int,
+    *,
+    row: Host | None = None,
+) -> dict:
+    if row is None:
+        row = session.get(Host, host_id)
     if row is None:
         raise ProbeTargetMissing("host not found")
     connect_timeout = ssh_connect_timeout(row.extra, probe=True)
@@ -188,8 +200,14 @@ def _run_ssh_probe(
     return {"ok": True}
 
 
-def probe_http(session: Session, connection_id: int) -> dict:
-    row = session.get(HttpConnection, connection_id)
+def probe_http(
+    session: Session,
+    connection_id: int,
+    *,
+    row: HttpConnection | None = None,
+) -> dict:
+    if row is None:
+        row = session.get(HttpConnection, connection_id)
     if row is None:
         raise ProbeTargetMissing("http connection not found")
     try:
@@ -240,8 +258,14 @@ def _run_http_probe(call, secret: str | None = None) -> dict:
     return {"ok": True}
 
 
-def probe_smtp(session: Session, connection_id: int) -> dict:
-    row = session.get(SmtpConnection, connection_id)
+def probe_smtp(
+    session: Session,
+    connection_id: int,
+    *,
+    row: SmtpConnection | None = None,
+) -> dict:
+    if row is None:
+        row = session.get(SmtpConnection, connection_id)
     if row is None:
         raise ProbeTargetMissing("smtp connection not found")
     try:

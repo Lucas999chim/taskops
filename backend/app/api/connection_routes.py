@@ -445,9 +445,12 @@ def test_data_source(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    row = _load_scoped_connection(
+        session, DataSource, source_id, actor, "data source not found"
+    )
     try:
-        return probe_data_source(session, source_id)
+        return probe_data_source(session, source_id, row=row)
     except ProbeTargetMissing as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from None
 
@@ -492,9 +495,10 @@ def test_host(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    row = _load_scoped_connection(session, Host, host_id, actor, "host not found")
     try:
-        return probe_host(session, host_id)
+        return probe_host(session, host_id, row=row)
     except ProbeTargetMissing as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from None
 
@@ -628,9 +632,12 @@ def test_http_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    row = _load_scoped_connection(
+        session, HttpConnection, connection_id, actor, "http connection not found"
+    )
     try:
-        return probe_http(session, connection_id)
+        return probe_http(session, connection_id, row=row)
     except ProbeTargetMissing as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from None
 
@@ -806,9 +813,12 @@ def test_smtp_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    row = _load_scoped_connection(
+        session, SmtpConnection, connection_id, actor, "smtp connection not found"
+    )
     try:
-        return probe_smtp(session, connection_id)
+        return probe_smtp(session, connection_id, row=row)
     except ProbeTargetMissing as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from None
 

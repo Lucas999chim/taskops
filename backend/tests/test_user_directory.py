@@ -133,10 +133,10 @@ def test_disabling_an_ldap_user_blocks_login_and_invalidates_the_session(client)
     assert blocked.json()["detail"] == "account disabled"
 
 
-def test_admin_cannot_disable_the_signed_in_or_only_active_admin_account(client):
+def test_admin_cannot_disable_the_built_in_local_admin_or_signed_in_account(client):
     self_disable = client.patch("/users/local-admin", json={"is_active": False})
     assert self_disable.status_code == 409, self_disable.text
-    assert self_disable.json()["detail"] == "cannot disable the signed-in account"
+    assert self_disable.json()["detail"] == "cannot disable the built-in local admin"
 
     set_directory(FakeDirectory({"ldap-admin": ("secret", [])}))
     assert client.post(
@@ -163,24 +163,18 @@ def test_admin_cannot_disable_the_signed_in_or_only_active_admin_account(client)
     assert own.status_code == 409, own.text
     assert own.json()["detail"] == "cannot disable the signed-in account"
 
-    # Because ldap-admin is now an active global admin, disabling local-admin
-    # succeeds; once ldap-admin is the sole remaining active global admin, it
-    # cannot be demoted either.
+    # The built-in local admin cannot be disabled even when another active
+    # Global Admin exists. Demoting the other admin leaves only the built-in
+    # admin, which cannot be demoted either.
     disabled_builtin = client.patch(
         "/users/local-admin", json={"is_active": False}, headers=boss_headers
     )
-    assert disabled_builtin.status_code == 200, disabled_builtin.text
-    demote_last = client.patch(
-        "/users/ldap-admin", json={"is_global_admin": False}, headers=boss_headers
+    assert disabled_builtin.status_code == 409, disabled_builtin.text
+    assert (
+        disabled_builtin.json()["detail"]
+        == "cannot disable the built-in local admin"
     )
-    assert demote_last.status_code == 409, demote_last.text
-    assert demote_last.json()["detail"] == "cannot demote the last active global admin"
-
-    # Re-enable local-admin and demote ldap-admin so subsequent tests keep a
-    # single clean built-in admin.
-    assert client.patch(
-        "/users/local-admin", json={"is_active": True}, headers=boss_headers
-    ).status_code == 200
+    # Demote ldap-admin so subsequent tests keep a single clean built-in admin.
     assert client.patch(
         "/users/ldap-admin", json={"is_global_admin": False}, headers=boss_headers
     ).status_code == 200

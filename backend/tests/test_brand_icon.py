@@ -806,6 +806,60 @@ def test_rejects_large_iccp_over_limit_bomb_and_boundary_markup(client) -> None:
         assert rejected.status_code == 400, (suffix_label, rejected.text)
 
 
+def test_rejects_multiple_iccp_chunks_even_when_each_is_within_limit(client) -> None:
+    pattern = b"\x00\x01\x02\x03"
+    profile = pattern * ((int(2.5 * 1024 * 1024)) // len(pattern))
+    first = _png_chunk(b"iCCP", b"FirstICC\x00\x00" + zlib.compress(profile))
+    second = _png_chunk(b"iCCP", b"SecondICC\x00\x00" + zlib.compress(profile))
+    data = PNG[:-12] + first + second + PNG[-12:]
+    assert len(data) <= MAX_BRAND_ICON_BYTES
+    rejected = _upload(client, data, "two-iccp.png", "image/png")
+    assert rejected.status_code == 400, rejected.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+def test_accepts_ico_with_large_benign_embedded_png_iccp(client) -> None:
+    pattern = b"\x00\x01\x02\x03"
+    profile = pattern * ((int(1.5 * 1024 * 1024)) // len(pattern))
+    iccp_chunk = _png_chunk(
+        b"iCCP", b"LargeBenignICC\x00\x00" + zlib.compress(profile)
+    )
+    embedded_png = PNG[:-12] + iccp_chunk + PNG[-12:]
+    small_ico = _ico_from_pngs([(embedded_png, 16, 16)])
+    assert len(small_ico) <= MAX_BRAND_ICON_BYTES
+
+    uploaded = _upload(client, small_ico, "iccp-frame.ico", "image/x-icon")
+    assert uploaded.status_code == 200, uploaded.text
+    served = _public_request(client, "GET", "/system/brand-icon")
+    assert served.status_code == 200
+    assert b"iCCP" not in served.content
+    assert b"LargeBenignICC" not in served.content
+
+    # The oversized-ICO thumbnail path also strips embedded iCCP before Pillow.
+    import random
+
+    rng = random.Random(37)
+    noisy = Image.frombytes(
+        "RGBA", (256, 256), bytes(rng.randint(0, 255) for _ in range(256 * 256 * 4))
+    )
+    buf = io.BytesIO()
+    noisy.save(buf, format="PNG")
+    noisy_png = buf.getvalue()[:-12] + iccp_chunk + buf.getvalue()[-12:]
+    frames = [(noisy_png, 256, 256)]
+    for _ in range(2):
+        buf = io.BytesIO()
+        noisy.save(buf, format="PNG")
+        frames.append((buf.getvalue(), 256, 256))
+    large_ico = _ico_from_pngs(frames)
+    assert 512 * 1024 < len(large_ico) < MAX_BRAND_ICON_BYTES
+    optimized = _upload(client, large_ico, "large-iccp-frame.ico", "image/x-icon")
+    assert optimized.status_code == 200, optimized.text
+    served = _public_request(client, "GET", "/system/brand-icon")
+    assert served.status_code == 200
+    assert b"iCCP" not in served.content
+    assert len(served.content) <= MAX_BRAND_ICON_STORED_BYTES
+
+
 def test_strip_png_iccp_chunks_preserves_other_chunks_and_checks_crc() -> None:
     text_chunk = _png_chunk(b"tEXt", b"Comment\x00keep-me")
     iccp_chunk = _png_chunk(b"iCCP", b"StripMe\x00\x00" + zlib.compress(b"x" * (1024 * 1024 + 16)))

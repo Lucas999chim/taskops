@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
@@ -19,7 +20,8 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import get_session_factory
-from app.models.run import Run
+from app.models.attempt import Attempt
+from app.models.run import Run, RunStatus
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -28,6 +30,8 @@ MAX_RUN_ARTIFACTS = 200
 RESERVED_METADATA_PREFIX = ".taskops-"
 ARTIFACT_POLICY_FILENAME = ".taskops-artifact-policy.json"
 _ARTIFACT_POLICY_LOCK_FILENAME = ".taskops-artifact-policy.lock"
+STAGE_OWNER_FILENAME = ".taskops-stage-owner.json"
+ORPHAN_STAGING_GRACE_SECONDS = 300.0
 _INTERNAL_DIR_NAMES = frozenset({"__pycache__"})
 _ARTIFACT_CONTENT_TYPES = {
     ".csv": "text/csv",
@@ -322,10 +326,14 @@ class StagedRunDirectory:
         *,
         node_id: str = "",
         node_name: str | None = None,
+        attempt_id: int | None = None,
+        run_id: int | None = None,
     ) -> None:
         self.run_dir = Path(os.path.realpath(run_dir))
         self.node_id = node_id
         self.node_name = node_name
+        self.attempt_id = attempt_id
+        self.run_id = run_id
         self.path: Path | None = None
         self._initial_files: dict[str, str] = {}
         self._initial_symlinks: dict[str, str] = {}
@@ -336,6 +344,12 @@ class StagedRunDirectory:
             raise RunFileError("file is missing")
         staging = _create_staging_directory()
         try:
+            _write_stage_owner_marker(
+                staging,
+                attempt_id=self.attempt_id,
+                run_id=self.run_id,
+                node_id=self.node_id,
+            )
             _seed_staging_directory(self.run_dir, staging)
             _hand_staging_to_operator(staging)
             (
@@ -381,6 +395,28 @@ def _staging_root() -> Path:
     root = Path(get_settings().operator_workdir_path())
     root.mkdir(parents=True, exist_ok=True)
     return Path(os.path.realpath(root))
+
+
+def _write_stage_owner_marker(
+    staging: Path,
+    *,
+    attempt_id: int | None,
+    run_id: int | None,
+    node_id: str,
+) -> None:
+    marker = {
+        "attempt_id": attempt_id,
+        "run_id": run_id,
+        "node_id": node_id,
+        "pid": os.getpid(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        (staging / STAGE_OWNER_FILENAME).write_text(
+            json.dumps(marker), encoding="utf-8"
+        )
+    except OSError as exc:
+        raise RunFileError("could not create the run staging directory") from exc
 
 
 def _create_staging_directory() -> Path:
@@ -443,15 +479,22 @@ def _copy_staged_file(source: Path, target: Path) -> None:
             raise RunFileError("could not stage the run directory") from exc
         if not stat.S_ISREG(info.st_mode):
             return
+        # Preserve safe permission bits (including executable scripts) while
+        # forcing owner read/write and stripping setuid/setgid/sticky bits.
+        mode = (stat.S_IMODE(info.st_mode) & 0o777) | 0o600
         try:
             target_fd = os.open(
                 target,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                0o644,
+                mode,
             )
         except OSError as exc:
             raise RunFileError("could not stage the run directory") from exc
         try:
+            try:
+                os.fchmod(target_fd, mode)
+            except OSError as exc:
+                raise RunFileError("could not stage the run directory") from exc
             while True:
                 chunk = os.read(source_fd, 1024 * 1024)
                 if not chunk:
@@ -1263,6 +1306,124 @@ def sweep_idle_run_directories() -> None:
         for run_id, _entry in entries:
             if run_id not in retained:
                 remove_run_directory(dag_id, run_id)
+    sweep_orphan_staging_directories()
+
+
+def _read_stage_owner_marker(directory: Path) -> dict | None:
+    marker_path = directory / STAGE_OWNER_FILENAME
+    if marker_path.is_symlink() or not marker_path.is_file():
+        return None
+    try:
+        raw = json.loads(marker_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _stage_attempt_state(
+    marker: dict | None, *, now: datetime
+) -> tuple[bool, bool]:
+    """Return ``(active, identified)`` for a staging owner marker.
+
+    ``identified`` is True when the marker names an attempt row that the
+    sweep can evaluate. A stale, terminal, or missing attempt is lost and can
+    be removed immediately; unmarked directories only age out after the grace
+    window.
+    """
+    if marker is None:
+        return False, False
+    attempt_id = marker.get("attempt_id")
+    run_id = marker.get("run_id")
+    if not isinstance(attempt_id, int) or isinstance(attempt_id, bool):
+        return False, False
+    try:
+        with get_session_factory()() as session:
+            query = (
+                select(Attempt.status, Attempt.lease_expires_at, Run.status)
+                .join(Run, Run.id == Attempt.run_id)
+                .where(Attempt.id == attempt_id)
+            )
+            if isinstance(run_id, int) and not isinstance(run_id, bool):
+                query = query.where(Attempt.run_id == run_id)
+            row = session.execute(query).first()
+    except Exception:
+        logger.exception("could not inspect stage owner attempt %s", attempt_id)
+        return True, True
+    if row is None:
+        return False, True
+    attempt_status, lease_expires_at, run_status = row
+    attempt_value = getattr(attempt_status, "value", str(attempt_status))
+    run_value = getattr(run_status, "value", str(run_status))
+    if attempt_value != RunStatus.RUNNING.value or run_value != RunStatus.RUNNING.value:
+        return False, True
+    if lease_expires_at is not None:
+        expiry = lease_expires_at
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= now:
+            return False, True
+    return True, True
+
+
+def sweep_orphan_staging_directories(
+    *,
+    now: float | None = None,
+    grace_seconds: float | None = None,
+) -> int:
+    """Remove orphaned ``to-run-stage-*`` directories under the workdir.
+
+    A directory owned by a running attempt with a live lease is always kept.
+    Directories whose owning attempt ended, vanished, or lost its lease are
+    removed immediately; unidentified directories are kept until they are
+    older than the safety grace window. Symlinks are never followed and the
+    managed ``files/<dag>/<run>`` run directories are never touched.
+    """
+    root = _staging_root()
+    if not root.is_dir():
+        return 0
+    moment = time.time() if now is None else now
+    now_utc = datetime.fromtimestamp(moment, tz=timezone.utc)
+    grace = (
+        ORPHAN_STAGING_GRACE_SECONDS
+        if grace_seconds is None
+        else max(0.0, float(grace_seconds))
+    )
+    removed = 0
+    try:
+        candidates = list(root.glob(f"{_STAGING_PREFIX}*"))
+    except OSError:
+        return 0
+    for candidate in candidates:
+        if not candidate.name.startswith(_STAGING_PREFIX):
+            continue
+        try:
+            info = os.lstat(candidate)
+        except OSError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            try:
+                candidate.unlink()
+                removed += 1
+            except OSError:
+                pass
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            continue
+        real = Path(os.path.realpath(candidate))
+        if real.parent != root or real == root:
+            continue
+        marker = _read_stage_owner_marker(real)
+        active, identified = _stage_attempt_state(marker, now=now_utc)
+        if active:
+            continue
+        if not identified and moment - info.st_mtime < grace:
+            continue
+        try:
+            shutil.rmtree(real)
+            removed += 1
+        except OSError:
+            logger.exception("could not remove orphan staging directory %s", real)
+    return removed
 
 
 def _files_root() -> Path:

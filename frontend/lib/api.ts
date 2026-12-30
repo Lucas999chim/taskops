@@ -1,8 +1,25 @@
-import { clearQueryCache, invalidateQueryCacheForMutation } from "@/lib/queryCache";
+import {
+  clearQueryCache,
+  invalidateQueryCacheForMutation,
+  observeQueryCacheResponseUser,
+} from "@/lib/queryCache";
 import { isSessionEnding } from "@/lib/session";
 
 export function apiUrl(path: string) {
   return `/api${path}`;
+}
+
+/**
+ * The backend percent-encodes X-TaskOps-User so non-ASCII usernames and
+ * control characters stay header-safe. Fall back to the raw value when the
+ * header is not valid percent-encoding.
+ */
+export function decodeTaskOpsUserHeader(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -11,6 +28,10 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
     ...init,
     credentials: "same-origin",
   }).then((response) => {
+    const responseUser = response.headers.get("X-TaskOps-User");
+    if (responseUser) {
+      observeQueryCacheResponseUser(decodeTaskOpsUserHeader(responseUser));
+    }
     if (response.status === 401 && !path.startsWith("/auth/login")) {
       clearQueryCache();
       if (

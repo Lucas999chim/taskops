@@ -14,7 +14,7 @@ from app.errors import InvalidTransition, RunNotFound
 from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.audit_log import EXECUTE, append_audit
+from app.services.audit_log import EXECUTE, RUN_COMPLETED, append_audit
 from app.services.graph import reachable_node_ids
 from app.services.lifecycle import (
     as_attempt_status,
@@ -288,6 +288,18 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 **detail,
                 "status": target.value,
                 "attempt_ids": [a.id for a in facade("_current_attempts")(session, run.id).values()],
+            },
+        )
+        append_audit(
+            session,
+            actor="worker",
+            action=RUN_COMPLETED,
+            resource_type="run",
+            resource_id=str(run.id),
+            detail={
+                "dag_id": run.dag_id,
+                "from_status": RunStatus.RUNNING.value,
+                "status": target.value,
             },
         )
         tx.commit()

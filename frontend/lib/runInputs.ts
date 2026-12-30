@@ -85,7 +85,12 @@ export function writeInputFields(fields: InputField[]): InputField[] | undefined
 
 export function writeVariables(variables: TaskVariable[]): TaskVariable[] | undefined {
   if (variables.length === 0) return undefined;
-  return variables.map((variable) => ({ name: variable.name, value: variable.value }));
+  return variables.map((variable) => {
+    const description = variable.description?.trim();
+    return description
+      ? { name: variable.name, value: variable.value, description }
+      : { name: variable.name, value: variable.value };
+  });
 }
 
 export function inputFieldError(fields: InputField[], index: number): string | null {

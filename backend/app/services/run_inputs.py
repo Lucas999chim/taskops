@@ -84,6 +84,7 @@ class InputField:
 class TaskVariable:
     name: str
     value: str
+    description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -265,7 +266,14 @@ def _parse_variable(item: object, *, seen: set[str]) -> TaskVariable:
         raise InputSchemaInvalid("variables", "value must be text")
     if len(value) > MAX_STRING:
         raise InputSchemaInvalid("variables", "value is too long")
-    return TaskVariable(name, value)
+    description = item.get("description")
+    if description is not None:
+        if not isinstance(description, str):
+            raise InputSchemaInvalid("variables", "description must be text")
+        if len(description) > MAX_STRING:
+            raise InputSchemaInvalid("variables", "description is too long")
+        description = description.strip() or None
+    return TaskVariable(name, value, description)
 
 
 def _flag(item: dict, key: str, where: str) -> bool:

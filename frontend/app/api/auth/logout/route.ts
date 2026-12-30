@@ -20,9 +20,10 @@ export async function POST(request: Request) {
     return response;
   }
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  let responseUser: string | null = null;
   if (token) {
     try {
-      await fetch(`${backendBase()}/auth/logout`, {
+      const upstream = await fetch(`${backendBase()}/auth/logout`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${token}`,
@@ -30,11 +31,13 @@ export async function POST(request: Request) {
         },
         cache: "no-store",
       });
+      responseUser = upstream.headers.get("x-taskops-user");
     } catch {
       // Clearing the cookie still ends the browser session.
     }
   }
   const response = new NextResponse(null, { status: 204 });
+  if (responseUser) response.headers.set("x-taskops-user", responseUser);
   applyPrivateNoStore(response.headers);
   response.cookies.set(SESSION_COOKIE, "", clearedSessionCookieOptions(request));
   return response;

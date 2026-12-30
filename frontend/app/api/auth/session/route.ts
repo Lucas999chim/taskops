@@ -49,6 +49,8 @@ export async function GET(request: Request): Promise<NextResponse> {
       return response;
     }
     const response = NextResponse.json({ authenticated: true, user: body });
+    const responseUser = upstream.headers.get("x-taskops-user");
+    if (responseUser) response.headers.set("x-taskops-user", responseUser);
     applyPrivateNoStore(response.headers);
     return response;
   } catch {

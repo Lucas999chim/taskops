@@ -351,6 +351,8 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
         directory,
         node_id=ctx.node_id,
         node_name=ctx.node_name or ctx.node_id,
+        attempt_id=ctx.attempt_id,
+        run_id=ctx.run_id,
     )
     try:
         view = staged.__enter__()

@@ -4,9 +4,12 @@ import {
   boundedSchedulerReason,
   examplesToggleMessage,
   formatPausedAt,
+  oracleDriverMismatchMessage,
   oracleDriverModeLabel,
+  oracleDriverWorkerLabel,
   readExamplesSetting,
   readOracleDriverMode,
+  readOracleDriverStatus,
   readSchedulerMaintenance,
   schedulerMaintenanceMessage,
   SCHEDULER_REASON_MAX_CHARS,
@@ -102,5 +105,103 @@ describe("oracle driver mode helpers", () => {
   it("formats display labels for thin and thick modes", () => {
     expect(oracleDriverModeLabel("thin")).toBe("Thin");
     expect(oracleDriverModeLabel("thick")).toBe("Thick");
+  });
+
+  it("reads worker mode and mismatch state from the health payload", () => {
+    expect(
+      readOracleDriverStatus({
+        oracle_driver_mode: "thin",
+        worker_oracle_driver_mode: "thick",
+        oracle_driver_mismatch: true,
+      }),
+    ).toEqual({
+      mode: "thin",
+      workerMode: "thick",
+      workerModes: ["thick"],
+      mismatch: true,
+    });
+    expect(
+      readOracleDriverStatus({
+        oracle_driver_mode: "thick",
+        worker_oracle_driver_mode: null,
+      }),
+    ).toEqual({ mode: "thick", workerMode: null, workerModes: [], mismatch: false });
+    expect(readOracleDriverStatus({ oracle_driver_mode: "other" })).toBeNull();
+  });
+
+  it("summarizes single-thin, single-thick and mixed active workers", () => {
+    const singleThin = readOracleDriverStatus({
+      oracle_driver_mode: "thin",
+      worker_oracle_driver_mode: "thin",
+      worker_oracle_driver_modes: {
+        "worker-a": { mode: "thin", seen_at: "2026-12-30T00:00:00+00:00" },
+      },
+      oracle_driver_mismatch: false,
+    });
+    expect(singleThin).toEqual({
+      mode: "thin",
+      workerMode: "thin",
+      workerModes: ["thin"],
+      mismatch: false,
+    });
+    expect(
+      oracleDriverWorkerLabel(singleThin?.workerMode, singleThin?.workerModes),
+    ).toBe("Thin");
+
+    const singleThick = readOracleDriverStatus({
+      oracle_driver_mode: "thin",
+      worker_oracle_driver_mode: "thick",
+      worker_oracle_driver_modes: [
+        { mode: "thick", seen_at: "2026-12-30T00:00:00+00:00" },
+      ],
+      oracle_driver_mismatch: true,
+    });
+    expect(singleThick).toEqual({
+      mode: "thin",
+      workerMode: "thick",
+      workerModes: ["thick"],
+      mismatch: true,
+    });
+    expect(
+      oracleDriverWorkerLabel(singleThick?.workerMode, singleThick?.workerModes),
+    ).toBe("Thick");
+
+    const mixed = readOracleDriverStatus({
+      oracle_driver_mode: "thin",
+      worker_oracle_driver_mode: "thin",
+      worker_oracle_driver_modes: {
+        "worker-thin": { mode: "thin", seen_at: "2026-12-30T00:00:01+00:00" },
+        "worker-thick": { mode: "thick", seen_at: "2026-12-30T00:00:00+00:00" },
+      },
+      oracle_driver_mismatch: true,
+    });
+    expect(mixed).toEqual({
+      mode: "thin",
+      workerMode: null,
+      workerModes: ["thin", "thick"],
+      mismatch: true,
+    });
+    expect(oracleDriverWorkerLabel(mixed?.workerMode, mixed?.workerModes)).toBe(
+      "Mixed (Thin + Thick)",
+    );
+    const message = oracleDriverMismatchMessage(
+      mixed?.mode,
+      mixed?.workerMode,
+      mixed?.workerModes,
+    );
+    expect(message).toContain("API runs in Thin mode");
+    expect(message).toContain("workers run in mixed Thin + Thick modes");
+    expect(message).not.toContain("workers run in Thin mode.");
+  });
+
+  it("builds a clear API/worker mismatch warning", () => {
+    const message = oracleDriverMismatchMessage("thin", "thick");
+    expect(message).toContain("API runs in Thin mode");
+    expect(message).toContain("workers run in Thick mode");
+    expect(message).toContain("ORACLE_CLIENT_LIB_DIR");
+    expect(oracleDriverMismatchMessage("thin", null)).toContain("a different");
+    expect(
+      oracleDriverMismatchMessage("thick", null, ["thin", "thick"]),
+    ).toContain("workers run in mixed Thin + Thick modes");
   });
 });

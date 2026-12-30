@@ -41,7 +41,7 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.audit_log import EXECUTE, append_audit
+from app.services.audit_log import EXECUTE, RUN_COMPLETED, append_audit
 from app.services.cancel_watch import CancelWatch
 from app.services.connection_scope import (
     node_connection_scope_error,
@@ -1001,6 +1001,18 @@ def _finish(run_id: int, target: RunStatus, detail: dict[str, object]) -> str:
                 "attempt_ids": [
                     attempt.id for attempt in attempts if not attempt.read_only
                 ],
+            },
+        )
+        append_audit(
+            tx.session,
+            actor="worker",
+            action=RUN_COMPLETED,
+            resource_type="run",
+            resource_id=str(run_id),
+            detail={
+                "dag_id": updated.dag_id,
+                "from_status": RunStatus.RUNNING.value,
+                "status": status_value(updated.status),
             },
         )
         tx.commit()

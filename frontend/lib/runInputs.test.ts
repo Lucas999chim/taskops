@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  readVariables,
   requiredFieldErrors,
   seedInputValues,
+  writeVariables,
   type InputField,
 } from "@/lib/runInputs";
 
@@ -13,6 +15,26 @@ const fields: InputField[] = [
   { name: "tags", type: "string[]", required: true, sensitive: false },
   { name: "note", type: "string", required: false, sensitive: false },
 ];
+
+describe("task variable descriptions", () => {
+  it("round-trips optional descriptions through read and write helpers", () => {
+    const variables = readVariables([
+      { name: "env", value: "prod", description: " Target environment " },
+      { name: "legacy", value: "v" },
+    ]);
+    expect(variables).toEqual([
+      { name: "env", value: "prod", description: "Target environment" },
+      { name: "legacy", value: "v" },
+    ]);
+    expect(writeVariables(variables)).toEqual([
+      { name: "env", value: "prod", description: "Target environment" },
+      { name: "legacy", value: "v" },
+    ]);
+    expect(writeVariables([{ name: "blank", value: "v", description: "  " }])).toEqual([
+      { name: "blank", value: "v" },
+    ]);
+  });
+});
 
 describe("seedInputValues", () => {
   const configured: InputField[] = [

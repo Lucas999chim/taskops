@@ -26,23 +26,27 @@ import os
 import socket
 import threading
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition
 from app.models.run import Run, RunStatus
+from app.models.system_setting import SystemSetting
 from app.models.worker_heartbeat import WorkerHeartbeat
-from app.services.audit_log import STALE_FAILED, append_audit
+from app.services.audit_log import RUN_COMPLETED, STALE_FAILED, append_audit
 from app.services.lifecycle import (
     as_status,
     notify_failed_run,
     transition_run,
     utcnow,
 )
+from app.services.sql_driver import get_oracle_driver_mode
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -63,6 +67,150 @@ def current_hostname() -> str:
 def current_worker_id() -> str:
     """Identity of this worker process. Stable until the process exits."""
     return f"{current_hostname()}:{os.getpid()}"
+
+
+WORKER_ORACLE_DRIVER_MODES_KEY = "worker_oracle_driver_modes"
+OracleDriverMode = Literal["thin", "thick"]
+
+
+def _oracle_mode_cutoff(now: datetime) -> datetime:
+    timeout = get_settings().worker_stale_timeout_seconds
+    if timeout < 0:
+        timeout = 0
+    return now - timedelta(seconds=timeout)
+
+
+def _parse_oracle_seen_at(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _clean_oracle_mode_entries(
+    raw: object, *, cutoff: datetime
+) -> dict[str, dict[str, str]]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, dict[str, str]] = {}
+    for worker_id, item in raw.items():
+        if not isinstance(worker_id, str) or not worker_id or not isinstance(item, dict):
+            continue
+        mode = item.get("mode")
+        if mode not in ("thin", "thick"):
+            continue
+        seen_at = _parse_oracle_seen_at(item.get("seen_at"))
+        if seen_at is None or seen_at < cutoff:
+            continue
+        cleaned[worker_id] = {
+            "mode": mode,
+            "seen_at": seen_at.astimezone(timezone.utc).isoformat(),
+        }
+    return cleaned
+
+
+def record_worker_oracle_driver_mode(
+    worker_id: str,
+    mode: OracleDriverMode | None = None,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Store this worker's active Oracle driver mode in ``system_settings``.
+
+    Expired worker entries are pruned on every write. Row locking plus a retry
+    after a concurrent first-insert unique conflict keeps multiple workers from
+    losing each other's entries; a failure is logged and never aborts the
+    caller's heartbeat.
+    """
+    selected = mode or get_oracle_driver_mode()
+    if selected not in ("thin", "thick"):
+        return
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    moment = moment.astimezone(timezone.utc)
+    cutoff = _oracle_mode_cutoff(moment)
+    for _attempt in range(10):
+        session = get_session_factory()()
+        try:
+            row = session.scalar(
+                select(SystemSetting)
+                .where(SystemSetting.key == WORKER_ORACLE_DRIVER_MODES_KEY)
+                .with_for_update()
+            )
+            entries = _clean_oracle_mode_entries(
+                row.value if row is not None else None, cutoff=cutoff
+            )
+            entries[worker_id] = {
+                "mode": selected,
+                "seen_at": moment.isoformat(),
+            }
+            if row is None:
+                session.add(
+                    SystemSetting(
+                        key=WORKER_ORACLE_DRIVER_MODES_KEY, value=entries
+                    )
+                )
+            else:
+                row.value = entries
+            session.commit()
+            return
+        except IntegrityError:
+            session.rollback()
+            continue
+        except Exception:
+            session.rollback()
+            logger.warning(
+                "could not record worker Oracle driver mode", exc_info=True
+            )
+            return
+        finally:
+            session.close()
+    logger.warning(
+        "could not record worker Oracle driver mode after concurrent updates"
+    )
+
+
+def worker_oracle_driver_health(
+    session: Session,
+    *,
+    api_mode: OracleDriverMode | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Report API and active-worker Oracle modes plus mismatch state."""
+    api = api_mode or get_oracle_driver_mode()
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    moment = moment.astimezone(timezone.utc)
+    cutoff = _oracle_mode_cutoff(moment)
+    row = session.get(SystemSetting, WORKER_ORACLE_DRIVER_MODES_KEY)
+    entries = _clean_oracle_mode_entries(
+        row.value if row is not None else None, cutoff=cutoff
+    )
+    modes = [entry["mode"] for entry in entries.values()]
+    worker_mode: OracleDriverMode | None = None
+    if entries:
+        if len(set(modes)) == 1:
+            worker_mode = modes[0]  # type: ignore[assignment]
+        else:
+            latest = max(
+                entries.items(),
+                key=lambda item: _parse_oracle_seen_at(item[1]["seen_at"])
+                or cutoff,
+            )[1]
+            worker_mode = latest["mode"]  # type: ignore[assignment]
+    return {
+        "oracle_driver_mode": api,
+        "worker_oracle_driver_mode": worker_mode,
+        "worker_oracle_driver_modes": entries,
+        "oracle_driver_mismatch": any(mode != api for mode in modes),
+    }
 
 
 def record_worker_heartbeat(
@@ -102,6 +250,10 @@ def record_worker_heartbeat(
         raise
     finally:
         session.close()
+    try:
+        record_worker_oracle_driver_mode(worker_id)
+    except Exception:
+        logger.warning("worker Oracle driver mode update failed", exc_info=True)
 
 
 def touch_worker_heartbeat(worker_id: str) -> None:
@@ -130,6 +282,11 @@ def touch_worker_heartbeat(worker_id: str) -> None:
         session.close()
     if not updated:
         record_worker_heartbeat(worker_id)
+        return
+    try:
+        record_worker_oracle_driver_mode(worker_id)
+    except Exception:
+        logger.warning("worker Oracle driver mode update failed", exc_info=True)
 
 
 def latest_worker_heartbeat(session: Session) -> datetime | None:
@@ -337,6 +494,18 @@ def _fail(session: Session, run: Run, actor: str) -> bool:
             "requeue_count": requeues,
             "status": RunStatus.FAILED.value,
             "previous_status": current.value,
+        },
+    )
+    append_audit(
+        session,
+        actor=actor,
+        action=RUN_COMPLETED,
+        resource_type="run",
+        resource_id=str(run.id),
+        detail={
+            "dag_id": run.dag_id,
+            "from_status": current.value,
+            "status": RunStatus.FAILED.value,
         },
     )
     logger.info("stale run %s marked failed", run.id)

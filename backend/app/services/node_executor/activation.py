@@ -12,7 +12,7 @@ from app.database import immediate_transaction
 from app.models.attempt import Attempt
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.audit_log import EXECUTE, append_audit
+from app.services.audit_log import EXECUTE, RUN_COMPLETED, append_audit
 from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import notify_failed_run, utcnow
 from app.services.logs import bounded_error_summary
@@ -135,7 +135,7 @@ def activate_queued_node_run(worker_id: str | None = None) -> int | None:
 
 def _fail_direct(session: Session, run: Run, cause: str) -> None:
     now = utcnow()
-    session.execute(
+    result = session.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == RunStatus.RUNNING)
         .values(status=RunStatus.FAILED, finished_at=now)
@@ -157,3 +157,16 @@ def _fail_direct(session: Session, run: Run, cause: str) -> None:
         resource_id=str(run.id),
         detail={"cause": cause, "status": RunStatus.FAILED.value},
     )
+    if result.rowcount == 1:
+        append_audit(
+            session,
+            actor="worker",
+            action=RUN_COMPLETED,
+            resource_type="run",
+            resource_id=str(run.id),
+            detail={
+                "dag_id": run.dag_id,
+                "from_status": RunStatus.RUNNING.value,
+                "status": RunStatus.FAILED.value,
+            },
+        )
