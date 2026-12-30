@@ -250,7 +250,7 @@ test("API clients bind to roles and roles show searchable usage details", async 
     await expect(clientsSection).not.toContainText(billingName);
     await usageSearch.fill("");
     await expect(tasksSection).toContainText(taskAName);
-    await usageDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await usageDialog.getByText("Close", { exact: true }).click();
     await expect(usageDialog).toBeHidden();
 
     // The row action menu also offers View usage.
@@ -261,7 +261,7 @@ test("API clients bind to roles and roles show searchable usage details", async 
       page.getByRole("dialog").getByRole("heading", { name: `Role usage · ${roleName}` }),
     ).toBeVisible();
     await expect(page.getByTestId("role-usage-api-clients")).toContainText(billingName);
-    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("dialog").getByText("Close", { exact: true }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
 
     // Deleting a role bound to API clients returns 409 with names and shows it clearly.
@@ -296,7 +296,7 @@ test("API clients bind to roles and roles show searchable usage details", async 
     await expect(emptyDialog.getByTestId("role-usage-api-clients")).toContainText(
       "No API clients are using this role.",
     );
-    await emptyDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await emptyDialog.getByText("Close", { exact: true }).click();
     await expect(emptyDialog).toBeHidden();
 
     // API Clients: table shows Role, create modal defaults to Runner, switching role
