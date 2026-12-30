@@ -4,7 +4,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker handles `bash`, `python`, `python_branch`, `python_sensor`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `file_compress`, `http`, `http_sensor`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta`; `short_circuit` runs inline in xcom/template mode (its sql mode is executable), `trigger_task` runs on the inline node-mode control lane, and `start`, `branch`, and `empty` are inline control nodes. Reschedule waits and sensors release their worker slot between pokes. Login is a local emergency admin plus LDAP users permitted by the LDAP allowlist; authorization uses `user_identities.is_global_admin` and Teams plus Folder/Task ACLs.
+The worker handles `bash`, `python`, `python_branch`, `python_sensor`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `file_compress`, `http`, `http_sensor`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta`; `short_circuit` runs inline in xcom/template mode (its sql mode is executable), `trigger_task` runs on the inline node-mode control lane, and `start`, `branch`, and `empty` are inline control nodes. Reschedule waits and sensors release their worker slot between pokes. Login accepts the local emergency admin, local user accounts, and LDAP users who are on the LDAP allowlist, pre-provisioned in a Team or ACL, or already an active LDAP identity; authorization uses `user_identities.is_global_admin` and Teams plus Folder/Task ACLs.
 
 PostgreSQL 16 is the database. There is no Celery.
 

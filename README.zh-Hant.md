@@ -4,7 +4,7 @@
 
 JDBC 任務編排平台的骨架。它包含一個 FastAPI 程序、一個獨立的 worker 程序，以及一個 Next.js 外殼。
 
-Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`file_compress`、`http`、`http_sensor`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh` 與 `timedelta`；`short_circuit` 的 xcom／template 模式以內聯方式執行（sql 模式為可執行節點），`trigger_task` 於節點模式的 inline control lane 執行，`start`、`branch` 與 `empty` 為內聯控制節點。等候與感測器在 poke 之間 reschedule 並釋放 worker 插槽。登入方式為一個本地緊急 admin，加上受 LDAP 白名單允許的 LDAP 使用者；權限由 Teams 與 Folder／Task ACL 授予，全域管理員由 `user_identities.is_global_admin` 決定。
+Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`file_compress`、`http`、`http_sensor`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh` 與 `timedelta`；`short_circuit` 的 xcom／template 模式以內聯方式執行（sql 模式為可執行節點），`trigger_task` 於節點模式的 inline control lane 執行，`start`、`branch` 與 `empty` 為內聯控制節點。等候與感測器在 poke 之間 reschedule 並釋放 worker 插槽。登入接受本地緊急 admin、本地使用者帳號，以及位於 LDAP 白名單、已在 Team／ACL 預先授權，或已存在為啟用中 LDAP 身分的使用者；權限由 Teams 與 Folder／Task ACL 授予，全域管理員由 `user_identities.is_global_admin` 決定。
 
 資料庫為 PostgreSQL 16。不使用 Celery。
 

@@ -2,16 +2,25 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import re
 import socket
+import ssl
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import BinaryIO, Literal, Protocol
+from typing import Any, BinaryIO, Literal, Protocol
 from urllib.parse import urlsplit
 
+import httpcore
 import httpx
 
 from app.services.http_url import HttpUrlError, pin_target
+
+try:  # httpcore keeps the sync stream class private; fall back if it moves.
+    from httpcore._backends.sync import SyncStream as _HTTPSyncStream
+except ImportError:  # pragma: no cover - defensive import
+    _HTTPSyncStream = None  # type: ignore[assignment]
 
 PROBE_TIMEOUT_SECONDS = 5
 # A caller may pass no overall deadline while a long upload or stream is
@@ -75,6 +84,362 @@ class _NotCancelled:
     cancelled = False
 
 
+class _AbortError(httpcore.ConnectError):
+    """Connecting, TLS handshake, or stream registration lost an abort race."""
+
+
+def _shutdown_and_close(sock: Any) -> None:
+    """Shut a socket down and close it, ignoring already-closed errors.
+
+    ``shutdown`` wakes a thread already blocked in a socket read/write/connect
+    or TLS handshake; closing the descriptor alone does not reliably interrupt
+    that thread on Linux.
+    """
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except (OSError, ValueError):
+        pass
+    try:
+        sock.close()
+    except (OSError, ValueError):
+        pass
+
+
+def _dup_socket(sock: socket.socket) -> socket.socket | None:
+    """Return a plain socket referring to the same connection as ``sock``.
+
+    A duplicate lets abort() run ``shutdown`` on the live connection without
+    touching an SSLSocket object that another thread is using for a handshake.
+    """
+    try:
+        fd = os.dup(sock.fileno())
+    except (OSError, ValueError):
+        return None
+    try:
+        return socket.socket(sock.family, sock.type, sock.proto, fileno=fd)
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _interrupt_stream(stream: httpcore.NetworkStream) -> None:
+    """Shut a stream's socket down and close the stream, ignoring cleanup errors."""
+    try:
+        sock = stream.get_extra_info("socket")
+    except Exception:
+        sock = None
+    if sock is not None:
+        _shutdown_and_close(sock)
+    try:
+        stream.close()
+    except Exception:
+        pass
+
+
+class _AbortState:
+    """Lock-protected registry of live network streams for one HttpCall.
+
+    ``_handles`` holds temporary duplicates of sockets that are still in a
+    blocking connect or TLS handshake. Those sockets are either not wrapped by
+    a tracked stream yet or have been detached from the stream object by
+    ``ssl.SSLContext.wrap_socket``, so abort() must shut the duplicate down to
+    reach the live connection.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._aborted = False
+        self._streams: set[_TrackedStream] = set()
+        self._handles: set[socket.socket] = set()
+
+    def is_aborted(self) -> bool:
+        with self._lock:
+            return self._aborted
+
+    def register(
+        self,
+        stream: httpcore.NetworkStream,
+        *,
+        replacing: _TrackedStream | None = None,
+    ) -> _TrackedStream:
+        with self._lock:
+            if replacing is not None:
+                replacing._superseded_locked()
+            wrapped = _TrackedStream(stream, self)
+            if not self._aborted:
+                self._streams.add(wrapped)
+                return wrapped
+        # Socket I/O stays outside the registry lock.
+        _interrupt_stream(stream)
+        raise _AbortError("http call aborted")
+
+    def add_handle(self, handle: socket.socket) -> bool:
+        with self._lock:
+            if self._aborted:
+                return False
+            self._handles.add(handle)
+            return True
+
+    def remove_handle(self, handle: socket.socket) -> bool:
+        """Untrack a handle; True means the caller still owns and must close it."""
+        with self._lock:
+            if handle in self._handles:
+                self._handles.discard(handle)
+                return True
+            return False
+
+    def discard(self, tracked: _TrackedStream) -> None:
+        with self._lock:
+            self._streams.discard(tracked)
+
+    def abort(self) -> None:
+        with self._lock:
+            if self._aborted:
+                return
+            self._aborted = True
+            streams = list(self._streams)
+            self._streams.clear()
+            for tracked in streams:
+                tracked._closed = True
+            handles = list(self._handles)
+            self._handles.clear()
+        # Socket I/O stays outside the registry lock.
+        for tracked in streams:
+            _interrupt_stream(tracked._inner)
+        for handle in handles:
+            _shutdown_and_close(handle)
+
+
+class _TrackedStream(httpcore.NetworkStream):
+    """Forwards a NetworkStream and stays registered until it closes."""
+
+    def __init__(self, inner: httpcore.NetworkStream, state: _AbortState) -> None:
+        self._inner = inner
+        self._state = state
+        self._closed = False
+
+    def _superseded_locked(self) -> None:
+        self._closed = True
+        self._state._streams.discard(self)
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._inner.read(max_bytes, timeout=timeout)
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._inner.write(buffer, timeout=timeout)
+
+    def close(self) -> None:
+        with self._state._lock:
+            self._state._streams.discard(self)
+            if self._closed:
+                return
+            self._closed = True
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        if self._state.is_aborted():
+            raise _AbortError("http call aborted")
+        # ``ssl_context.wrap_socket`` detaches this socket object (its fd
+        # becomes -1) and hands the live descriptor to a new SSLSocket that
+        # is local to httpcore until the handshake finishes. Keep a duplicate
+        # registered so abort() can shut the real connection down and wake a
+        # handshake blocked waiting for the server's ServerHello.
+        handle: socket.socket | None = None
+        try:
+            sock = self._inner.get_extra_info("socket")
+        except Exception:
+            sock = None
+        if isinstance(sock, socket.socket):
+            handle = _dup_socket(sock)
+            if handle is not None and not self._state.add_handle(handle):
+                handle.close()
+                raise _AbortError("http call aborted")
+        try:
+            stream = self._inner.start_tls(
+                ssl_context,
+                server_hostname=server_hostname,
+                timeout=timeout,
+            )
+        except Exception:
+            if self._state.is_aborted():
+                raise _AbortError("http call aborted") from None
+            raise
+        finally:
+            if handle is not None and self._state.remove_handle(handle):
+                try:
+                    handle.close()
+                except OSError:
+                    pass
+        return self._state.register(stream, replacing=self)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _AbortableBackend(httpcore.NetworkBackend):
+    """Wraps an httpcore backend so streams are registered before use."""
+
+    def __init__(self, inner: httpcore.NetworkBackend, state: _AbortState) -> None:
+        self._inner = inner
+        self._state = state
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        if _HTTPSyncStream is not None and isinstance(
+            self._inner, httpcore.SyncBackend
+        ):
+            return self._connect_tcp_interruptible(
+                host,
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+        stream = self._inner.connect_tcp(
+            host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+        # abort() may have run while connect_tcp was finishing, before
+        # httpcore assigns this stream to its connection object.
+        return self._state.register(stream)
+
+    def _connect_tcp_interruptible(
+        self,
+        host: str,
+        port: int,
+        *,
+        timeout: float | None,
+        local_address: str | None,
+        socket_options: Any,
+    ) -> httpcore.NetworkStream:
+        """Connect while exposing a duplicate socket to abort().
+
+        Mirrors httpcore's SyncBackend.connect_tcp but registers the socket
+        before the blocking connect() call, so abort() can shut down a connect
+        that is still waiting for a SYN/ACK.
+        """
+        source_address = None if local_address is None else (local_address, 0)
+        try:
+            addresses = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+        except TimeoutError as exc:
+            raise httpcore.ConnectTimeout(str(exc)) from None
+        except OSError as exc:
+            raise httpcore.ConnectError(str(exc)) from None
+        last_error: OSError | None = None
+        for family, socktype, proto, _name, address in addresses:
+            sock: socket.socket | None = None
+            handle: socket.socket | None = None
+            try:
+                sock = socket.socket(family, socktype, proto)
+                if timeout is not None:
+                    sock.settimeout(timeout)
+                handle = _dup_socket(sock)
+                if handle is not None:
+                    if not self._state.add_handle(handle):
+                        handle.close()
+                        handle = None
+                        raise _AbortError("http call aborted")
+                elif self._state.is_aborted():
+                    raise _AbortError("http call aborted")
+                if source_address:
+                    sock.bind(source_address)
+                sock.connect(address)
+                for option in socket_options or ():
+                    sock.setsockopt(*option)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                if handle is not None and self._state.remove_handle(handle):
+                    handle.close()
+                handle = None
+                return self._state.register(_HTTPSyncStream(sock))
+            except _AbortError:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                raise
+            except OSError as exc:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                if self._state.is_aborted():
+                    raise _AbortError("http call aborted") from None
+                last_error = exc
+            finally:
+                if handle is not None and self._state.remove_handle(handle):
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
+        if self._state.is_aborted():
+            raise _AbortError("http call aborted")
+        if last_error is not None:
+            if isinstance(last_error, TimeoutError):
+                raise httpcore.ConnectTimeout(str(last_error)) from None
+            raise httpcore.ConnectError(str(last_error)) from None
+        raise httpcore.ConnectError("getaddrinfo returns an empty list")
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        stream = self._inner.connect_unix_socket(
+            path,
+            timeout=timeout,
+            socket_options=socket_options,
+        )
+        return self._state.register(stream)
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _wrap_client_transports(client: httpx.Client) -> _AbortState:
+    state = _AbortState()
+    transports: list[Any] = []
+    default_transport = getattr(client, "_transport", None)
+    if default_transport is not None:
+        transports.append(default_transport)
+    mounts = getattr(client, "_mounts", None)
+    if isinstance(mounts, dict):
+        transports.extend(mounts.values())
+    seen_pools: set[int] = set()
+    for transport in transports:
+        pool = getattr(transport, "_pool", None)
+        if pool is None or id(pool) in seen_pools:
+            continue
+        seen_pools.add(id(pool))
+        backend = getattr(pool, "_network_backend", None)
+        if backend is None or isinstance(backend, _AbortableBackend):
+            continue
+        pool._network_backend = _AbortableBackend(backend, state)
+    return state
+
+
 class HttpCall:
     def __init__(
         self,
@@ -89,6 +454,7 @@ class HttpCall:
         self._auth_kind = auth_kind
         self._redact = redact
         self._closed = False
+        self._abort_state = _wrap_client_transports(client)
 
     def auth_kind(self) -> AuthKind:
         return self._auth_kind
@@ -194,9 +560,12 @@ class HttpCall:
 
         ``httpx.Client.close()`` closes the pool but leaves the socket of an
         active stream open, so a server that accepts TCP and never sends
-        response headers keeps the request blocked. Closing the active
-        connection sockets first forces the stream to fail immediately.
+        response headers keeps the request blocked. The locked stream registry
+        closes every live stream, including one that finishes connecting right
+        as abort() runs, and the socket sweep below covers clients whose
+        transport pools were not wrapped. Repeated calls are idempotent.
         """
+        self._abort_state.abort()
         transport = getattr(self._client, "_transport", None)
         pool = getattr(transport, "_pool", None)
         for connection in list(getattr(pool, "connections", ()) or ()):
