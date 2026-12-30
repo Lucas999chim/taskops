@@ -1489,6 +1489,11 @@ export function RunDetailView({
                                   : "Contact the task editor or an administrator for technical details."
                               }
                             />
+                          ) : activeLogView === "output" && openAttempt?.status === "skipped" ? (
+                            <EmptyHint
+                              title="Node skipped"
+                              hint="This node was skipped. Open All logs to see the skip reason."
+                            />
                           ) : activeLogView === "output" && openAttempt?.status === "success" ? (
                             <EmptyHint
                               title="No printed output"

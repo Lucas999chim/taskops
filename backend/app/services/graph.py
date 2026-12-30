@@ -417,11 +417,11 @@ def reachable_node_ids(
     has not been decided yet exposes every outgoing edge. Other operators
     always expose every outgoing edge.
 
-    A ``short_circuit`` decision keeps its selected direct children. Edges it
-    excludes are soft-skipped: the excluded child is cancelled, and while the
-    skip propagates downstream, a node whose ``trigger_rule`` is ``all_done``
-    stays reachable so it still runs after the skip, matching Airflow trigger
-    rule semantics. Returns None when the graph cannot be read.
+    Every branch decision keeps only its selected edges. Excluded children are
+    soft-skipped: they settle as ``skipped`` and the skip propagates
+    downstream, while a node whose ``trigger_rule`` is ``all_done`` stays
+    reachable so it still runs after the skip, matching Airflow trigger rule
+    semantics. Returns None when the graph cannot be read.
     """
     if not isinstance(definition, dict):
         return None
@@ -494,7 +494,7 @@ def reachable_node_ids(
             decision, (list, tuple)
         ):
             chosen_nodes = {item for item in decision if isinstance(item, str)}
-        soft_skip = operator == SHORT_CIRCUIT_OPERATOR and chosen_nodes is not None
+        soft_skip = chosen_label is not None or chosen_nodes is not None
         for target, label in outgoing[name]:
             chosen = True
             if chosen_label is not None and label != chosen_label:
@@ -538,7 +538,7 @@ def skip_reason(
     decisions: Mapping[str, str | list[str] | tuple[str, ...]],
     node_id: str,
 ) -> str:
-    """Cause label for a node cancelled because a decision excluded it."""
+    """Cause label for a node skipped because a decision excluded it."""
     reachable = branch_only_reachable(definition, decisions)
     if reachable is not None and node_id in reachable:
         return "short_circuit"

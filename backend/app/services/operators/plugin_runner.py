@@ -43,6 +43,7 @@ from app.services.operators.log_text import (
     failed_message,
     refused,
     running_message,
+    skipped_message,
     started_message,
 )
 from app.services.operators.process_group import (
@@ -641,6 +642,8 @@ def _poke_sensor_once(
     if ran.status == "cancelled":
         append_log(ctx.log_path, cancelled_message(spec.operator_id), level="WARN")
         return ran
+    if ran.status == "skipped":
+        return ran
     if ran.status == "failed":
         if ran.message == "timeout":
             return _sensor_timeout(spec, ctx, soft_fail)
@@ -692,8 +695,8 @@ def _sensor_timeout(
     spec: PluginSpec, ctx: AttemptCtx, soft_fail: bool
 ) -> OperatorOutcome:
     if soft_fail:
-        append_log(ctx.log_path, cancelled_message(spec.operator_id), level="WARN")
-        return OperatorOutcome("cancelled", "timeout", retryable=False)
+        append_log(ctx.log_path, skipped_message("timeout; soft_fail"), level="INFO")
+        return OperatorOutcome("skipped", "timeout", retryable=False)
     append_log(
         ctx.log_path,
         failed_message(spec.operator_id, "timeout; deadline reached"),

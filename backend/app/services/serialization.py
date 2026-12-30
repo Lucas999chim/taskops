@@ -446,7 +446,13 @@ def run_list_payload(
     """
     payload = run_summary_payload(run, version=version, manual_marks=manual_marks)
     payload["dag_name"] = dag_name
-    for key in ("nodes_total", "nodes_succeeded", "nodes_failed", "nodes_running"):
+    for key in (
+        "nodes_total",
+        "nodes_succeeded",
+        "nodes_failed",
+        "nodes_running",
+        "nodes_skipped",
+    ):
         payload[key] = int(node_counts.get(key, 0)) if node_counts else 0
     return payload
 

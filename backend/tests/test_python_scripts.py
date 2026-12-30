@@ -250,7 +250,7 @@ def test_python_branch_single_string_selects_one_direct_child(
     assert statuses["gate"] == "success"
     assert statuses["left"] == "success"
     assert statuses["after"] == "success"
-    assert statuses["right"] == "cancelled"
+    assert statuses["right"] == "skipped"
     gate = _attempt(client, run_id, "gate")
     assert gate["selected_nodes"] == ["left"]
     assert (tmp_path / "left").exists()
@@ -267,9 +267,9 @@ def test_python_branch_empty_list_skips_every_child(
     assert client.get(f"/runs/{run_id}").json()["status"] == "success"
     statuses = _statuses(client, run_id)
     assert statuses["gate"] == "success"
-    assert statuses["left"] == "cancelled"
-    assert statuses["right"] == "cancelled"
-    assert statuses["after"] == "cancelled"
+    assert statuses["left"] == "skipped"
+    assert statuses["right"] == "skipped"
+    assert statuses["after"] == "skipped"
     assert not (tmp_path / "left").exists()
     assert not (tmp_path / "right").exists()
 
@@ -349,7 +349,7 @@ def test_python_branch_file_mode(
     assert poll_once() == run_id
     assert client.get(f"/runs/{run_id}").json()["status"] == "success"
     assert _statuses(client, run_id)["b"] == "success"
-    assert _statuses(client, run_id)["a"] == "cancelled"
+    assert _statuses(client, run_id)["a"] == "skipped"
     assert (tmp_path / "b").exists()
 
 

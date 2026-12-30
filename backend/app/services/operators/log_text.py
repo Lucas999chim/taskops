@@ -61,6 +61,11 @@ def cancelled_message(operator: str) -> str:
     return f"cancelled {operator}"
 
 
+def skipped_message(reason: str) -> str:
+    detail = " ".join(reason.split()) or "skipped by operator"
+    return f"skipped: {truncate_log_text(detail)}"
+
+
 def connection_wait_message(name: str, in_use: int, limit: int) -> str:
     return f'Connection "{name}" is busy ({in_use}/{limit}), waiting for a free slot…'
 

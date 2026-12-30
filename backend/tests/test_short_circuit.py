@@ -447,13 +447,13 @@ def test_xcom_false_skips_without_failing_or_alerting(
         "start": "success",
         "produce": "success",
         "gate": "success",
-        "child": "cancelled",
-        "grandchild": "cancelled",
+        "child": "skipped",
+        "grandchild": "skipped",
     }
     for skipped_id in ("child", "grandchild"):
         skipped = _attempt(body, skipped_id)
-        assert skipped["error_summary"] == "cancelled: short_circuit", skipped
-        assert "cancelled: short_circuit" in _messages(client, run_id, skipped["id"])
+        assert skipped["error_summary"] is None, skipped
+        assert "skipped: short_circuit" in _messages(client, run_id, skipped["id"])
     gate = _attempt(body, "gate")
     assert gate["selected_nodes"] == []
     assert gate["error_summary"] is None
@@ -520,7 +520,7 @@ def test_template_mode_uses_variables_inputs_and_macros(
     assert _statuses(body) == {
         "start": "success",
         "gate": "success",
-        "work": "cancelled",
+        "work": "skipped",
     }
     assert not marker.exists()
     gate = _attempt(body, "gate")
@@ -600,12 +600,12 @@ def test_all_done_runs_and_none_failed_join_after_short_circuit(
     assert _statuses(body) == {
         "start": "success",
         "gate": "success",
-        "work": "cancelled",
+        "work": "skipped",
         "other": "success",
         "join": "success",
         "direct_done": "success",
         "cleanup": "success",
-        "orphan": "cancelled",
+        "orphan": "skipped",
     }
     assert not work_marker.exists()
     assert not orphan_marker.exists()

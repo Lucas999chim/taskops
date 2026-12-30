@@ -10,7 +10,7 @@ The engine owns three things the operator must not reimplement:
 * ``first_started_at`` is written once. A wake never restarts the timeout.
 * ``sensor_state`` is bounded, round-tripped across wakes, and carries the
   engine's summary/round keys used for log throttling.
-* A ``soft_fail`` timeout lands on ``cancelled``; otherwise it lands on
+* A ``soft_fail`` timeout lands on ``skipped``; otherwise it lands on
   ``failed``.
 """
 
@@ -91,15 +91,15 @@ def timeout_target(
     config: Mapping[str, object] | None,
     sensor_state: Mapping[str, object] | None = None,
 ) -> AttemptStatus:
-    """A ``soft_fail`` timeout is a cancellation; everything else is failed.
+    """A ``soft_fail`` timeout skips the node; everything else fails.
 
     The operator's outcome is the source of truth, so a plugin that asks for
     soft_fail is honoured even when its node config has no such key.
     """
     if isinstance(sensor_state, Mapping) and sensor_state.get(ENGINE_SOFT_FAIL_KEY) is True:
-        return AttemptStatus.CANCELLED
+        return AttemptStatus.SKIPPED
     if isinstance(config, Mapping) and config.get("soft_fail") is True:
-        return AttemptStatus.CANCELLED
+        return AttemptStatus.SKIPPED
     return AttemptStatus.FAILED
 
 
@@ -449,12 +449,12 @@ def expire_due_timeouts(now: datetime | None = None, limit: int = 200) -> int:
             message = (
                 "wait timeout: deadline reached before the next wake"
                 if target is AttemptStatus.FAILED
-                else "wait timeout: soft_fail cancelled the wait"
+                else "wait timeout: soft_fail skipped the wait"
             )
             append_log(
                 attempt_log_file(run.dag_id, run.id, attempt.id),
                 message,
-                level="ERROR" if target is AttemptStatus.FAILED else "WARN",
+                level="ERROR" if target is AttemptStatus.FAILED else "INFO",
             )
             session.execute(
                 update(Attempt)
@@ -466,9 +466,14 @@ def expire_due_timeouts(now: datetime | None = None, limit: int = 200) -> int:
                 .values(
                     status=target,
                     reschedule_at=None,
+                    sensor_state=None,
                     failure_cause="timeout",
                     finished_at=moment,
-                    error_summary=bounded_error_summary(message),
+                    error_summary=(
+                        bounded_error_summary(message)
+                        if target is AttemptStatus.FAILED
+                        else None
+                    ),
                 )
             )
             session.execute(

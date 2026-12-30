@@ -1,25 +1,29 @@
 """Airflow-style per-node ``trigger_rule``.
 
 A node runs only after every direct upstream reaches a terminal state
-(``success``, ``failed`` or ``cancelled``). Three deterministic rules decide
-what happens next. They never race: execution reads the persisted states of
-the direct parents only, so two workers cannot disagree about the outcome.
+(``success``, ``failed``, ``cancelled`` or ``skipped``). Three deterministic
+rules decide what happens next. They never race: execution reads the persisted
+states of the direct parents only, so two workers cannot disagree about the
+outcome.
 
 ``all_success`` (the default and the behaviour of every stored snapshot
-without the field) runs only when every direct parent succeeded. Anything else
-cancels the node and propagates that cancellation downstream.
+without the field) runs only when every direct parent succeeded. A skipped
+parent without a failure or real cancellation skips the node and propagates
+that skip downstream; a failed or cancelled parent keeps the existing
+cancellation semantics.
 
 ``none_failed_min_one_success`` is the branch-join rule. It runs when no direct
-parent failed and at least one succeeded; cancelled parents are the branch
-paths that were not selected. If every parent was cancelled, or one failed,
-the node is cancelled.
+parent failed or was cancelled and at least one succeeded; skipped parents are
+the branch paths that were not selected. If every parent was skipped, the node
+is skipped. Any failed or cancelled parent cancels it.
 
 ``all_done`` runs once every direct parent is terminal, whatever the outcome.
-It is meant for cleanup and notification tails, including after a failure.
+It is meant for cleanup and notification tails, including after a failure or a
+skip.
 
 The run-level outcome keeps the existing engine semantics: any failed node
 leaves the run ``failed`` even when an ``all_done`` tail later succeeds, while
-a run whose only cancellations are unselected branch paths still succeeds.
+a run whose only non-success nodes are skipped paths still succeeds.
 """
 
 from __future__ import annotations
@@ -39,9 +43,9 @@ TriggerRule = Literal[
     "none_failed_min_one_success",
     "all_done",
 ]
-Decision = Literal["run", "cancel", "wait"]
+Decision = Literal["run", "skip", "cancel", "wait"]
 
-TERMINAL_STATUSES = frozenset({"success", "failed", "cancelled"})
+TERMINAL_STATUSES = frozenset({"success", "failed", "cancelled", "skipped"})
 
 
 def trigger_rule_of(node: object) -> str:
@@ -98,32 +102,59 @@ def evaluate(rule: str, statuses: Iterable[str]) -> Decision:
     if rule == "all_done":
         return "run"
     if rule == "none_failed_min_one_success":
-        if "failed" in values:
+        if "failed" in values or "cancelled" in values:
             return "cancel"
-        return "run" if "success" in values else "cancel"
+        if "success" in values:
+            return "run"
+        return "skip"
+    if "failed" in values or "cancelled" in values:
+        return "cancel"
+    if "skipped" in values:
+        return "skip"
     return "run" if all(status == "success" for status in values) else "cancel"
 
 
 def can_still_run(rule: str, statuses: Iterable[str]) -> bool:
     """Whether a rule can still be satisfied while some parents are live.
 
-    Used to cancel an already-doomed node without waiting for its remaining
-    parents. ``all_success`` is doomed by any terminal non-success parent and
-    ``none_failed_min_one_success`` by any failure. ``all_done`` always waits.
+    Used to settle an already-doomed node without waiting for its remaining
+    parents. ``all_done`` always waits. A terminal failed or cancelled parent
+    dooms both failure-sensitive rules, while a skipped parent only dooms
+    ``all_success``.
     """
     values = [status for status in statuses if status in TERMINAL_STATUSES]
     if rule == "all_done" or not values:
         return True
+    if "failed" in values or "cancelled" in values:
+        return False
     if rule == "none_failed_min_one_success":
-        return "failed" not in values
-    return all(status == "success" for status in values)
+        return True
+    return "skipped" not in values
 
 
 def cancelled_by_rule(rule: str, statuses: Iterable[str]) -> bool:
-    """True when the rule is already impossible, even if parents still run."""
-    if not can_still_run(rule, statuses):
+    """True when the rule must settle as cancelled.
+
+    A failed or cancelled direct parent cancels the node as soon as it is
+    terminal, even while other parents still run. With every parent terminal,
+    a pure skip propagation is reported by :func:`skipped_by_rule` instead.
+    """
+    if rule == "all_done":
+        return False
+    values = list(statuses)
+    terminal = [status for status in values if status in TERMINAL_STATUSES]
+    if any(status in {"failed", "cancelled"} for status in terminal):
         return True
+    if not terminal or len(terminal) != len(values):
+        return False
+    return evaluate(rule, values) == "cancel"
+
+
+def skipped_by_rule(rule: str, statuses: Iterable[str]) -> bool:
+    """True when every parent is terminal and the rule resolves to skipped."""
+    if rule == "all_done":
+        return False
     values = list(statuses)
     if not values or any(status not in TERMINAL_STATUSES for status in values):
         return False
-    return evaluate(rule, values) == "cancel"
+    return evaluate(rule, values) == "skip"

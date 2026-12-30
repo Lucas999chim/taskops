@@ -129,7 +129,7 @@ Adopt **node-level scheduling** behind a feature flag:
    lock is not used for node claims.
 7. A node failure isolates only its own downstream: an independent parallel branch keeps running,
    an `all_done` tail still runs, and the run ends `failed` once nothing executable is left. Only
-   queued nodes whose `trigger_rule` can no longer be satisfied are cancelled. Node retries are
+   queued nodes whose `trigger_rule` can no longer be satisfied are skipped or cancelled according to their parent statuses. Node retries are
    opt-in (`max_retries`, default 0) and do not apply to timeouts in Phase 1.
 8. A stale node lease marks that node failed (not automatically requeued), matching today's
    stale-run semantics. The run keeps its independent branches alive and then fails.
@@ -508,8 +508,10 @@ no new mutable state to migrate or reconcile.
 queued ──claim──> running ──success──> success
    │                 │
    │                 ├──failed──> failed (operator_failed | timeout | stale_lease)
+   │                 ├──skipped──> skipped (TaskSkipException | soft_fail timeout)
    │                 └──cancelled──> cancelled (cancel_requested)
-   ├──run cancel / branch prune / unsatisfied rule──> cancelled
+   ├──branch prune / skipped trigger rule──> skipped
+   ├──run cancel / failed-parent rule──> cancelled
    └──stale lease──> failed (cause=stale_lease)
 ```
 
@@ -518,7 +520,7 @@ Rules:
 - `queued → running` is a lease-guarded compare-and-set; exactly one worker wins.
 - `running → success|failed|cancelled` is also lease-guarded. A worker that lost its lease must
   not write a terminal status.
-- `queued → cancelled` covers run cancel, an unsatisfied trigger rule, and nodes on an unchosen branch edge.
+- `queued → skipped` covers branch-excluded nodes and trigger-rule skip propagation; `queued → cancelled` covers run cancel and unsatisfied rules caused by a failed or cancelled parent.
 - There is no `running → queued` automatic transition for failure or staleness. A stale node is
   failed; Clear creates a new attempt generation if the operator is retried. The one exception
   is the explicit busy-seat release in §7.6, which returns an unstarted claim to `queued`
@@ -694,7 +696,7 @@ Every terminal node transition, and a completion sweep on each poll, calls
      `cause=no_ready_nodes` (stall guard). The age check prevents a just-activated run from
      being failed before its first node is claimed;
    - otherwise return and wait for more nodes.
-5. Cancel unreachable queued attempts (`queued → cancelled`), leave running attempts alone.
+5. Settle unreachable queued attempts: branch exclusions and skipped rules become `skipped`, failed/cancelled propagation becomes `cancelled`; leave running attempts alone.
 6. Compare-and-set the run status (`UPDATE runs ... WHERE id=:id AND status='running'`); if
    `rowcount=0`, another finalizer won and this call is a no-op.
 7. Move the `node_id IS NULL` placeholder attempt to the run's terminal status (or mark it
@@ -823,14 +825,16 @@ timeout, or exhausted retries):
    `failure_cause='timeout'`.
 2. Queued current attempts that are downstream of the failure and whose `trigger_rule` can no
    longer be satisfied are marked `cancelled` (`all_success` after a failure,
-   `none_failed_min_one_success` after a failure). `all_done` nodes are never pruned.
+   `none_failed_min_one_success` after a failure). `all_done` nodes are never pruned;
+   pure skip propagation (skipped parents without a failure) marks nodes `skipped`.
 3. Every other queued or running node keeps its lease. A running sibling on an independent branch
    finishes normally, and its downstream still runs.
 4. The run becomes `failed` with the existing audit detail (`cause`, `node_id`) once no executable
    attempt is left. The first failure supplies the terminal cause.
 5. The `node_id IS NULL` placeholder attempt is terminalized with the run.
 
-The failed node remains `failed`; skipped downstream nodes end `cancelled`, not `failed`. A user
+The failed node remains `failed`; downstream nodes cancelled by the failed parent end
+`cancelled`, not `failed`, while deliberately skipped nodes end `skipped`. A user
 cancel is unchanged: it cancels every active and queued node of the run (§5.3).
 
 ### 5.2 Timeout
@@ -1412,7 +1416,7 @@ must not add a SQLite path.
 | Lost lease | A worker that lost its lease cannot write success; its result is discarded |
 | Failure isolation | One node fails while an independent sibling runs; the sibling finishes, downstream of the failure is cancelled, run `failed` |
 | Retry | `max_retries=2` gives two retries then failure isolation; deterministic errors and timeouts do not retry |
-| Branch | Only the selected edge runs; the other branch is cancelled; decisions persist across workers |
+| Branch | Only the selected edge runs; the other branch is skipped; decisions persist across workers |
 | XCom | Upstream on worker A, downstream on worker B reads the value |
 | Connection gate | Two nodes of one run use the same connection up to `max_concurrency`; no run-level uniqueness error |
 | Migration | PostgreSQL fixture upgrades in place; old run executes sequentially; second `init_db` is a no-op |

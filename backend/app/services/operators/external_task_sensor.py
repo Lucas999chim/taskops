@@ -48,6 +48,7 @@ from app.services.operators.log_text import (
     failed_message,
     refused,
     running_message,
+    skipped_message,
     started_message,
     truncate_log_text,
 )
@@ -452,8 +453,8 @@ def _blocking_poll(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
 
 def _timeout(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
     if spec.soft_fail:
-        append_log(ctx.log_path, cancelled_message(OPERATOR), level="WARN")
-        return OperatorOutcome("cancelled", "timeout", retryable=False)
+        append_log(ctx.log_path, skipped_message("timeout; soft_fail"), level="INFO")
+        return OperatorOutcome("skipped", "timeout", retryable=False)
     append_log(ctx.log_path, exited_message(OPERATOR, 1, "timeout"), level="ERROR")
     return OperatorOutcome("failed", "timeout", retryable=False)
 

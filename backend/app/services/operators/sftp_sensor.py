@@ -28,6 +28,7 @@ from app.services.operators.log_text import (
     exited_message,
     refused,
     running_message,
+    skipped_message,
     started_message,
     truncate_log_text,
 )
@@ -281,8 +282,8 @@ def _blocking_poll(
         )
     except _Timeout:
         if controls.soft_fail:
-            append_log(ctx.log_path, cancelled_message(_OPERATOR), level="WARN")
-            return OperatorOutcome("cancelled", "timeout")
+            append_log(ctx.log_path, skipped_message("timeout; soft_fail"), level="INFO")
+            return OperatorOutcome("skipped", "timeout", retryable=False)
         append_log(ctx.log_path, exited_message(_OPERATOR, 1, "timeout"), level="ERROR")
         return OperatorOutcome("failed", "timeout")
     except _Cancelled:

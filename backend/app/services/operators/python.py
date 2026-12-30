@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log, logged_streams
+from app.services.logs import append_log, logged_streams, using_masker
 from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
 from app.services.operators.log_text import (
@@ -61,6 +61,11 @@ from app.services.operators.python_script import (
     script_args,
     with_context_env,
 )
+from app.services.operators.python_skip import (
+    ChildSignal,
+    read_child_signal,
+    skip_outcome,
+)
 from app.services.operators.types import OperatorOutcome
 from app.services.python_sdk.broker import ConnectionBroker, taskops_sdk_root
 from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
@@ -71,13 +76,27 @@ from app.services.xcom import placeholder_spans
 # ignores PYTHONPATH, so the bootstrap adds the SDK directory explicitly and
 # publishes only the broker file descriptor number in the child environment.
 _BOOTSTRAP = """\
-def _bootstrap():
+def _taskops_report_skip(fd, message):
+    import os
+    text = str(message or "").strip()
+    if text:
+        text = text.splitlines()[0].strip()
+    if not text:
+        text = "skipped by operator"
+    try:
+        os.write(fd, b"S" + text.encode("utf-8", "replace")[:4000])
+    except OSError:
+        pass
+
+
+def _taskops_main():
     import errno, os, sys
     flag = int(sys.argv[1])
     broker_fd = sys.argv[2]
     os.environ["TASKOPS_BROKER_FD"] = broker_fd
     sys.path.insert(0, sys.argv[3])
     sys.argv = ["-"]
+    from taskops import TaskSkipException
     shown = sys.excepthook
     def hook(kind, value, traceback):
         if issubclass(kind, MemoryError) or (
@@ -90,9 +109,16 @@ def _bootstrap():
                 pass
         shown(kind, value, traceback)
     sys.excepthook = hook
-    del globals()["_bootstrap"]
-    return compile(sys.stdin.buffer.read(), "<stdin>", "exec")
-exec(_bootstrap())
+    source = sys.stdin.buffer.read()
+    code = compile(source, "<stdin>", "exec")
+    try:
+        exec(code, {"__name__": "__main__"})
+    except TaskSkipException as skip:
+        _taskops_report_skip(flag, skip)
+    return 0
+
+
+raise SystemExit(_taskops_main())
 """
 
 
@@ -139,6 +165,7 @@ def run_python(
         local_variables=local_variables,
     )
     broker.start()
+    signal = ChildSignal("none")
     try:
         with logged_streams(
             log_path,
@@ -179,22 +206,18 @@ def run_python(
             cancel.bind_process_group(process.pid)
             _feed(process, source.encode("utf-8"))
             end = wait_process_group(process, cancel, budget)
-        if isinstance(end, Exited) and end.code != 0 and _flagged(flag_read):
-            end = Stopped.LIMIT
+            signal = read_child_signal(flag_read)
     finally:
         os.close(flag_read)
         broker.close()
+    if signal.kind == "skipped":
+        with using_masker(broker.masker):
+            return skip_outcome(log_path, signal.message)
+    if isinstance(end, Exited) and end.code != 0 and signal.kind == "limit":
+        end = Stopped.LIMIT
     return outcome_from_exit(
         log_path, end, operator=operator, detail="inline interpreter", announce=announce
     )
-
-
-def _flagged(flag_read: int) -> bool:
-    os.set_blocking(flag_read, False)
-    try:
-        return os.read(flag_read, 1) != b""
-    except BlockingIOError:
-        return False
 
 
 def _feed(process: subprocess.Popen[bytes], payload: bytes) -> None:

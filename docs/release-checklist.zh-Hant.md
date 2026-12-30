@@ -259,7 +259,7 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 | 5 | `sql_execute` 對測試 DataSource 用合法 SQL；再用故意錯誤 SQL 或壞連接 | 合法：成功；錯誤：失敗；日誌與 API 響應都無明文密碼 |
 | 6 | 上游 bash exit 1，下游 bash | 下游唔會跑成成功；Run failed |
 | 7 | 跑 `/operator-guide` 入面其餘算子嘅例子（`python`、`python_branch`、`sql_check`、`sql_branch`、`branch`、`timedelta`、`http`、`sftp`、`sftp_sensor`、`send_email`、`empty`） | 每個都符合 `/operator-guide` 記載；調色板與指南唔缺任何內建算子 |
-| 8 | Reschedule sensors（`sql_sensor`、`external_task_sensor`、`python_sensor`、`http_sensor`）：跑一個首次 poke 未就緒、之後 poke 成功嘅 sensor | 未就緒嘅 poke 將 Attempt 泊成 `rescheduled`（釋放 lease 與 slot，Run 保持 `running`）；之後一次 poll 喚醒，下一個 poke 成功；`soft_fail` timeout 終結為 `cancelled`，否則 `failed`；由 secret 推導嘅 wake 時間日誌顯示 `***` |
+| 8 | Reschedule sensors（`sql_sensor`、`external_task_sensor`、`python_sensor`、`http_sensor`）：跑一個首次 poke 未就緒、之後 poke 成功嘅 sensor | 未就緒嘅 poke 將 Attempt 泊成 `rescheduled`（釋放 lease 與 slot，Run 保持 `running`）；之後一次 poll 喚醒，下一個 poke 成功；`soft_fail` timeout 終結為 `skipped`，否則 `failed`；由 secret 推導嘅 wake 時間日誌顯示 `***` |
 | 9 | 取消長跑 `bash` 或 `sql_execute` | 見 UC-17；響應已係 `cancelled`，worker best-effort 停進程組或打斷 SQL |
 | 10 | `GET` DataSource / Host / HTTP / SMTP 連接列表或詳情 | 唔返回明文密碼、私鑰或 token 欄位 |
 | 11 | Clear 後重跑某節點 | 舊 Attempt 只讀不變；新 Attempt 執行並寫新日誌 |

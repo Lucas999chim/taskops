@@ -65,7 +65,7 @@ _STATUSES = (
     "skipped",
 )
 _NODE_STATUSES = frozenset(
-    {"queued", "running", "rescheduled", "success", "failed", "cancelled"}
+    {"queued", "running", "rescheduled", "success", "failed", "cancelled", "skipped"}
 )
 _TRIGGERS = ("scheduled", "manual")
 
@@ -501,7 +501,7 @@ def _payload(row, *, include_technical_details: bool = True) -> dict:
         int(row["dag_id"]), int(row["run_id"]), int(row["attempt_id"])
     )
     status = str(row["status"])
-    terminal = status in {"success", "failed", "cancelled"}
+    terminal = status in {"success", "failed", "cancelled", "skipped"}
     started_at = log_timestamp(row["started_at"]) if row["started_at"] else None
     finished_at = log_timestamp(row["finished_at"]) if row["finished_at"] else None
     error_summary = row["error_summary"]
@@ -529,7 +529,7 @@ def _payload(row, *, include_technical_details: bool = True) -> dict:
             finished_at = finished_at or log_finished
     if started_at is None and status != "queued":
         started_at = _iso(row["created_at"])
-    if status not in {"success", "failed", "cancelled"}:
+    if status not in {"success", "failed", "cancelled", "skipped"}:
         finished_at = None
     if include_technical_details:
         if status not in {"failed", "cancelled"}:

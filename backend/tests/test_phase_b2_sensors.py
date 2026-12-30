@@ -489,10 +489,10 @@ def test_external_task_sensor_timeout_honours_soft_fail(client, node_mode):
     # success, exactly like the Wait soft_fail contract.
     assert body["status"] == "success"
     watch = _attempt(body, "watch")
-    assert watch["status"] == "cancelled"
+    assert watch["status"] == "skipped"
     assert watch["failure_cause"] == "timeout"
     messages = _messages(client, run_id, watch["id"])
-    assert any("soft_fail cancelled the wait" in line for line in messages)
+    assert any("soft_fail skipped the wait" in line for line in messages)
 
 
 def test_external_task_sensor_cancel_clears_a_parked_wait(client, node_mode):
@@ -849,7 +849,7 @@ def test_blocking_timeouts_are_not_retryable(tmp_path):
         success_condition="truthy",
     )
     soft = sql_timeout(ctx, soft_spec)
-    assert soft.status == "cancelled"
+    assert soft.status == "skipped"
     assert soft.retryable is False
 
     external_spec = ExternalSpec(

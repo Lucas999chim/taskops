@@ -6,9 +6,9 @@ Two levels are available on a finished formal run:
     Only the selected node is recorded as succeeded. Its newest attempt is
     frozen as succeeded with the marking actor and time, older retry rows for
     that node become read-only, and the run is re-evaluated: it becomes
-    ``succeeded`` only when every node in the snapshot now reports success.
-    Downstream nodes are never queued or dispatched; an operator who wants them
-    to run uses Clear on those nodes.
+    ``succeeded`` when every node in the snapshot now reports success or was
+    skipped. Downstream nodes are never queued or dispatched; an operator who
+    wants them to run uses Clear on those nodes.
 
 ``Mark Run Success``
     Only the run row is recorded as succeeded, with the marking actor and
@@ -357,8 +357,9 @@ def _sync_placeholder_success(session: Session, run: Run) -> list[int]:
 
 
 def _all_nodes_succeeded(nodes: set[str], statuses: dict[str, str]) -> bool:
+    """True when every snapshot node is succeeded or deliberately skipped."""
     return bool(nodes) and all(
-        statuses.get(name) == "success" for name in nodes
+        statuses.get(name) in {"success", "skipped"} for name in nodes
     )
 
 

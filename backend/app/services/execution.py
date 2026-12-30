@@ -37,7 +37,7 @@ from typing import Never
 
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptStatus
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
@@ -373,6 +373,24 @@ def _execute(run_id: int, *, worker_process: bool = False) -> str:
                             if dry_run and outcome.message:
                                 failed["reason"] = outcome.message
                         continue
+                    if outcome.status == "skipped":
+                        if not _move(
+                            item.id,
+                            AttemptStatus.SKIPPED,
+                            failure_cause=(
+                                "timeout" if outcome.message == "timeout" else None
+                            ),
+                        ):
+                            released = _unowned_status(
+                                run_id, owner, later, node_id=item.node_id, when="during"
+                            )
+                            if released is not None:
+                                return released
+                            _cancel_ids(later)
+                            return RunStatus.CANCELLED.value
+                        scan.statuses[item.node_id] = "skipped"
+                        logger.info("run %s skipped node %s", run_id, item.node_id)
+                        continue
                     if not _move(item.id, RunStatus.SUCCESS):
                         released = _unowned_status(
                             run_id, owner, later, node_id=item.node_id, when="during"
@@ -432,11 +450,12 @@ def _pick(
     live = reachable_node_ids(definition, decisions)
     for item in list(scan.pending):
         if live is not None and item.node_id not in live:
-            _cancel_trigger_node(
+            _settle_trigger_node(
                 scan,
                 item,
                 dag_id=dag_id,
                 run_id=run_id,
+                target=AttemptStatus.SKIPPED,
                 reason=skip_reason(definition, decisions, item.node_id),
             )
             continue
@@ -448,17 +467,39 @@ def _pick(
         ]
         rule = trigger_rule_of(nodes[item.node_id])
         if cancelled_by_rule(rule, statuses):
-            _cancel_trigger_node(
+            _settle_trigger_node(
                 scan,
                 item,
                 dag_id=dag_id,
                 run_id=run_id,
+                target=AttemptStatus.CANCELLED,
                 reason=f"trigger rule {rule} is not satisfied",
             )
             continue
         if not parent_ids <= scan.finished:
             continue
-        if evaluate(rule, statuses) != "run":
+        decision = evaluate(rule, statuses)
+        if decision == "cancel":
+            _settle_trigger_node(
+                scan,
+                item,
+                dag_id=dag_id,
+                run_id=run_id,
+                target=AttemptStatus.CANCELLED,
+                reason=f"trigger rule {rule} is not satisfied",
+            )
+            continue
+        if decision == "skip":
+            _settle_trigger_node(
+                scan,
+                item,
+                dag_id=dag_id,
+                run_id=run_id,
+                target=AttemptStatus.SKIPPED,
+                reason=f"trigger rule {rule} is not satisfied",
+            )
+            continue
+        if decision != "run":
             continue
         targets = targets_for(nodes[item.node_id], dry_run=dry_run)
         if not targets:
@@ -488,29 +529,31 @@ def _pick(
     return None
 
 
-def _cancel_trigger_node(
+def _settle_trigger_node(
     scan: _Scan,
     item: _NodeAttempt,
     *,
     dag_id: int,
     run_id: int,
+    target: AttemptStatus,
     reason: str,
 ) -> None:
-    """Settle one node as cancelled without executing it, and keep walking.
+    """Settle one node as skipped or cancelled without executing it.
 
-    A cancelled node is terminal for its children, so the next ``_pick`` pass
+    The settled node is terminal for its children, so the next ``_pick`` pass
     decides them by their own trigger rule. That propagates a branch skip or an
     unsatisfied rule through the graph without ever waiting for a timeout.
     """
+    label = "skipped" if target is AttemptStatus.SKIPPED else "cancelled"
     append_log(
         attempt_log_file(dag_id, run_id, item.id),
-        f"cancelled: {reason}",
+        f"{label}: {reason}",
         level="INFO",
     )
-    _move(item.id, RunStatus.CANCELLED)
+    _move(item.id, target)
     scan.pending.remove(item)
     scan.finished.add(item.node_id)
-    scan.statuses[item.node_id] = "cancelled"
+    scan.statuses[item.node_id] = target.value
 
 
 def _queue_retry(
@@ -883,46 +926,53 @@ def _materialize(
 
 def _move(
     attempt_id: int,
-    target: RunStatus,
+    target: RunStatus | AttemptStatus,
     *,
     error_summary: str | None = None,
+    failure_cause: str | None = None,
 ) -> bool:
+    target_value = status_value(target)
     with get_session_factory()() as session:
         attempt = session.get(Attempt, attempt_id)
         if attempt is None or attempt.read_only:
             return False
         now = datetime.now(timezone.utc)
-        if status_value(attempt.status) == status_value(target):
+        if status_value(attempt.status) == target_value:
             changed = False
-            if target is RunStatus.RUNNING:
+            if target_value == "running":
                 if attempt.first_started_at is None:
                     attempt.first_started_at = now
                     changed = True
                 if attempt.started_at is None:
                     attempt.started_at = now
                     changed = True
-            elif target in (RunStatus.FAILED, RunStatus.CANCELLED):
+            elif target_value in {"failed", "cancelled"}:
                 if attempt.finished_at is None:
                     attempt.finished_at = now
                     changed = True
                 if attempt.error_summary is None:
                     attempt.error_summary = _move_error_summary(
-                        session, attempt, target, error_summary
+                        session, attempt, target_value, error_summary
                     )
                     changed = True
+            elif target_value in {"success", "skipped"} and attempt.finished_at is None:
+                attempt.finished_at = now
+                changed = True
             if changed:
                 session.commit()
             return True
         try:
             moved = set_attempt_status(session, attempt, target)
-            if target is RunStatus.RUNNING and moved.first_started_at is None:
+            if target_value == "running" and moved.first_started_at is None:
                 moved.first_started_at = now
-            if target in (RunStatus.FAILED, RunStatus.CANCELLED):
+            if failure_cause is not None:
+                moved.failure_cause = failure_cause
+            if target_value in {"failed", "cancelled"}:
                 if moved.error_summary is None:
                     moved.error_summary = _move_error_summary(
-                        session, moved, target, error_summary
+                        session, moved, target_value, error_summary
                     )
-            elif target is RunStatus.SUCCESS:
+            elif target_value in {"success", "skipped"}:
                 moved.error_summary = None
         except InvalidTransition:
             session.rollback()
@@ -934,12 +984,12 @@ def _move(
 def _move_error_summary(
     session,
     attempt: Attempt,
-    target: RunStatus,
+    target_value: str,
     reason: str | None,
 ) -> str | None:
     """Persist one failure line without making the read path open the log."""
     fallback = reason or (
-        "operator_failed" if target is RunStatus.FAILED else "cancelled"
+        "operator_failed" if target_value == "failed" else "cancelled"
     )
     run = session.get(Run, attempt.run_id)
     if run is None:

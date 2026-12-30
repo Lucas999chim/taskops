@@ -62,6 +62,7 @@ from app.services.operators.log_text import (
     exited_message,
     failed_message,
     running_message,
+    skipped_message,
     started_message,
 )
 from app.services.operators.timedelta import (
@@ -87,7 +88,11 @@ from app.services.reschedule import (
 )
 from app.services.run_inputs import open_scope
 from app.services.timeouts import effective_timeout
-from app.services.trigger_rules import cancelled_by_rule, trigger_rule_of
+from app.services.trigger_rules import (
+    cancelled_by_rule,
+    skipped_by_rule,
+    trigger_rule_of,
+)
 from app.services.xcom import XcomError, render_templates, xcom_line
 from app.services.xcom_store import load_run_xcom
 
@@ -262,14 +267,20 @@ def _evaluate_control(attempt_id: int) -> bool:
             values: dict[str, object] = {
                 "status": target,
                 "selected_edge": selected_edge,
-                "failure_cause": None if target is AttemptStatus.SUCCESS else "operator_failed",
+                "failure_cause": (
+                    None
+                    if target in (AttemptStatus.SUCCESS, AttemptStatus.SKIPPED)
+                    else "operator_failed"
+                ),
                 "started_at": func.coalesce(
                     Attempt.started_at, first_started_at or now
                 ),
                 "finished_at": now,
                 **extra,
             }
-            if target is AttemptStatus.SUCCESS:
+            if target is AttemptStatus.SKIPPED:
+                values["sensor_state"] = None
+            if target in (AttemptStatus.SUCCESS, AttemptStatus.SKIPPED):
                 values["error_summary"] = None
             else:
                 values["error_summary"] = attempt_error_summary(
@@ -450,7 +461,9 @@ def _evaluate_wait(
         remaining = remaining_timeout(started, timeout_seconds, now=now)
         if remaining is not None and remaining <= 0:
             target = timeout_target(config, attempt.sensor_state)
-            if target is AttemptStatus.CANCELLED:
+            if target is AttemptStatus.SKIPPED:
+                append_log(log_path, skipped_message("timeout; soft_fail"), level="INFO")
+            elif target is AttemptStatus.CANCELLED:
                 append_log(log_path, cancelled_message(WAIT_OPERATOR), level="WARN")
             else:
                 append_log(
@@ -541,7 +554,9 @@ def _evaluate_external_sensor(
         remaining = remaining_timeout(started, timeout_seconds, now=now)
         if remaining is not None and remaining <= 0:
             target = timeout_target(config, attempt.sensor_state)
-            if target is AttemptStatus.CANCELLED:
+            if target is AttemptStatus.SKIPPED:
+                append_log(log_path, skipped_message("timeout; soft_fail"), level="INFO")
+            elif target is AttemptStatus.CANCELLED:
                 append_log(log_path, cancelled_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="WARN")
             else:
                 append_log(
@@ -690,7 +705,9 @@ def _evaluate_trigger_task(
         remaining = remaining_timeout(started, timeout_seconds, now=now)
         if remaining is not None and remaining <= 0:
             target_status = timeout_target(config, attempt.sensor_state)
-            if target_status is AttemptStatus.CANCELLED:
+            if target_status is AttemptStatus.SKIPPED:
+                append_log(log_path, skipped_message("timeout; soft_fail"), level="INFO")
+            elif target_status is AttemptStatus.CANCELLED:
                 append_log(log_path, cancelled_message(TRIGGER_TASK_OPERATOR), level="WARN")
             else:
                 append_log(
@@ -975,12 +992,13 @@ def _store_control_xcom(
 def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
     """Settle queued attempts that branch decisions or trigger rules exclude.
 
-    A node is cancelled when a branch decision makes it unreachable, or when
-    its ``trigger_rule`` can no longer be satisfied (for example an
-    ``all_success`` join with a cancelled branch parent). Cancellation is
-    repeated until stable so a cancelled parent can doom its own downstream
-    nodes in the same pass instead of waiting for the 300 s stall guard.
-    ``all_done`` nodes are never pruned: they still run after a failure.
+    A node is skipped when a branch decision makes it unreachable (along with
+    any downstream node whose rule propagates the skip), and cancelled when a
+    failed or cancelled parent makes its ``trigger_rule`` impossible.
+    Settlement repeats until stable so a skipped parent can settle its own
+    downstream nodes in the same pass instead of waiting for the 300 s stall
+    guard. ``all_done`` nodes are never pruned: they still run after a skip or
+    failure.
     """
     decisions = facade("_decisions")(session, run.id, definition)
     reachable = reachable_node_ids(definition, decisions)
@@ -995,7 +1013,9 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
         for node_id, attempt in current.items():
             if as_attempt_status(attempt.status) is not AttemptStatus.QUEUED:
                 continue
+            target = AttemptStatus.CANCELLED
             if node_id not in reachable:
+                target = AttemptStatus.SKIPPED
                 reason = (
                     "short_circuit"
                     if branch_reachable is not None and node_id in branch_reachable
@@ -1009,13 +1029,23 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
                     if parent in current
                 ]
                 rule = trigger_rule_of(nodes.get(node_id, {}))
-                reason = (
-                    f"trigger rule {rule} is not satisfied"
-                    if cancelled_by_rule(rule, statuses)
-                    else None
-                )
+                if cancelled_by_rule(rule, statuses):
+                    reason = f"trigger rule {rule} is not satisfied"
+                elif skipped_by_rule(rule, statuses):
+                    target = AttemptStatus.SKIPPED
+                    reason = f"trigger rule {rule} is not satisfied"
+                else:
+                    reason = None
             if reason is None:
                 continue
+            label = "skipped" if target is AttemptStatus.SKIPPED else "cancelled"
+            values: dict[str, object] = {
+                "status": target,
+                "finished_at": datetime.now(timezone.utc),
+                "error_summary": None,
+            }
+            if target is AttemptStatus.CANCELLED:
+                values["error_summary"] = bounded_error_summary(f"cancelled: {reason}")
             result = session.execute(
                 update(Attempt)
                 .where(
@@ -1023,16 +1053,12 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
                     Attempt.read_only.is_(False),
                     Attempt.status == AttemptStatus.QUEUED,
                 )
-                .values(
-                    status=AttemptStatus.CANCELLED,
-                    finished_at=datetime.now(timezone.utc),
-                    error_summary=bounded_error_summary(f"cancelled: {reason}"),
-                )
+                .values(**values)
             )
             if result.rowcount == 1:
                 append_log(
                     attempt_log_file(run.dag_id, run.id, attempt.id),
-                    f"cancelled: {reason}",
+                    f"{label}: {reason}",
                     level="INFO",
                 )
                 changed = True
@@ -1041,7 +1067,7 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
 
 
 def _prune_after_python_branch(run_id: int, definition: object) -> None:
-    """Cancel queued work excluded by a just-finished Python Branch."""
+    """Settle queued work excluded by a just-finished Python Branch."""
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
         if run is None:

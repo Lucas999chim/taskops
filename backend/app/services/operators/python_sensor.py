@@ -29,6 +29,7 @@ from app.services.operators.log_text import (
     exited_message,
     failed_message,
     refused,
+    skipped_message,
     started_message,
     truncate_log_text,
 )
@@ -224,6 +225,8 @@ def _poke_once(
     if ran.status == "cancelled":
         append_log(ctx.log_path, cancelled_message(OPERATOR), level="WARN")
         return ran
+    if ran.status == "skipped":
+        return ran
     if ran.status == "failed":
         if ran.message == "timeout":
             return _timeout(ctx, spec)
@@ -319,8 +322,8 @@ def _success(ctx: AttemptCtx, marker: dict) -> OperatorOutcome:
 
 def _timeout(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
     if spec.soft_fail:
-        append_log(ctx.log_path, cancelled_message(OPERATOR), level="WARN")
-        return OperatorOutcome("cancelled", "timeout", retryable=False)
+        append_log(ctx.log_path, skipped_message("timeout; soft_fail"), level="INFO")
+        return OperatorOutcome("skipped", "timeout", retryable=False)
     append_log(
         ctx.log_path,
         failed_message(OPERATOR, "timeout; deadline reached"),

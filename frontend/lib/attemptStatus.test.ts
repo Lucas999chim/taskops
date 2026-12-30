@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   attemptForNode,
+  attemptStatusColor,
+  canvasTone,
+  canvasToneLabel,
   failureCauseLabel,
   isControlAttempt,
   retryLabel,
+  snapshotNodeBorder,
   triggerChildRunId,
   type AttemptRef,
 } from "./attemptStatus";
@@ -68,5 +72,18 @@ describe("triggerChildRunId", () => {
     expect(triggerChildRunId(attempt({ sensor_state: { child_run_id: "x" } }))).toBeNull();
     expect(triggerChildRunId(attempt({ sensor_state: null }))).toBeNull();
     expect(triggerChildRunId(null)).toBeNull();
+  });
+});
+
+describe("skipped status helpers", () => {
+  it("gives skipped its own tone, label, and neutral border color", () => {
+    expect(canvasTone("skipped", false)).toBe("skipped");
+    expect(canvasTone("skipped", true)).toBe("skipped");
+    expect(canvasToneLabel("skipped")).toBe("Skipped");
+    expect(attemptStatusColor("skipped")).toBe("#64748B");
+    expect(snapshotNodeBorder("skipped")).toEqual({ color: "#64748b", dashed: false });
+    expect(snapshotNodeBorder("skipped").color).not.toBe(snapshotNodeBorder("cancelled").color);
+    expect(snapshotNodeBorder("skipped").color).not.toBe(snapshotNodeBorder("failed").color);
+    expect(snapshotNodeBorder("skipped").color).not.toBe(snapshotNodeBorder("success").color);
   });
 });

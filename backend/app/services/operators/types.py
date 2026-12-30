@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
-OperatorStatus = Literal["success", "failed", "cancelled", "reschedule"]
+OperatorStatus = Literal["success", "failed", "cancelled", "reschedule", "skipped"]
 
 
 @dataclass(frozen=True)
@@ -28,5 +28,5 @@ class OperatorOutcome:
     sensor_state: dict = field(default_factory=dict)
     # One short human line for the attempt log, shown only when it changes.
     summary: str | None = None
-    # Timeout handling for a rescheduled operator: true lands on cancelled.
+    # Timeout handling for a rescheduled operator: true lands on skipped.
     soft_fail: bool = False

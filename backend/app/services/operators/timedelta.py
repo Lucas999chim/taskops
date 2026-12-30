@@ -204,8 +204,8 @@ def run_timedelta(
             return OperatorOutcome("cancelled", "cancelled")
         if timeout_seconds is not None and time.monotonic() - started >= timeout_seconds:
             if config.get("soft_fail") is True:
-                append_log(log_path, cancelled_message(OPERATOR), level="WARN")
-                return OperatorOutcome("cancelled", "timeout")
+                append_log(log_path, skipped_message("timeout; soft_fail"), level="INFO")
+                return OperatorOutcome("skipped", "timeout", retryable=False)
             append_log(
                 log_path,
                 failed_message(OPERATOR, "timeout; process group killed"),

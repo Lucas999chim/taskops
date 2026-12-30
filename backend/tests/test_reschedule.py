@@ -299,7 +299,7 @@ def test_wait_timeout_counts_from_first_start(client, node_mode):
     assert _attempt(client, run_id, "later")["status"] == "cancelled"
 
 
-def test_wait_soft_fail_timeout_is_cancelled(client, node_mode):
+def test_wait_soft_fail_timeout_is_skipped(client, node_mode):
     dag_id = _version(
         client,
         "b1-wait-soft-fail",
@@ -325,13 +325,13 @@ def test_wait_soft_fail_timeout_is_cancelled(client, node_mode):
         if body["status"] != "running":
             break
         time.sleep(0.1)
-    # soft_fail skips the node; the default all_success tail is cancelled too,
+    # soft_fail skips the node; the default all_success tail is skipped too,
     # and the reachable graph has no work left, so the run is a normal success.
     assert body["status"] == "success", body
     wait = _attempt(client, run_id, "wait")
-    assert wait["status"] == "cancelled"
+    assert wait["status"] == "skipped"
     assert wait["failure_cause"] == "timeout"
-    assert _attempt(client, run_id, "later")["status"] == "cancelled"
+    assert _attempt(client, run_id, "later")["status"] == "skipped"
 
 
 def test_stall_guard_exempts_a_future_reschedule(client, node_mode):

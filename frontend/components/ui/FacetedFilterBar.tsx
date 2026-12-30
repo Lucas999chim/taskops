@@ -709,6 +709,7 @@ export const STATUS_DOT: Record<string, string> = {
   success: "var(--tone-success-dot)",
   failed: "var(--tone-failed-dot)",
   cancelled: "var(--tone-cancelled-dot)",
+  skipped: "var(--tone-skipped-dot)",
   scheduled: "var(--tone-running-dot)",
   manual: "var(--tone-queued-dot)",
   ok: "var(--tone-success-dot)",

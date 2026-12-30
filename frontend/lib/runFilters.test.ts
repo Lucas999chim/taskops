@@ -231,8 +231,8 @@ describe("activeRunFilterCount custom range", () => {
 });
 
 describe("NODE_STATUS_OPTIONS", () => {
-  it("does not offer skipped, which attempts never store", () => {
-    expect(NODE_STATUS_OPTIONS.some((option) => option.value === "skipped")).toBe(false);
+  it("offers Skipped as a node status filter", () => {
+    expect(NODE_STATUS_OPTIONS).toContainEqual({ label: "Skipped", value: "skipped" });
   });
 });
 

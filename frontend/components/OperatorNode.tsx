@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, SkipForward } from "lucide-react";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
 import {
   useOperatorEntry,
@@ -135,6 +135,13 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
               watched?.openNode(id);
             }}
           >
+            {tone === "skipped" ? (
+              <SkipForward
+                data-skip-icon
+                aria-hidden="true"
+                className="operator-node__status-icon"
+              />
+            ) : null}
             <span>{statusLabel}</span>
             {duration ? <span className="operator-node__duration">{duration}</span> : null}
           </button>

@@ -28,6 +28,7 @@ from app.services.operators.log_text import (
     cancelled_message,
     connection_waiting_line,
     failed_message,
+    skipped_message,
 )
 from app.services.operators.process_group import Budget, rlimit_preexec
 from app.services.reschedule import (
@@ -85,21 +86,31 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
     # The deadline counts from the attempt's first start, never from this wake.
     remaining = remaining_timeout(context.first_started_at, timeout)
     if timeout is not None and remaining is not None and remaining <= 0:
+        target = timeout_target(config, context.sensor_state)
+        if target is AttemptStatus.SKIPPED:
+            append_log(
+                context.log_path,
+                skipped_message("timeout; deadline reached before wake"),
+                level="INFO",
+            )
+            facade("_apply_skip")(attempt_id, identity, "timeout")
+            facade("_touch_run_progress")(context.run_id)
+            facade("_finalize_quietly")(context.run_id)
+            return "skipped"
         append_log(
             context.log_path,
             failed_message("node", "timeout; deadline reached before wake"),
             level="ERROR",
         )
-        target = timeout_target(config, context.sensor_state)
         facade("_terminal_attempt")(
             attempt_id,
             identity,
-            RunStatus.FAILED if target is AttemptStatus.FAILED else RunStatus.CANCELLED,
+            RunStatus.FAILED,
             "timeout",
         )
         facade("_touch_run_progress")(context.run_id)
         facade("_finalize_quietly")(context.run_id)
-        return "cancelled" if target is AttemptStatus.CANCELLED else "failed"
+        return "failed"
     deadline = (
         None if remaining is None else time.monotonic() + remaining
     )
@@ -120,25 +131,32 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
                 )
             if deadline is not None and time.monotonic() >= deadline:
                 target = timeout_target(config, context.sensor_state)
+                if target is AttemptStatus.SKIPPED:
+                    append_log(
+                        context.log_path,
+                        skipped_message("timeout; soft_fail"),
+                        level="INFO",
+                    )
+                    facade("_apply_skip")(attempt_id, identity, "timeout")
+                    gate.give_back(attempt_id)
+                    facade("_touch_run_progress")(context.run_id)
+                    facade("_finalize_quietly")(context.run_id)
+                    return "skipped"
                 append_log(
                     context.log_path,
-                    failed_message("node", "timeout; process group killed")
-                    if target is AttemptStatus.FAILED
-                    else "node cancelled: soft_fail timeout",
-                    level="ERROR" if target is AttemptStatus.FAILED else "WARN",
+                    failed_message("node", "timeout; process group killed"),
+                    level="ERROR",
                 )
                 facade("_terminal_attempt")(
                     attempt_id,
                     identity,
-                    RunStatus.FAILED
-                    if target is AttemptStatus.FAILED
-                    else RunStatus.CANCELLED,
+                    RunStatus.FAILED,
                     "timeout",
                 )
                 gate.give_back(attempt_id)
                 facade("_touch_run_progress")(context.run_id)
                 facade("_finalize_quietly")(context.run_id)
-                return "failed" if target is AttemptStatus.FAILED else "cancelled"
+                return "failed"
             watch = facade("_watch_attempt")(context.run_id, attempt_id, identity)
             if watch is None:
                 gate.give_back(attempt_id)
@@ -296,7 +314,7 @@ def _execute_in_child(
         if process is not None:
             os.close(write_fd)
 
-    override: tuple[RunStatus, str] | None = None
+    override: tuple[RunStatus | AttemptStatus, str] | None = None
     settings = get_settings()
     started = time.monotonic()
     poll_seconds = max(settings.node_cancel_poll_ms / 1000.0, 0.05)
@@ -323,19 +341,20 @@ def _execute_in_child(
                     else {},
                     context.sensor_state,
                 )
-                override = (
-                    RunStatus.FAILED
-                    if target is AttemptStatus.FAILED
-                    else RunStatus.CANCELLED,
-                    "timeout",
-                )
-                append_log(
-                    context.log_path,
-                    failed_message("node", "timeout; process group killed")
-                    if target is AttemptStatus.FAILED
-                    else "node cancelled: soft_fail timeout",
-                    level="ERROR" if target is AttemptStatus.FAILED else "WARN",
-                )
+                if target is AttemptStatus.SKIPPED:
+                    override = (AttemptStatus.SKIPPED, "timeout")
+                    append_log(
+                        context.log_path,
+                        skipped_message("timeout; soft_fail"),
+                        level="INFO",
+                    )
+                else:
+                    override = (RunStatus.FAILED, "timeout")
+                    append_log(
+                        context.log_path,
+                        failed_message("node", "timeout; process group killed"),
+                        level="ERROR",
+                    )
                 break
             watch = facade("_watch_attempt")(context.run_id, attempt_id, identity)
             if watch is None:
@@ -375,7 +394,12 @@ def _execute_in_child(
         return "lost_lease"
     if override is not None:
         target, cause = override
-        if target is RunStatus.CANCELLED:
+        if target is AttemptStatus.SKIPPED:
+            result = facade("_apply_skip")(attempt_id, identity, cause)
+            if result == "cancelled":
+                append_log(context.log_path, cancelled_message("node"), level="WARN")
+            return result
+        if target in (RunStatus.CANCELLED, AttemptStatus.CANCELLED):
             facade("_terminal_attempt")(attempt_id, identity, RunStatus.CANCELLED, cause)
             return "cancelled"
         return facade("_apply_failure")(attempt_id, identity, cause)
@@ -466,6 +490,29 @@ def _execute_in_child(
                 append_log(context.log_path, cancelled_message("node"), level="WARN")
                 return "cancelled"
         return "lost_lease"
+    if status == "skipped":
+        final = facade("_watch_attempt")(context.run_id, attempt_id, identity)
+        if final is None:
+            return "lost_lease"
+        if final == "cancel" or facade("_run_status")(context.run_id) is RunStatus.FAILED:
+            facade("_terminal_attempt")(
+                attempt_id, identity, RunStatus.CANCELLED, "cancelled"
+            )
+            return "cancelled"
+        message = payload.get("message")
+        cause = (
+            "timeout"
+            if message == "timeout"
+            else (
+                payload.get("failure_cause")
+                if isinstance(payload.get("failure_cause"), str)
+                else None
+            )
+        )
+        result = facade("_apply_skip")(attempt_id, identity, cause)
+        if result == "cancelled":
+            append_log(context.log_path, cancelled_message("node"), level="WARN")
+        return result
     if status == "cancelled":
         facade("_terminal_attempt")(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
         return "cancelled"

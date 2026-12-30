@@ -6,7 +6,8 @@ export type AttemptStatus =
   | "rescheduled"
   | "success"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "skipped";
 
 export type CanvasTone = AttemptStatus | "checking" | "checked" | "check-failed";
 
@@ -107,7 +108,7 @@ export function snapshotNodeBorder(status: string | null): SnapshotBorder {
     case "cancelled":
       return { color: "#f59e0b", dashed: false };
     case "skipped":
-      return { color: "#a855f7", dashed: false };
+      return { color: "#64748b", dashed: false };
     case "none":
       return { color: "#cbd5e1", dashed: true };
     default: {
@@ -176,6 +177,8 @@ export function attemptStatusColor(status: AttemptStatus): string {
       return "#DC2626";
     case "cancelled":
       return "#D97706";
+    case "skipped":
+      return "#64748B";
     default: {
       const unexpected: never = status;
       return unexpected;
@@ -199,6 +202,7 @@ export function canvasTone(status: AttemptStatus, dryRun: boolean): CanvasTone {
     case "queued":
     case "rescheduled":
     case "cancelled":
+    case "skipped":
       return status;
     default: {
       const unexpected: never = status;
@@ -223,6 +227,8 @@ export function canvasToneLabel(tone: CanvasTone): string {
       return "Failed";
     case "cancelled":
       return "Cancelled";
+    case "skipped":
+      return "Skipped";
     case "checked":
       return "Not executed";
     case "check-failed":
@@ -288,6 +294,7 @@ function isAttemptStatus(status: string): status is AttemptStatus {
     case "success":
     case "failed":
     case "cancelled":
+    case "skipped":
       return true;
     default:
       return false;
