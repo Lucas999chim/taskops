@@ -202,9 +202,26 @@ def test_viewer_draft_omits_workdir_root_but_editor_keeps_it(client):
     viewer = login(client, "draft-viewer")
     viewed = client.get(f"/dags/{dag_id}/draft", headers=viewer)
     assert viewed.status_code == 200, viewed.text
-    assert viewed.json() == {"definition": PUBLISHED}
+    assert viewed.json() == {}
+    assert "definition" not in viewed.text
     assert "workdir_root" not in viewed.text
     assert _root() not in viewed.text
+
+    dag_reader = client.post(
+        "/roles",
+        json={
+            "name": "Draft Dag Reader",
+            "permissions": ["task.view", "task.view_dag"],
+        },
+    )
+    assert dag_reader.status_code == 201, dag_reader.text
+    create_local_user(client, "draft-dag-reader")
+    grant_task_acl(client, dag_id, "draft-dag-reader", "Draft Dag Reader")
+    reader = login(client, "draft-dag-reader")
+    read_only = client.get(f"/dags/{dag_id}/draft", headers=reader)
+    assert read_only.status_code == 200, read_only.text
+    assert read_only.json() == {"definition": PUBLISHED}
+    assert "workdir_root" not in read_only.text
 
     create_local_user(client, "draft-editor")
     grant_task_acl(client, dag_id, "draft-editor", "Editor")

@@ -922,7 +922,16 @@ def test_trigger_task_rbac_edit_runtime_and_revocation(client, node_mode):
         assert "target task 999999 not found" in rejected.json()["detail"]
 
     # Clone checks the trigger_task target with the cloning actor's ACL too.
+    source_dag_reader = client.post(
+        "/roles",
+        json={
+            "name": "Trigger Source Dag Reader",
+            "permissions": ["task.view", "task.view_dag", "task.download_artifacts"],
+        },
+    )
+    assert source_dag_reader.status_code == 201, source_dag_reader.text
     grant_task_acl(client, source, "trigger-editor", "Viewer")
+    grant_task_acl(client, source, "trigger-editor", "Trigger Source Dag Reader")
     cloned = client.post(
         f"/dags/{source}/clone",
         headers=headers,
