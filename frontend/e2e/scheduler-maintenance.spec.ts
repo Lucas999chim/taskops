@@ -78,6 +78,9 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
     await expect(details).toContainText("Manual triggers: Allowed");
     await expect(details).toContainText(REASON);
     await expect(details).toContainText("Paused by:");
+    await expect(details).toContainText(
+      /Paused at: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} Asia\/Macau/,
+    );
 
     // The shell banner appears immediately for the admin without a reload.
     const banner = page.getByTestId("scheduler-paused-banner");

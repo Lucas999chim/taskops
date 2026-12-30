@@ -149,6 +149,7 @@ describe("SchedulerMaintenanceCard", () => {
     expect(details?.textContent).toContain("Manual triggers: Allowed");
     expect(details?.textContent).toContain("DB upgrade");
     expect(details?.textContent).toContain("local-admin");
+    expect(details?.textContent).toContain("Paused at: 2026-10-15 16:00:00 Asia/Macau");
     expect(skipCheckbox()?.checked).toBe(true);
     expect(refresh).toHaveBeenCalledTimes(1);
   });

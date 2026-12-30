@@ -83,13 +83,13 @@ describe("scheduler maintenance helpers", () => {
     expect(schedulerMaintenanceMessage(false)).toBe("Schedules resumed");
   });
 
-  it("treats a naive server timestamp as UTC", () => {
-    const expected = new Date("2026-10-15T08:00:00Z").toLocaleString("en-US", { hour12: false });
+  it("formats a naive server timestamp as UTC in shared Macau time", () => {
+    const expected = "2026-10-15 16:00:00 Asia/Macau";
     expect(formatPausedAt("2026-10-15T08:00:00")).toBe(expected);
     expect(formatPausedAt("2026-10-15T08:00:00+00:00")).toBe(expected);
     expect(formatPausedAt("2026-10-15T16:00:00+08:00")).toBe(expected);
     expect(formatPausedAt(null)).toBe("");
-    expect(formatPausedAt("not-a-date")).toBe("not-a-date");
+    expect(formatPausedAt("not-a-date")).toBe("—");
   });
 });
 

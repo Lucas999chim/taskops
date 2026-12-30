@@ -88,13 +88,15 @@ test("audit faceted filters support multi-select, option search, chips, dates, a
       .toBeGreaterThan(0);
 
     // Clicking a chip reopens its popover; Escape closes it.
-    await chips.getByRole("button", { name: "Action: Variable created" }).click();
+    await chips
+      .getByRole("button", { name: "Action: Variable created", exact: true })
+      .click();
     await expect(page.getByRole("listbox")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listbox")).toHaveCount(0);
 
     // Removing one chip keeps the other field.
-    await chips.getByRole("button", { name: "Remove Actor chip" }).click();
+    await chips.getByRole("button", { name: "Remove Actor: admin chip" }).click();
     await expect(chips).not.toContainText("Actor: admin");
     await expect(chips).toContainText("Action: Variable created");
 
@@ -170,9 +172,12 @@ test("task runs and node runs facet pills combine multiple values and clear from
     await page.locator(`[role="option"][data-value="${dags[1]}"]`).click();
     await expect(taskBar.getByLabel("Task filter")).toContainText("2");
     await page.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(page.getByTestId("active-filter-chips")).toContainText(
-      `Task: E2E facet runs A ${suffix}, E2E facet runs B ${suffix}`,
-    );
+    const taskChips = page.getByTestId("active-filter-chips");
+    await expect(taskChips).toContainText(`Task: E2E facet runs A ${suffix}`);
+    await expect(taskChips).toContainText(`Task: E2E facet runs B ${suffix}`);
+    await expect(
+      taskChips.locator('[data-chip-field="task"]'),
+    ).toHaveCount(2);
     for (const runId of runs) {
       await expect(taskPanel.getByRole("link", { name: String(runId), exact: true })).toBeVisible();
     }
@@ -185,7 +190,10 @@ test("task runs and node runs facet pills combine multiple values and clear from
     await page.locator('[role="option"][data-value="failed"]').click();
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(page.getByTestId("active-filter-chips")).toContainText(
-      "Status: Succeeded, Failed",
+      "Status: Succeeded",
+    );
+    await expect(page.getByTestId("active-filter-chips")).toContainText(
+      "Status: Failed",
     );
     await expect(taskPanel.getByRole("link", { name: String(runs[0]), exact: true })).toBeVisible();
 
@@ -256,7 +264,7 @@ test("connections, variables, and users use the shared filter bar with legacy ta
     cleanups.push(`/api/data-sources/${((await source.json()) as { id: number }).id}`);
 
     await page.getByRole("button", { name: "Clear all" }).click();
-    await expect(page).toHaveURL(/\/connections\?tab=all$/);
+    await expect(page).toHaveURL(/\/connections$/);
     await page.getByRole("button", { name: "Refresh", exact: true }).first().click();
     const search = connBar.getByLabel("Search connections");
     await search.fill(sourceName);

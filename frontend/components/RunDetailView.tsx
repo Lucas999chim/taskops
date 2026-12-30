@@ -32,6 +32,7 @@ import {
   type ConnectionWaitRef,
 } from "@/lib/attemptStatus";
 import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { logEndNote, runArtifactsPath, runCanvasHint } from "@/lib/runDetail";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { canMarkNodeSuccess, canMarkRunSuccess } from "@/lib/markSuccess";
 import { useOperatorCatalog } from "@/lib/operatorCatalog";
@@ -233,6 +234,7 @@ export function RunDetailView({
   const runLoaded = run !== null;
   const runStatus = run?.status ?? null;
   const canDownloadArtifacts = permissions.includes("task.download_artifacts");
+  const canViewLogs = permissions.includes("task.view_logs");
   const canViewXcom = permissions.includes("task.view_xcom");
   const effectiveConsoleTab: ConsoleTab =
     consoleTab === "xcom" && runLoaded && !canViewXcom
@@ -373,7 +375,7 @@ export function RunDetailView({
         setArtifactsLoading(true);
       }
       try {
-        const response = await apiFetch(`/runs/${runId}/artifacts`, {
+        const response = await apiFetch(runArtifactsPath(runId, selectedNodeId), {
           signal: controller.signal,
         });
         const body: unknown = await response.json().catch(() => null);
@@ -415,7 +417,15 @@ export function RunDetailView({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [runId, runLoaded, runStatus, canDownloadArtifacts, artifactsReloadToken, visible]);
+  }, [
+    runId,
+    runLoaded,
+    runStatus,
+    canDownloadArtifacts,
+    artifactsReloadToken,
+    visible,
+    selectedNodeId,
+  ]);
 
   useEffect(() => {
     if (!runLoaded || !visible || selectedNodeId !== null) return;
@@ -677,11 +687,7 @@ export function RunDetailView({
   }
 
   const inProgress = run?.status === "queued" || run?.status === "running";
-  const visibleArtifacts = canDownloadArtifacts
-    ? selectedNodeId === null
-      ? artifacts
-      : artifacts.filter((artifact) => artifact.producer_node_id === selectedNodeId)
-    : [];
+  const visibleArtifacts = canDownloadArtifacts ? artifacts : [];
   const inputRows = (run?.inputs ?? []).filter(
     (row) => row && typeof row.name === "string" && row.name !== "",
   );
@@ -1108,15 +1114,18 @@ export function RunDetailView({
           ) : null}
           <div className="run-detail-canvas">
             <div className="run-detail-canvas__bar">
-              <span className="run-detail-canvas__hint">
+              <span className="run-detail-canvas__hint" data-testid="run-canvas-hint">
                 {snapshotNodeCount(run.definition) === 0
                   ? "This run has no DAG snapshot"
-                  : selectedNodeId === null
-                    ? "All logs below. Click a node to focus its logs, XCom and artifacts."
-                    : "Click a node to focus its logs, XCom and artifacts below."
+                  : runCanvasHint({
+                      selected: selectedNodeId !== null,
+                      canViewLogs,
+                      canViewXcom,
+                      canDownloadArtifacts,
+                    })
                 }
               </span>
-              <Space size={8}>
+              <Space size={8} className="run-detail-canvas__actions">
                 {selectedNodeId !== null ? (
                   <Button size="small" data-testid="canvas-all-nodes" onClick={showAllNodes}>
                     All nodes
@@ -1476,8 +1485,12 @@ export function RunDetailView({
                       </div>
                     )}
                     {logEof && displayedLogText !== "" ? (
-                      <Typography.Paragraph type="secondary" className="run-console__eof">
-                        {`Read through the current end (${logOffset} bytes).`}
+                      <Typography.Paragraph
+                        type="secondary"
+                        className="run-console__eof"
+                        data-testid="log-eof-note"
+                      >
+                        {logEndNote(activeLogView, logOffset, displayedLogText)}
                       </Typography.Paragraph>
                     ) : null}
                   </>

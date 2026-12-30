@@ -14,6 +14,10 @@ import {
   scopeLabel,
   teamScopeHint,
 } from "@/components/connections/connectionHelpers";
+import {
+  connectionTypesFromSearch,
+  connectionTypesUrl,
+} from "@/components/connections/connectionTypes";
 
 describe("connection team scope", () => {
   it("parses team_id and team_name on all four connection kinds", () => {
@@ -211,5 +215,43 @@ describe("connection team scope", () => {
     expect(
       unified.filter((row) => matchesUnifiedConnection(row, "alerts@example.test")).map((r) => r.name),
     ).toEqual(["Alerts Mail"]);
+  });
+});
+
+describe("connection type URL state", () => {
+  it("reads repeated and comma-separated type queries in order without duplicates", () => {
+    expect(connectionTypesFromSearch("?type=sources&type=http")).toEqual(["sources", "http"]);
+    expect(connectionTypesFromSearch("?type=smtp,http&type=smtp")).toEqual(["smtp", "http"]);
+    expect(connectionTypesFromSearch("?type=bogus&type=http")).toEqual(["http"]);
+    expect(connectionTypesFromSearch("?type=bogus")).toEqual([]);
+    expect(connectionTypesFromSearch("")).toEqual([]);
+  });
+
+  it("maps legacy tab bookmarks and aliases to the Type filter", () => {
+    expect(connectionTypesFromSearch("?tab=smtp")).toEqual(["smtp"]);
+    expect(connectionTypesFromSearch("?tab=http")).toEqual(["http"]);
+    expect(connectionTypesFromSearch("?tab=data-sources")).toEqual(["sources"]);
+    expect(connectionTypesFromSearch("?tab=all")).toEqual([]);
+    expect(connectionTypesFromSearch("?tab=unknown")).toEqual([]);
+    // An explicit type query wins over a stale legacy tab value.
+    expect(connectionTypesFromSearch("?tab=smtp&type=http&type=sources")).toEqual([
+      "http",
+      "sources",
+    ]);
+  });
+
+  it("writes repeated type params, drops tab, and clears to a bare path", () => {
+    expect(connectionTypesUrl("http://localhost/connections?tab=smtp", ["smtp", "http"])).toBe(
+      "/connections?type=smtp&type=http",
+    );
+    expect(connectionTypesUrl("http://localhost/connections?type=http#top", [])).toBe(
+      "/connections#top",
+    );
+    expect(
+      connectionTypesUrl("http://localhost/connections?foo=1&tab=all", ["sources", "sources"]),
+    ).toBe("/connections?foo=1&type=sources");
+    expect(connectionTypesUrl("http://localhost/connections", ["bogus"])).toBe(
+      "/connections",
+    );
   });
 });

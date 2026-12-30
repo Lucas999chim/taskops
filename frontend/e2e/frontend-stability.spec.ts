@@ -247,26 +247,26 @@ test("admin and connections tabs stay mounted with URL history and no RSC refres
   await page.waitForTimeout(400);
   rscRequests.length = 0;
 
+  const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
   await setConnectionTypes(page, ["hosts"]);
-  await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
+  await expect(page).toHaveURL(/\/connections\?type=hosts$/);
   await expect(connPill).toContainText("Hosts");
   await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
 
   await setConnectionTypes(page, ["http"]);
-  await expect(page).toHaveURL(/\/connections\?tab=http$/);
+  await expect(page).toHaveURL(/\/connections\?type=http$/);
   await expect(connPill).toContainText("HTTP");
-  await page.goBack();
-  await page.goBack();
-  await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await expect(connPill).toContainText("Hosts");
   await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
   await expect(page.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
+  // Type filter updates replace the URL entry instead of stacking history.
+  expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
 
   await setConnectionTypes(page, ["sources"]);
-  await expect(page).toHaveURL(/\/connections\?tab=sources$/);
+  await expect(page).toHaveURL(/\/connections\?type=sources$/);
   await expect(connPill).toContainText("Data sources");
   await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
   await expect(page.locator('[data-testid="table-skeleton-row"]:visible')).toHaveCount(0);
+  expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
   expect(rscRequests).toEqual([]);
 });
 
@@ -457,15 +457,16 @@ test("connections deep links map legacy tabs to type filter pills and repeat cli
 
   // Opening and closing the type popover without changing values adds no history entry.
   await page.goto("/connections?tab=smtp");
-  await setConnectionTypes(page, ["hosts"]);
-  await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Hosts");
   const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
+  await setConnectionTypes(page, ["hosts"]);
+  await expect(page).toHaveURL(/\/connections\?type=hosts$/);
+  await expect(page.getByTestId("connections-filter-bar").getByLabel("Type filter")).toContainText("Hosts");
+  expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
   await page.getByTestId("connections-filter-bar").getByLabel("Type filter").click();
   await expect(page.getByRole("listbox")).toBeVisible();
   await page.getByTestId("facet-popover").getByRole("button", { name: "Done", exact: true }).click();
   expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
-  await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
+  await expect(page).toHaveURL(/\/connections\?type=hosts$/);
 
   // AC-3 (Admin): the same guard applies to Admin tabs.
   await page.goto("/admin?tab=users");

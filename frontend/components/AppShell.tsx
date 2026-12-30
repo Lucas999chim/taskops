@@ -116,15 +116,22 @@ function Brand({
     <Link
       href="/"
       aria-label={`${workspaceName} home`}
-      className="flex min-w-0 shrink-0 items-center gap-2 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="flex min-w-0 shrink items-center gap-2 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
     >
       <BrandMark version={iconVersion} alt={workspaceName} />
       <span className="hidden min-w-0 sm:block">
-        <span className="block max-w-[160px] truncate text-sm font-semibold leading-4 text-foreground">
+        <span
+          data-testid="workspace-brand-name"
+          title={workspaceName}
+          className="block max-w-[160px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold leading-4 text-foreground"
+        >
           {workspaceName}
         </span>
         {workspaceTagline ? (
-          <span className="block max-w-[160px] truncate text-[10px] leading-3 text-fg-muted">
+          <span
+            title={workspaceTagline}
+            className="block max-w-[160px] overflow-hidden text-ellipsis whitespace-nowrap text-[10px] leading-3 text-fg-muted"
+          >
             {workspaceTagline}
           </span>
         ) : null}
@@ -413,7 +420,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         />
         <EnvBadgeView env={env} />
 
-        <nav aria-label="Primary" className="hidden min-w-0 items-center gap-0.5 lg:flex">
+        <nav aria-label="Primary" className="hidden min-w-0 shrink-0 items-center gap-0.5 lg:flex">
           {topItems.map((item) => {
             const active = activeKey === item.href;
             return (
