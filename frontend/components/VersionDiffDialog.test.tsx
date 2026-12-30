@@ -239,6 +239,17 @@ describe("VersionDiffDialog", () => {
     expect(legacy?.getAttribute("data-status")).toBe("removed");
     expect(legacy?.textContent).toContain('"seconds": 5');
 
+    // Status badges use sentence case without uppercase styling.
+    const statusBadges: Array<[Element | null | undefined, string]> = [
+      [write?.querySelector("span.rounded-full"), "Modified"],
+      [notify?.querySelector("span.rounded-full"), "Added"],
+      [legacy?.querySelector("span.rounded-full"), "Removed"],
+    ];
+    for (const [badge, expected] of statusBadges) {
+      expect(badge?.textContent).toBe(expected);
+      expect(badge?.className).not.toContain("uppercase");
+    }
+
     const edges = document.querySelector('[data-testid="version-diff-edges"]');
     expect(edges?.querySelector('[data-testid="diff-edge-0"]')?.textContent).toContain(
       "start → legacy",

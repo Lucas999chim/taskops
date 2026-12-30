@@ -67,7 +67,7 @@ export function GuideCodeBlock({
         </button>
       </div>
       <pre className="guide-code max-w-full overflow-x-auto border-t border-border bg-zinc-950 px-3 py-2.5 text-[12px] leading-5 text-zinc-100 dark:bg-black/70">
-        <code className="font-mono whitespace-pre">{example.code}</code>
+        <code className={cn("font-mono", compact ? "whitespace-pre-wrap break-words" : "whitespace-pre")}>{example.code}</code>
       </pre>
     </figure>
   );

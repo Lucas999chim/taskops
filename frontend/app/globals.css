@@ -712,6 +712,29 @@
   white-space: nowrap;
 }
 
+.design-toolbar button {
+  white-space: nowrap;
+}
+
+.design-version-select {
+  width: 216px;
+  flex: 0 0 auto;
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .design-toolbar {
+    gap: 6px;
+  }
+
+  .design-target-label {
+    display: none;
+  }
+
+  .design-version-select {
+    width: 184px;
+  }
+}
+
 @container (min-width: 1080px) {
   .design-toolbar {
     flex-wrap: wrap;
@@ -771,6 +794,32 @@
     bottom: auto;
     left: 50%;
     transform: translateX(-50%);
+  }
+}
+
+/* Phones keep toasts compact and cap the visible stack at two so the top
+   task heading and action controls stay clear even after rapid messages. */
+@media (max-width: 640px) {
+  [data-toast-container] {
+    gap: 0.375rem;
+  }
+
+  body:not(:has(#design-inspector)) [data-toast-container] {
+    right: 0.5rem;
+    bottom: 0.5rem;
+    left: 0.5rem;
+    width: auto;
+  }
+
+  [data-toast-container] > [role="status"] {
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  [data-toast-container] > [role="status"]:nth-last-child(n + 3) {
+    display: none;
   }
 }
 
@@ -929,10 +978,10 @@
   width: 44px;
 }
 
-/* Phones default to the collapsed rail through CSS alone, so SSR paints the
-   collapsed palette before hydration. An explicit is-expanded override keeps
-   the reader's choice to expand it. */
-@media (max-width: 639px) {
+/* Phones and narrow desktop workspaces default to the collapsed rail through
+   CSS alone, so SSR paints the collapsed palette before hydration. An explicit
+   is-expanded override keeps the reader's choice to expand it. */
+@media (max-width: 639px), (min-width: 1024px) and (max-width: 1279px) {
   .operator-palette:not(.is-expanded) {
     flex-basis: 44px;
     width: 44px;
@@ -1439,8 +1488,14 @@
 .canvas-toolbar-dock {
   display: flex;
   flex: 0 0 auto;
-  justify-content: center;
+  justify-content: safe center;
   padding: 6px 0 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.canvas-toolbar-dock::-webkit-scrollbar {
+  display: none;
 }
 
 .canvas-toolbar-panel {
@@ -3811,14 +3866,14 @@
   position: fixed;
   inset: 0;
   z-index: 2000;
-  background: rgba(15, 23, 42, 0.36);
+  background: rgba(15, 23, 42, 0.74);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   animation: source-editor-fade-in 150ms var(--ease-precision);
 }
 
 .dark .source-editor-scrim {
-  background: rgba(0, 0, 0, 0.62);
+  background: rgba(0, 0, 0, 0.82);
 }
 
 .source-editor-dialog {

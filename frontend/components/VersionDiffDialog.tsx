@@ -552,7 +552,7 @@ function StatusBadge({ status }: { status: NodeDiffStatus | SchemaChangeStatus }
   return (
     <span
       className={cn(
-        "inline-flex h-5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-semibold uppercase tracking-wide",
+        "inline-flex h-5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-semibold tracking-wide",
         tone,
       )}
     >

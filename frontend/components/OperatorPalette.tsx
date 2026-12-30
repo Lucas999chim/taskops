@@ -24,11 +24,14 @@ export function OperatorPalette({
   entries: readonly OperatorCatalogEntry[];
   onAdd: (operator: string) => void;
 }) {
-  // On phones CSS collapses the palette to a slim rail before hydration so
-  // the first paint already matches the hydrated state. After hydration the
-  // media query drives the accessible state and click target, while the
-  // visual class records the collapsed default or an explicit reader choice.
-  const narrow = useMediaQuery("(max-width: 639px)");
+  // Phones and narrow desktop workspaces (1024–1279px) default to a slim rail
+  // so the canvas toolbar always fits beside the docked inspector. CSS mirrors
+  // this query before hydration so the first paint matches the hydrated state.
+  // After hydration the media query drives the accessible state and click
+  // target, while the visual class records the default or an explicit choice.
+  const narrow = useMediaQuery(
+    "(max-width: 639px), (min-width: 1024px) and (max-width: 1279px)",
+  );
   const [collapseOverride, setCollapseOverride] = useState<boolean | null>(null);
   const collapsed = collapseOverride ?? narrow;
   const stateClass = collapsed
