@@ -2,7 +2,9 @@
 
 Tests replace the directory with a double. A configured server is used only
 when LDAP_URL is set. Allowlisted, pre-provisioned, or existing active LDAP
-users sign in directly without group role mappings.
+users sign in directly; authorization uses `user_identities.is_global_admin`,
+the LDAP allowlist, and Teams plus Folder/Task ACLs rather than group role
+mappings.
 """
 
 from __future__ import annotations

@@ -39,7 +39,18 @@ function chainDefinition() {
 }
 
 async function cleanup(page: Page, path: string) {
-  await page.request.delete(path).catch(() => undefined);
+  const response = await page.request.delete(path);
+  // Already removed by the test itself.
+  if (response.status() === 404) return;
+  // The backend intentionally keeps a task that has run history (HTTP 409,
+  // "task has runs and cannot be deleted"). Only DAG cleanup may tolerate it;
+  // every other non-2xx status is surfaced instead of being swallowed.
+  if (response.status() === 409 && path.startsWith("/api/dags/")) return;
+  const body = await response.text().catch(() => "");
+  expect(
+    response.ok(),
+    `Cleanup DELETE ${path} failed with HTTP ${response.status()} ${body}`.trim(),
+  ).toBeTruthy();
 }
 
 test("audit faceted filters support multi-select, option search, chips, dates, and clear all", async ({

@@ -19,6 +19,170 @@ async function deleteDagBestEffort(page: Page, id: number | null) {
   }
 }
 
+type ContrastSample = { color: string; background: string; ratio: number };
+
+async function readInspectorContrast(page: Page): Promise<Record<string, ContrastSample>> {
+  return page.locator("#design-inspector").evaluate((inspector) => {
+    function parseColor(value: string): [number, number, number, number] {
+      const parts = (value.match(/[\d.]+/g) ?? []).map(Number);
+      if (parts.length < 3) return [0, 0, 0, 0];
+      return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+    }
+    function composite(
+      top: [number, number, number, number],
+      bottom: [number, number, number, number],
+    ): [number, number, number, number] {
+      const alpha = top[3] + bottom[3] * (1 - top[3]);
+      if (alpha === 0) return [0, 0, 0, 0];
+      return [
+        (top[0] * top[3] + bottom[0] * bottom[3] * (1 - top[3])) / alpha,
+        (top[1] * top[3] + bottom[1] * bottom[3] * (1 - top[3])) / alpha,
+        (top[2] * top[3] + bottom[2] * bottom[3] * (1 - top[3])) / alpha,
+        alpha,
+      ];
+    }
+    function effectiveBackground(node: HTMLElement): [number, number, number, number] {
+      const layers: [number, number, number, number][] = [];
+      for (let current: HTMLElement | null = node; current; current = current.parentElement) {
+        layers.push(parseColor(getComputedStyle(current).backgroundColor));
+      }
+      let result: [number, number, number, number] = [255, 255, 255, 1];
+      for (let index = layers.length - 1; index >= 0; index -= 1) {
+        result = composite(layers[index], result);
+      }
+      return result;
+    }
+    function luminance([r, g, b]: [number, number, number, number]): number {
+      const channel = (raw: number) => {
+        const value = raw / 255;
+        return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    }
+    function sample(selector: string): ContrastSample {
+      const node = inspector.querySelector<HTMLElement>(selector);
+      if (!node) throw new Error(`Missing contrast sample: ${selector}`);
+      const style = getComputedStyle(node);
+      const background = effectiveBackground(node);
+      const text = composite(parseColor(style.color), background);
+      const light = Math.max(luminance(text), luminance(background));
+      const dark = Math.min(luminance(text), luminance(background));
+      const css = (color: [number, number, number, number]) =>
+        `rgba(${color.map((part, index) => (index === 3 ? part.toFixed(2) : Math.round(part))).join(", ")})`;
+      return {
+        color: style.color,
+        background: css(background),
+        ratio: (light + 0.05) / (dark + 0.05),
+      };
+    }
+    return {
+      heading: sample(".inspector-header__name"),
+      fieldLabel: sample("label.inspector-label"),
+      fieldInput: sample('input[aria-label="name"]'),
+      tabLabel: sample('[role="tab"]'),
+    };
+  });
+}
+
+test("W5-PR2: Example 12 inspector is readable in light and dark themes and v1 is read-only", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+
+  const dags = (await (await page.request.get("/api/dags")).json()) as Array<{
+    id: number;
+    name: string;
+  }>;
+  const example12 = dags.find((dag) => dag.name === "12 Cross-Task Orchestration");
+  expect(example12, "built-in cross-task example must be seeded").toBeTruthy();
+
+  await page.goto(`/tasks/${example12!.id}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(4);
+  const triggerNode = page.getByTestId("operator-node-trigger-child");
+  await expect(triggerNode).toBeVisible({ timeout: 20_000 });
+  const triggerType = triggerNode.locator(".operator-node__type");
+  await expect(triggerType).toContainText("Trigger Task");
+  await expect(triggerType).toContainText("· async");
+  await expect(triggerType).not.toContainText("fire and forget");
+
+  const inspector = page.locator("#design-inspector");
+  const identityBlock = inspector.locator("section.inspector-block").filter({ hasText: "Identity" });
+  const assertThemeReadable = async (themeLabel: string) => {
+    await expect(identityBlock).toHaveAttribute("data-expanded", "true");
+    await expect(inspector.getByTestId("trigger-structured-inputs")).toBeVisible();
+    await expect(inspector.getByTestId("trigger-input-field-name")).toBeVisible();
+    await expect(inspector.locator('input[aria-label="name"]')).toHaveValue(
+      "{{ input.callee_name }}",
+    );
+    expect(
+      await inspector.evaluate((element) => element.scrollWidth - element.clientWidth),
+      `${themeLabel} inspector horizontal overflow`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+      `${themeLabel} page horizontal overflow`,
+    ).toBeLessThanOrEqual(1);
+    const contrast = await readInspectorContrast(page);
+    expect(contrast.heading.ratio, `${themeLabel} heading contrast`).toBeGreaterThanOrEqual(3);
+    expect(contrast.tabLabel.ratio, `${themeLabel} tab label contrast`).toBeGreaterThanOrEqual(4.5);
+    expect(contrast.fieldLabel.ratio, `${themeLabel} field label contrast`).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    expect(contrast.fieldInput.ratio, `${themeLabel} input text contrast`).toBeGreaterThanOrEqual(
+      3,
+    );
+    return contrast;
+  };
+
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await triggerNode.click();
+  await expect(inspector.locator(".inspector-header__name")).toHaveText("Trigger Task");
+  const lightContrast = await assertThemeReadable("Light");
+
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  const darkContrast = await assertThemeReadable("Dark");
+  expect(darkContrast.heading.color).not.toBe(lightContrast.heading.color);
+  expect(darkContrast.heading.background).not.toBe(lightContrast.heading.background);
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+
+  // Select published v1 (Read-only): banner, locked fields, palette and actions.
+  const versionSelect = page.getByRole("combobox", { name: "Version", exact: true });
+  await versionSelect.click();
+  await expect(page.getByRole("option", { name: "v1 (Active)", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "v1 (Active)", exact: true }).click();
+  await expect(page.getByText("Viewing v1 (Read-only)", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("v1 is read-only. Use Back to Draft in the banner to edit.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+  await triggerNode.click();
+  await expect(inspector.locator(".inspector-header__name")).toHaveText("Trigger Task");
+  await expect(inspector.locator(".inspector-fields").first()).toHaveAttribute("inert", "");
+  await expect(inspector.getByRole("button", { name: "Delete node" })).toBeDisabled();
+  await expect(page.getByTestId("operator-palette-item-bash")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Try run" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Back to Draft" }).click();
+  await expect(page.getByText("Viewing v1 (Read-only)", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save draft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish version" })).toBeVisible();
+  await triggerNode.click();
+  await expect(inspector.locator(".inspector-fields").first()).not.toHaveAttribute("inert", "");
+  await expect(inspector.getByRole("button", { name: "Delete node" })).toBeEnabled();
+  await expect(page.getByTestId("operator-palette-item-bash")).toBeEnabled();
+
+  // Leave Design through the SPA so this test releases its design lease.
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+});
+
 test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, and Example 12 node card", async ({
   page,
 }) => {

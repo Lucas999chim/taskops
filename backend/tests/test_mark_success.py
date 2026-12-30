@@ -216,7 +216,7 @@ def test_mark_node_success_does_not_need_a_free_concurrency_slot(client):
     assert marked.json()["status"] == "success"
 
 
-def test_mark_node_success_requires_task_clear(client):
+def test_mark_node_success_requires_task_mark_success(client):
     from tests.rbac_helpers import create_local_user, grant_task_acl, login
 
     dag_id = _dag(client, "mark rbac", _two_node_graph("exit 1"))
@@ -294,7 +294,7 @@ def test_mark_run_success_marks_every_node_and_the_placeholder(client):
     assert poll_once() is None
 
 
-def test_mark_run_success_requires_task_clear(client):
+def test_mark_run_success_requires_task_mark_success(client):
     from tests.rbac_helpers import create_local_user, grant_task_acl, login
 
     dag_id = _dag(client, "run rbac", _two_node_graph("exit 1"))
