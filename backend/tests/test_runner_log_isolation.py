@@ -358,12 +358,35 @@ def test_runner_api_isolation_and_editor_toggle(client):
         "[2026-12-26T12:00:22.000Z] ERROR - psycopg2.OperationalError: secret-db.internal\n",
     )
 
+    # This test exercises log-channel isolation with the DAG visible; the
+    # default no-view-DAG behavior for Viewer and Runner has its own coverage.
+    runner_dag_role = client.post(
+        "/roles",
+        json={
+            "name": "Runner DAG Observer",
+            "permissions": [
+                "task.view",
+                "task.view_dag",
+                "task.download_artifacts",
+                "task.trigger",
+            ],
+        },
+    )
+    assert runner_dag_role.status_code == 201, runner_dag_role.text
+    viewer_dag_role = client.post(
+        "/roles",
+        json={
+            "name": "Viewer DAG Observer",
+            "permissions": ["task.view", "task.view_dag", "task.download_artifacts"],
+        },
+    )
+    assert viewer_dag_role.status_code == 201, viewer_dag_role.text
     create_local_user(client, "runner-u")
-    grant_task_acl(client, dag_id, "runner-u", "Runner")
+    grant_task_acl(client, dag_id, "runner-u", "Runner DAG Observer")
     runner_headers = login(client, "runner-u")
 
     create_local_user(client, "viewer-u")
-    grant_task_acl(client, dag_id, "viewer-u", "Viewer")
+    grant_task_acl(client, dag_id, "viewer-u", "Viewer DAG Observer")
     viewer_headers = login(client, "viewer-u")
 
     create_local_user(client, "editor-u")
@@ -662,6 +685,7 @@ def test_operator_mutation_endpoints_sanitize_run_payload(client):
             "name": "Recovery No Logs",
             "permissions": [
                 "task.view",
+                "task.view_dag",
                 "task.trigger",
                 "task.cancel",
                 "task.clear",

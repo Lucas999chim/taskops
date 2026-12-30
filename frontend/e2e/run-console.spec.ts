@@ -410,8 +410,9 @@ test("Mark Success buttons stay hidden from a Viewer", async ({ page }) => {
   await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "failed", {
     timeout: 30_000,
   });
-  await page.locator(".react-flow__node").filter({ hasText: "say-hi" }).click();
-
-  await expect(page.getByRole("button", { name: "Mark Success" })).toHaveCount(0);
+  // Viewers lack task.view_dag: no canvas or node action bar at all.
+  await expect(page.locator(".run-detail-canvas")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry from node" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mark Success", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mark Run Success" })).toHaveCount(0);
 });

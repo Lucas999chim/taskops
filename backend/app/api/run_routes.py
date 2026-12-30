@@ -21,6 +21,7 @@ from app.api.route_helpers import (
     _run_reader,
     _transition,
     _visible_runs,
+    apply_run_dag_visibility,
 )
 from app.database import get_db
 from app.errors import (
@@ -43,6 +44,7 @@ from app.services.access import (
     require_task_perm,
     task_permissions,
     visible_dag_ids,
+    visible_dag_ids_with_permission,
 )
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
@@ -81,10 +83,11 @@ from app.services.run_files import (
 )
 from app.services.run_range import RangeError, validate_started_range
 from app.services.serialization import (
+    redact_run_artifact_producers,
+    redact_run_log_node_identity,
     run_list_payload,
     run_payload,
     sanitize_run_payload,
-    strip_run_definition,
 )
 from app.services.xcom_store import read_attempt_xcom
 
@@ -217,9 +220,11 @@ def list_node_runs(
     dag_ids = parse_int_list(
         split_multi([*(dag_id or []), *(task or [])]), name="dag_id"
     )
+    viewable_dag_ids = visible_dag_ids_with_permission(
+        session, actor, "task.view_dag"
+    )
     if dag_ids and not is_global_admin(actor):
-        visible = visible_dag_ids(session, actor)
-        if any(value not in visible for value in dag_ids):
+        if any(value not in viewable_dag_ids for value in dag_ids):
             raise HTTPException(status_code=403, detail="forbidden")
     operators = split_multi([*(operator or []), *(operator_type or [])])
     statuses = split_multi(status)
@@ -242,9 +247,7 @@ def list_node_runs(
         filters,
         actor,
         page,
-        visible_dags=None
-        if actor.service_account_id is not None
-        else visible_dag_ids(session, actor),
+        visible_dags=viewable_dag_ids,
     )
     return page_payload(
         result["items"], total=result["total"], limit=page.limit, offset=page.offset
@@ -310,7 +313,7 @@ def batch_clear_node_runs(
             limit=MAX_BATCH_TARGETS,
             visible_dags=None
             if actor.service_account_id is not None
-            else visible_dag_ids(session, actor),
+            else visible_dag_ids_with_permission(session, actor, "task.view_dag"),
         )
         if not raw_targets:
             raise HTTPException(status_code=400, detail="no_matching_targets")
@@ -333,7 +336,7 @@ def batch_clear_node_runs(
     skipped: list[dict[str, object]] = []
     clearable: dict[int, list[str]] = {}
     if not is_global_admin(actor):
-        allowed = visible_dag_ids(session, actor)
+        allowed = visible_dag_ids_with_permission(session, actor, "task.view_dag")
     else:
         allowed = None
     for run_id, node_ids in by_run.items():
@@ -420,9 +423,7 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     payload["permissions"] = sorted(permissions)
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
-    if actor.service_account_id is not None:
-        strip_run_definition(payload)
-    return payload
+    return apply_run_dag_visibility(payload, actor, permissions)
 
 
 @router.get(
@@ -449,8 +450,20 @@ def list_run_artifacts_route(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.download_artifacts")
-    return list_run_artifacts(run.dag_id, run.id, node_id=node_id)
+    _dag, permissions = require_task_perm(
+        session, actor, run.dag_id, "task.download_artifacts"
+    )
+    missing_dag_permission = (
+        actor.service_account_id is None
+        and not is_global_admin(actor)
+        and "task.view_dag" not in permissions
+    )
+    if node_id is not None and missing_dag_permission:
+        raise HTTPException(status_code=403, detail="forbidden")
+    payload = list_run_artifacts(run.dag_id, run.id, node_id=node_id)
+    if missing_dag_permission:
+        redact_run_artifact_producers(payload)
+    return payload
 
 
 @router.get(
@@ -536,6 +549,12 @@ def get_run_logs(
         view=effective_view,
     )
     payload["permissions"] = sorted(permissions)
+    if (
+        actor.service_account_id is None
+        and not is_global_admin(actor)
+        and "task.view_dag" not in permissions
+    ):
+        redact_run_log_node_identity(payload)
     return payload
 
 
@@ -553,13 +572,18 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.view_xcom")
+    _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view_xcom")
+    hide_node_ids = (
+        actor.service_account_id is None
+        and not is_global_admin(actor)
+        and "task.view_dag" not in permissions
+    )
     return {
         "run_id": run.id,
         "attempts": [
             {
                 "attempt_id": attempt.id,
-                "node_id": attempt.node_id,
+                "node_id": None if hide_node_ids else attempt.node_id,
                 "attempt_number": attempt.attempt_number,
                 "xcom": read_attempt_xcom(session, run.id, attempt.id),
             }
@@ -593,13 +617,11 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
         ):
             raise HTTPException(status_code=403, detail="forbidden")
     else:
-        require_task_perm(session, actor, run.dag_id, "task.cancel")
+        _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.cancel")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     payload = _transition(session, run_id, RunStatus.CANCELLED, actor=actor.username)
     _apply_technical_log_visibility(payload, can_tech)
-    if actor.service_account_id is not None:
-        strip_run_definition(payload)
-    return payload
+    return apply_run_dag_visibility(payload, actor, permissions)
 
 
 @router.post("/runs/{run_id}/clear")
@@ -608,7 +630,7 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.clear")
+    _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.clear")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     if "inputs" in body.model_fields_set:
         raise HTTPException(
@@ -641,7 +663,9 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
                 "target": exc.target.value,
             },
         ) from None
-    return _apply_technical_log_visibility(payload, can_tech)
+    return apply_run_dag_visibility(
+        _apply_technical_log_visibility(payload, can_tech), actor, permissions
+    )
 
 
 @router.post("/runs/{run_id}/complete")
@@ -675,7 +699,7 @@ def mark_run_success_route(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.mark_success")
+    _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.mark_success")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     # The request session must not hold a read lock across the override write.
     session.rollback()
@@ -688,7 +712,9 @@ def mark_run_success_route(
             status_code=exc.status_code,
             detail={"message": "mark success rejected", "reason": exc.reason},
         ) from None
-    return _apply_technical_log_visibility(payload, can_tech)
+    return apply_run_dag_visibility(
+        _apply_technical_log_visibility(payload, can_tech), actor, permissions
+    )
 
 
 @router.post(
@@ -711,7 +737,7 @@ def mark_success(
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    require_task_perm(session, actor, run.dag_id, "task.mark_success")
+    _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.mark_success")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
     # The request session must not hold a read lock across the override write.
     session.rollback()
@@ -728,7 +754,9 @@ def mark_success(
             status_code=exc.status_code,
             detail={"message": "mark success rejected", "reason": exc.reason},
         ) from None
-    return _apply_technical_log_visibility(payload, can_tech)
+    return apply_run_dag_visibility(
+        _apply_technical_log_visibility(payload, can_tech), actor, permissions
+    )
 
 
 def _apply_technical_log_visibility(payload: dict, can_tech: bool) -> dict:

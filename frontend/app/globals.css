@@ -3023,6 +3023,21 @@
   background: var(--surface);
 }
 
+/* Run-level readers without task.view_dag get the summary, inputs, artifacts,
+   and output logs in a natural-height column without an empty canvas gap. */
+.run-detail-page--no-dag {
+  height: auto;
+  min-height: 0;
+}
+
+.run-detail-workspace--no-dag .run-console {
+  min-height: 360px;
+}
+
+.run-detail-workspace--no-dag .run-console__body {
+  min-height: 300px;
+}
+
 .run-detail-inputs {
   display: flex;
   flex-wrap: wrap;

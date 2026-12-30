@@ -63,6 +63,8 @@ from app.services.serialization import (
     dag_payload,
     run_payload,
     run_summary_payload,
+    strip_run_definition,
+    strip_run_node_structure,
     version_payload,
 )
 from app.services.service_accounts import granted_published_task
@@ -313,15 +315,33 @@ def _run_reader(request: Request) -> Actor:
 
 def require_task_perm_new_session(
     dag_id: int, actor: Actor, permission: str
-) -> None:
+) -> frozenset[str]:
     """Check a task permission when the caller will open its own transaction."""
     from app.database import get_session_factory
 
     session = get_session_factory()()
     try:
-        require_task_perm(session, actor, dag_id, permission)
+        _dag, permissions = require_task_perm(session, actor, dag_id, permission)
+        return permissions
     finally:
         session.close()
+
+
+def apply_run_dag_visibility(
+    payload: dict, actor: Actor, permissions: frozenset[str]
+) -> dict:
+    """Strip run graph details the caller is not allowed to see.
+
+    Service accounts keep the existing machine boundary: the graph snapshot is
+    always removed even when their bound role includes ``task.view_dag``. Human
+    callers without an effective ``task.view_dag`` on the run's task lose the
+    snapshot and every per-node attempt detail; Global Admins always keep both.
+    """
+    if actor.service_account_id is not None:
+        return strip_run_definition(payload)
+    if not is_global_admin(actor) and "task.view_dag" not in permissions:
+        return strip_run_node_structure(payload)
+    return payload
 
 
 def _service_version_payload(row: DagVersion, *, is_active: bool = False) -> dict:

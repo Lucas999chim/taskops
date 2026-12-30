@@ -195,13 +195,13 @@ export function RunDetailView({
   const [allLogsLoading, setAllLogsLoading] = useState(false);
   const [allLogsError, setAllLogsError] = useState<string | null>(null);
   const [allLogsReloadToken, setAllLogsReloadToken] = useState(0);
-  const [logAttemptId, setLogAttemptId] = useState<number | null>(initialAttempt);
+  const [logAttemptState, setLogAttemptId] = useState<number | null>(initialAttempt);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
   const [logEof, setLogEof] = useState(false);
   const [logLoading, setLogLoading] = useState(initialAttempt !== null);
   const [logError, setLogError] = useState<string | null>(null);
-  const [logNodeId, setLogNodeId] = useState<string | null>(initialNode);
+  const [logNodeState, setLogNodeId] = useState<string | null>(initialNode);
   const [logRequestToken, setLogRequestToken] = useState(0);
   const [logView, setLogView] = useState<LogViewMode>("all");
   const [logTechState, setLogTechState] = useState<{
@@ -221,7 +221,7 @@ export function RunDetailView({
   const [marking, setMarking] = useState(false);
   const [markRunOpen, setMarkRunOpen] = useState(false);
   const [markingRun, setMarkingRun] = useState(false);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initialNode);
+  const [selectedNodeState, setSelectedNodeId] = useState<string | null>(initialNode);
   const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [fitToken, setFitToken] = useState(0);
@@ -229,13 +229,21 @@ export function RunDetailView({
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
   const permissions = useMemo(() => run?.permissions ?? [], [run?.permissions]);
   const runLoaded = run !== null;
   const runStatus = run?.status ?? null;
+  const canViewDag = permissions.includes("task.view_dag");
+  // Run-level readers without task.view_dag never enter node-scoped views:
+  // the server also omits the snapshot and attempts, and these derived nulls
+  // keep deep-linked ?node= / ?attempt= URLs on the All logs view.
+  const selectedNodeId = canViewDag ? selectedNodeState : null;
+  const logNodeId = canViewDag ? logNodeState : null;
+  const logAttemptId = canViewDag ? logAttemptState : null;
+  const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
+  const noDagView = runLoaded && !canViewDag;
   const canDownloadArtifacts = permissions.includes("task.download_artifacts");
   const canViewLogs = permissions.includes("task.view_logs");
-  const canViewXcom = permissions.includes("task.view_xcom");
+  const canViewXcom = canViewDag && permissions.includes("task.view_xcom");
   const effectiveConsoleTab: ConsoleTab =
     consoleTab === "xcom" && runLoaded && !canViewXcom
       ? "logs"
@@ -915,7 +923,7 @@ export function RunDetailView({
   if (forbidden) return <Forbidden />;
 
   return (
-    <div className="run-detail-page">
+    <div className={`run-detail-page${noDagView ? " run-detail-page--no-dag" : ""}`}>
       <PageHeader
         title={`Run ${runId}`}
         description={
@@ -1042,7 +1050,10 @@ export function RunDetailView({
         </section>
       ) : null}
       {run ? (
-        <div className="run-detail-workspace" ref={workspaceRef}>
+        <div
+          className={`run-detail-workspace${noDagView ? " run-detail-workspace--no-dag" : ""}`}
+          ref={workspaceRef}
+        >
           {waiting.length > 0 ? (
             <Alert
               type="info"
@@ -1112,89 +1123,93 @@ export function RunDetailView({
               }
             />
           ) : null}
-          <div className="run-detail-canvas">
-            <div className="run-detail-canvas__bar">
-              <span className="run-detail-canvas__hint" data-testid="run-canvas-hint">
-                {snapshotNodeCount(run.definition) === 0
-                  ? "This run has no DAG snapshot"
-                  : runCanvasHint({
-                      selected: selectedNodeId !== null,
-                      canViewLogs,
-                      canViewXcom,
-                      canDownloadArtifacts,
-                    })
-                }
-              </span>
-              <Space size={8} className="run-detail-canvas__actions">
-                {selectedNodeId !== null ? (
-                  <Button size="small" data-testid="canvas-all-nodes" onClick={showAllNodes}>
-                    All nodes
-                  </Button>
-                ) : null}
-                <Button
-                  size="small"
-                  disabled={selectedNodeId === null}
-                  onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}
-                >
-                  Logs
-                </Button>
-                <Button
-                  size="small"
-                  disabled={selectedNodeId === null || !allowReopen}
-                  onClick={() => selectedNodeId && openRetry(selectedNodeId)}
-                >
-                  Retry from node
-                </Button>
-                {allowMarkSuccess ? (
+          {canViewDag ? (
+            <div className="run-detail-canvas">
+              <div className="run-detail-canvas__bar">
+                <span className="run-detail-canvas__hint" data-testid="run-canvas-hint">
+                  {snapshotNodeCount(run.definition) === 0
+                    ? "This run has no DAG snapshot"
+                    : runCanvasHint({
+                        selected: selectedNodeId !== null,
+                        canViewLogs,
+                        canViewXcom,
+                        canDownloadArtifacts,
+                      })
+                  }
+                </span>
+                <Space size={8} className="run-detail-canvas__actions">
+                  {selectedNodeId !== null ? (
+                    <Button size="small" data-testid="canvas-all-nodes" onClick={showAllNodes}>
+                      All nodes
+                    </Button>
+                  ) : null}
                   <Button
                     size="small"
-                    icon={<Check aria-hidden="true" />}
-                    disabled={!canMarkSuccess}
-                    onClick={confirmMarkSuccess}
+                    disabled={selectedNodeId === null}
+                    onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}
                   >
-                    Mark Success
+                    Logs
                   </Button>
-                ) : null}
-              </Space>
-            </div>
-            {snapshotNodeCount(run.definition) === 0 ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <EmptyHint
-                    title="This run has no DAG snapshot"
-                    hint="The snapshot is the graph captured when the run was queued."
-                  />
-                }
-              />
-            ) : (
-              <OperatorCatalogProvider entries={catalogEntries}>
-                <RunSnapshotDiagram
-                  definition={run.definition}
-                  attempts={attempts}
-                  selectedNodeId={selectedNodeId}
-                  onSelectNode={selectNode}
-                  onOpenAttempts={openNodeAttempts}
-                  className="is-fill"
-                  fitToken={fitToken}
+                  <Button
+                    size="small"
+                    disabled={selectedNodeId === null || !allowReopen}
+                    onClick={() => selectedNodeId && openRetry(selectedNodeId)}
+                  >
+                    Retry from node
+                  </Button>
+                  {allowMarkSuccess ? (
+                    <Button
+                      size="small"
+                      icon={<Check aria-hidden="true" />}
+                      disabled={!canMarkSuccess}
+                      onClick={confirmMarkSuccess}
+                    >
+                      Mark Success
+                    </Button>
+                  ) : null}
+                </Space>
+              </div>
+              {snapshotNodeCount(run.definition) === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    <EmptyHint
+                      title="This run has no DAG snapshot"
+                      hint="The snapshot is the graph captured when the run was queued."
+                    />
+                  }
                 />
-              </OperatorCatalogProvider>
-            )}
-          </div>
+              ) : (
+                <OperatorCatalogProvider entries={catalogEntries}>
+                  <RunSnapshotDiagram
+                    definition={run.definition}
+                    attempts={attempts}
+                    selectedNodeId={selectedNodeId}
+                    onSelectNode={selectNode}
+                    onOpenAttempts={openNodeAttempts}
+                    className="is-fill"
+                    fitToken={fitToken}
+                  />
+                </OperatorCatalogProvider>
+              )}
+            </div>
+          ) : null}
           <section
             className={`run-console${consoleOpen ? " is-open" : " is-collapsed"}`}
-            style={{ height: consoleOpen ? consoleHeight : 52 }}
+            style={{ height: consoleOpen ? (noDagView ? "auto" : consoleHeight) : 52 }}
             aria-label="Run console"
           >
-            <div
-              className="run-console__resize"
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Resize console"
-              onPointerDown={beginResize}
-            >
-              <GripHorizontal aria-hidden="true" />
-            </div>
+            {canViewDag ? (
+              <div
+                className="run-console__resize"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize console"
+                onPointerDown={beginResize}
+              >
+                <GripHorizontal aria-hidden="true" />
+              </div>
+            ) : null}
             <div className="run-console__header">
               <div className="run-console__tabs" role="tablist" aria-label="Run console tabs">
                 <button
@@ -1263,7 +1278,9 @@ export function RunDetailView({
                 ) : effectiveConsoleTab === "logs" ? (
                   <>
                     <span>All logs</span>
-                    <span className="run-console__attempt">All nodes</span>
+                    <span className="run-console__attempt">
+                      {noDagView ? "Run output" : "All nodes"}
+                    </span>
                   </>
                 ) : (
                   <span className="run-console__attempt">No node selected</span>
@@ -1402,6 +1419,7 @@ export function RunDetailView({
                       onLogViewChange={setLogView}
                       embedded
                       showArtifactsBar={false}
+                      hideNodeIdentity={noDagView}
                     />
                   ) : (
                   <>

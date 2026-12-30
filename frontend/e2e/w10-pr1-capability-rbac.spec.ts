@@ -55,7 +55,7 @@ async function waitForRunLogs(page: Page, runId: number) {
   );
 }
 
-test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycle, and zero-403 UI gating", async ({
+test("W10-PR1: 14 atomic permissions, editable & resettable system role lifecycle, and zero-403 UI gating", async ({
   page,
   browser,
 }) => {
@@ -292,7 +292,7 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
   await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toContainText("(7)");
-  await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(6)");
+  await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(7)");
   await expect(page.getByRole("checkbox", { name: "Run task" }).first()).toBeVisible();
 
   const runnerRow = page
@@ -316,13 +316,16 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
   }
   await page.getByRole("button", { name: "Light theme" }).click();
 
-  // 2. Global Admin grants view_logs, view_xcom, mark_success and select_version to Runner and saves.
+  // 2. Global Admin grants view_dag, view_logs, view_xcom, mark_success and select_version to Runner and saves.
   await page.getByRole("tab", { name: "Tasks", exact: true }).click();
   const selectVersionCheckbox = runnerRow.getByRole("checkbox", { name: "Choose run version" });
   await expect(selectVersionCheckbox).toBeEnabled();
   await selectVersionCheckbox.check();
 
   await page.getByRole("tab", { name: "Runs", exact: true }).click();
+  const viewDagCheckbox = runnerRow.getByRole("checkbox", { name: "View run DAG" });
+  await expect(viewDagCheckbox).toBeEnabled();
+  await viewDagCheckbox.check();
   const viewLogsCheckbox = runnerRow.getByRole("checkbox", { name: "View technical logs" });
   await expect(viewLogsCheckbox).toBeEnabled();
   await viewLogsCheckbox.check();
@@ -423,8 +426,11 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
     await signIn(runnerAfterPage, runnerUser, userPass);
     await runnerAfterPage.goto(`/runs/${runId}?node=py_fail&attempt=${pyFailAttemptId}`);
     await expect(runnerAfterPage.getByTestId("log-view-all")).toHaveCount(0);
-    await expect(runnerAfterPage.locator(".run-console__log")).toContainText("W10_USER_OUTPUT_OK");
-    await expect(runnerAfterPage.locator(".run-console__log")).not.toContainText("W10_TECH_SECRET_999");
+    await expect(runnerAfterPage.locator(".run-detail-canvas")).toHaveCount(0);
+    await expect(runnerAfterPage.getByRole("button", { name: "Retry from node" })).toHaveCount(0);
+    const resetConsole = runnerAfterPage.getByRole("region", { name: "Run log console" });
+    await expect(resetConsole).toContainText("W10_USER_OUTPUT_OK");
+    await expect(resetConsole).not.toContainText("W10_TECH_SECRET_999");
 
     const xcomDeniedLogs = waitForRunLogs(runnerAfterPage, runId);
     await runnerAfterPage.goto(`/runs/${runId}?console=xcom`);
@@ -439,7 +445,7 @@ test("W10-PR1: 13 atomic permissions, editable & resettable system role lifecycl
       timeout: 30_000,
     });
     await expect(runnerAfterPage.getByRole("button", { name: "Mark Run Success" })).toHaveCount(0);
-    await runnerAfterPage.locator(".react-flow__node").filter({ hasText: "Fail node" }).click();
+    await expect(runnerAfterPage.locator(".react-flow__node")).toHaveCount(0);
     await expect(runnerAfterPage.getByRole("button", { name: "Mark Success" })).toHaveCount(0);
     expect(
       (await runnerAfterPage.request.post(`/api/runs/${markRun2}/mark-success`)).status(),

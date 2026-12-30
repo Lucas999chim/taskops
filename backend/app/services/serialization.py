@@ -218,6 +218,79 @@ def strip_run_definition(payload: dict) -> dict:
     return payload
 
 
+def strip_run_node_structure(payload: dict) -> dict:
+    """Remove the graph snapshot and every node-level detail from a run payload.
+
+    Used for human callers without ``task.view_dag`` on the run's task. The
+    run-level summary stays intact: status, timestamps, trigger actor, inputs,
+    progress counters, permissions, and technical-log visibility. Per-node
+    attempts (which carry node ids, labels, operators, and node-level timing)
+    and the single-node ``try_node_id`` field are dropped so a caller cannot
+    reconstruct the internal topology through the API.
+    """
+    strip_run_definition(payload)
+    payload["attempts"] = []
+    payload.pop("try_node_id", None)
+    return payload
+
+
+def redact_run_log_node_identity(payload: dict) -> dict:
+    """Merge aggregated log segments into one neutral run-output segment.
+
+    Callers without ``task.view_dag`` may still read the run-level output log,
+    but segment node ids, labels, operators, and per-node statuses would reveal
+    the hidden graph. The concatenated log text, run timestamps, and run status
+    stay available so the All logs view keeps working.
+    """
+    nodes = payload.get("nodes")
+    if not isinstance(nodes, list):
+        return payload
+    texts: list[str] = []
+    omitted = False
+    truncated = False
+    for row in nodes:
+        if not isinstance(row, dict):
+            continue
+        text = row.get("log")
+        if isinstance(text, str) and text:
+            texts.append(text)
+        omitted = omitted or bool(row.get("log_omitted"))
+        truncated = truncated or bool(row.get("log_truncated"))
+    combined = "\n".join(texts)
+    payload["nodes"] = [
+        {
+            "node_id": "run-output",
+            "label": "Run output",
+            "operator_type": None,
+            "attempt_id": None,
+            "attempt_number": None,
+            "retry_index": None,
+            "status": payload.get("status") or "running",
+            "started_at": payload.get("started_at"),
+            "finished_at": payload.get("finished_at"),
+            "duration_ms": None,
+            "error": None,
+            "log": combined,
+            "log_truncated": truncated,
+            "log_omitted": omitted,
+            "log_bytes": len(combined.encode("utf-8")),
+            "failure_cause": None,
+        }
+    ]
+    return payload
+
+
+def redact_run_artifact_producers(payload: dict) -> dict:
+    """Hide node attribution from run artifacts for callers without view_dag."""
+    artifacts = payload.get("artifacts")
+    if isinstance(artifacts, list):
+        for row in artifacts:
+            if isinstance(row, dict):
+                row["producer_node_id"] = None
+                row["producer_node_name"] = None
+    return payload
+
+
 def sanitize_run_payload(payload: dict) -> dict:
     """Strip technical log paths and internal error details from a run payload."""
     payload["can_view_technical_logs"] = False

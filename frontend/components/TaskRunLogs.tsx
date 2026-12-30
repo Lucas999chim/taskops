@@ -72,6 +72,7 @@ export function TaskRunLogs({
   onLogViewChange,
   embedded = false,
   showArtifactsBar = true,
+  hideNodeIdentity = false,
 }: {
   runId: number | null;
   logs: RunLogs | null;
@@ -85,6 +86,9 @@ export function TaskRunLogs({
   onLogViewChange?: (view: LogViewMode) => void;
   embedded?: boolean;
   showArtifactsBar?: boolean;
+  /** Merge every node segment into one neutral output stream for callers
+   * without task.view_dag so node ids, labels, and operators stay hidden. */
+  hideNodeIdentity?: boolean;
 }) {
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
@@ -116,15 +120,42 @@ export function TaskRunLogs({
   const outputOnly = activeView === "output";
   const nodes = useMemo(() => {
     const raw = logs?.nodes ?? [];
-    if (!outputOnly) return raw;
     const encoder = new TextEncoder();
-    return raw.map((node) => {
-      const filtered = filterUserLogLines(node.log);
-      return filtered === node.log
-        ? node
-        : { ...node, log: filtered, log_bytes: encoder.encode(filtered).length };
-    });
-  }, [logs, outputOnly]);
+    const visibleNodes = outputOnly
+      ? raw.map((node) => {
+          const filtered = filterUserLogLines(node.log);
+          return filtered === node.log
+            ? node
+            : { ...node, log: filtered, log_bytes: encoder.encode(filtered).length };
+        })
+      : raw;
+    if (!hideNodeIdentity) return visibleNodes;
+    if (visibleNodes.length === 0) return [];
+    const combinedLog = visibleNodes
+      .map((node) => node.log)
+      .filter((text) => text !== "")
+      .join("\n");
+    return [
+      {
+        node_id: "run-output",
+        label: "Run output",
+        operator_type: null,
+        attempt_id: null,
+        attempt_number: null,
+        retry_index: null,
+        status: logs?.status ?? "running",
+        started_at: logs?.started_at ?? null,
+        finished_at: logs?.finished_at ?? null,
+        duration_ms: null,
+        error: null,
+        log: combinedLog,
+        log_truncated: visibleNodes.some((node) => node.log_truncated),
+        log_omitted: visibleNodes.some((node) => node.log_omitted),
+        log_bytes: encoder.encode(combinedLog).length,
+        failure_cause: null,
+      },
+    ];
+  }, [logs, outputOnly, hideNodeIdentity]);
   function handleViewChange(next: LogViewMode) {
     if (!canViewTechnicalLogs) return;
     if (onLogViewChange) onLogViewChange(next);
@@ -275,11 +306,15 @@ export function TaskRunLogs({
           <span className="text-[11px] tabular-nums text-fg-muted">v{logs.version}</span>
         ) : null}
         {logs ? (
-          <span className="text-[11px] tabular-nums text-fg-muted">
-            {summary.nodes} nodes · {summary.failed} failed
-            {summary.active > 0 ? ` · ${summary.active} active` : ""}
-            {summary.omitted > 0 ? ` · ${summary.omitted} omitted` : ""}
-          </span>
+          hideNodeIdentity ? (
+            <span className="text-[11px] tabular-nums text-fg-muted">Run output</span>
+          ) : (
+            <span className="text-[11px] tabular-nums text-fg-muted">
+              {summary.nodes} nodes · {summary.failed} failed
+              {summary.active > 0 ? ` · ${summary.active} active` : ""}
+              {summary.omitted > 0 ? ` · ${summary.omitted} omitted` : ""}
+            </span>
+          )
         ) : null}
         {logs ? (
           <span className="text-[11px] tabular-nums text-fg-muted">
@@ -324,30 +359,34 @@ export function TaskRunLogs({
               </button>
             </div>
           ) : null}
-          <Select<string>
-            aria-label="Node filter"
-            value={activeFilter}
-            onChange={(value) => setNodeFilter(value ?? "all")}
-            options={[
-              { value: "all", label: "All nodes" },
-              ...nodes.map((node) => ({
-                value: node.node_id,
-                label: `${node.label} (${node.node_id})`,
-              })),
-            ]}
-            style={{ width: 190 }}
-            className="h-7 border-border bg-surface-2 text-xs text-fg-secondary"
-          />
-          <ConsoleButton
-            label="Expand all"
-            onClick={() => updateCollapsed(() => Object.fromEntries(nodes.map((node) => [node.node_id, false])))}
-            disabled={nodes.length === 0}
-          />
-          <ConsoleButton
-            label="Collapse all"
-            onClick={() => updateCollapsed(() => Object.fromEntries(nodes.map((node) => [node.node_id, true])))}
-            disabled={nodes.length === 0}
-          />
+          {hideNodeIdentity ? null : (
+            <>
+              <Select<string>
+                aria-label="Node filter"
+                value={activeFilter}
+                onChange={(value) => setNodeFilter(value ?? "all")}
+                options={[
+                  { value: "all", label: "All nodes" },
+                  ...nodes.map((node) => ({
+                    value: node.node_id,
+                    label: `${node.label} (${node.node_id})`,
+                  })),
+                ]}
+                style={{ width: 190 }}
+                className="h-7 border-border bg-surface-2 text-xs text-fg-secondary"
+              />
+              <ConsoleButton
+                label="Expand all"
+                onClick={() => updateCollapsed(() => Object.fromEntries(nodes.map((node) => [node.node_id, false])))}
+                disabled={nodes.length === 0}
+              />
+              <ConsoleButton
+                label="Collapse all"
+                onClick={() => updateCollapsed(() => Object.fromEntries(nodes.map((node) => [node.node_id, true])))}
+                disabled={nodes.length === 0}
+              />
+            </>
+          )}
           <ConsoleButton label="Copy" onClick={() => void copyAll()} disabled={visible.length === 0}>
             <Copy className="size-3.5" aria-hidden="true" />
           </ConsoleButton>
@@ -397,9 +436,10 @@ export function TaskRunLogs({
             data-testid="log-omitted"
             className="mb-2 rounded-md border border-[var(--tone-cancelled-border)] bg-[var(--tone-cancelled-bg)] px-2.5 py-2 text-[11px] leading-5 text-[var(--tone-cancelled-text)]"
           >
-            This console reached its 8 MiB total log limit. {summary.omitted} node segment
-            {summary.omitted === 1 ? " was" : "s were"} omitted; open the DAG view to download the
-            full log.
+            This console reached its 8 MiB total log limit.{" "}
+            {hideNodeIdentity
+              ? "Some output was omitted from this view."
+              : `${summary.omitted} node segment${summary.omitted === 1 ? " was" : "s were"} omitted; open the DAG view to download the full log.`}
           </p>
         ) : null}
         {runId === null ? (
@@ -433,6 +473,7 @@ export function TaskRunLogs({
                 open={collapsed[node.node_id] !== true}
                 outputOnly={outputOnly}
                 canViewTechnicalLogs={canViewTechnicalLogs}
+                hideIdentity={hideNodeIdentity}
                 onToggle={() =>
                   updateCollapsed((current) => ({
                     ...current,
@@ -491,6 +532,7 @@ function NodeSegment({
   open,
   outputOnly,
   canViewTechnicalLogs,
+  hideIdentity,
   onToggle,
   highlight,
 }: {
@@ -498,6 +540,7 @@ function NodeSegment({
   open: boolean;
   outputOnly: boolean;
   canViewTechnicalLogs: boolean;
+  hideIdentity: boolean;
   onToggle: () => void;
   highlight: NodeLogHighlight;
 }) {
@@ -529,7 +572,11 @@ function NodeSegment({
         ) : (
           <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span className="font-mono text-[11px] text-fg-muted">[{node.operator_type ?? "node"}]</span>
+        {hideIdentity ? null : (
+          <span className="font-mono text-[11px] text-fg-muted">
+            [{node.operator_type ?? "node"}]
+          </span>
+        )}
         <span className="truncate font-medium">{node.label}</span>
         <StatusTag status={node.status} />
         <span className="tabular-nums text-fg-secondary">
@@ -552,12 +599,15 @@ function NodeSegment({
         <div className="border-t border-border px-2.5 py-2">
           {node.log_omitted ? (
             <p className="mb-1 text-[11px] text-[var(--tone-cancelled-text)]">
-              Log omitted: this response reached the 8 MiB console limit. Open the DAG view to
-              download the full log.
+              {hideIdentity
+                ? "Log omitted: this response reached the 8 MiB console limit."
+                : "Log omitted: this response reached the 8 MiB console limit. Open the DAG view to download the full log."}
             </p>
           ) : node.log_truncated ? (
             <p className="mb-1 text-[11px] text-[var(--tone-cancelled-text)]">
-              Older lines were truncated. Open the DAG view to download the full log.
+              {hideIdentity
+                ? "Older lines were truncated."
+                : "Older lines were truncated. Open the DAG view to download the full log."}
             </p>
           ) : null}
           {node.log ? (

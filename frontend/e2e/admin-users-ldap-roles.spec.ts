@@ -227,7 +227,7 @@ test("admin users merge LDAP allowlist, refine API clients, and manage system ro
     await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Runs", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toContainText("(7)");
-    await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(6)");
+    await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(7)");
     await page.getByLabel("Search roles").fill("Runner");
     const runnerRow = page.getByRole("row").filter({ hasText: /^Runner/ });
     await expect(runnerRow).toBeVisible({ timeout: 20_000 });

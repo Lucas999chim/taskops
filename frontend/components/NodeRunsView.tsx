@@ -109,10 +109,17 @@ function nodeRunsCacheKey(filters: NodeRunFilters, page: number): string {
   return `node-runs:p=${page}&${stable.toString()}`;
 }
 
-export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] }) {
+export function NodeRunsView({
+  tasks,
+  hasAnyTasks = true,
+}: {
+  tasks: { id: number; name: string }[];
+  hasAnyTasks?: boolean;
+}) {
   const searchParams = useSearchParams();
   const { me } = useSession();
   const canClearAny = Boolean(me?.is_global_admin || me?.can_clear_any);
+  const noDagAccess = hasAnyTasks && tasks.length === 0;
   const { message } = App.useApp();
   const [filters, setFilters] = useState<NodeRunFilters>(() => ({
     ...nodeFiltersFromParams(searchParams),
@@ -748,19 +755,23 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         title={
                           error
                             ? "Node runs could not be loaded"
-                            : filtersActive
-                              ? "No node runs match these filters"
-                              : EMPTY_COPY.title
+                            : noDagAccess
+                              ? "No node runs visible with your current role permissions."
+                              : filtersActive
+                                ? "No node runs match these filters"
+                                : EMPTY_COPY.title
                         }
                         hint={
                           error
                             ? "Use Retry above to load the list again."
-                            : filtersActive
-                              ? "Clear or adjust the filters to see more node runs."
-                              : EMPTY_COPY.hint
+                            : noDagAccess
+                              ? "Ask an administrator for the View run DAG permission on a task to see its node runs."
+                              : filtersActive
+                                ? "Clear or adjust the filters to see more node runs."
+                                : EMPTY_COPY.hint
                         }
                         action={
-                          filtersActive ? (
+                          filtersActive && !noDagAccess ? (
                             <Button variant="outline" size="sm" onClick={resetFilters}>
                               Clear filters
                             </Button>
