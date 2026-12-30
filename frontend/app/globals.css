@@ -723,7 +723,7 @@
 
 @media (min-width: 1024px) and (max-width: 1279px) {
   .design-toolbar {
-    gap: 6px;
+    gap: 4px;
   }
 
   .design-target-label {
@@ -731,7 +731,11 @@
   }
 
   .design-version-select {
-    width: 184px;
+    width: 176px;
+  }
+
+  .design-toolbar > button {
+    padding-inline: 12px;
   }
 }
 
