@@ -114,8 +114,25 @@ def test_mark_node_success_is_state_only_and_keeps_downstream(client):
     assert marked.status_code == 200, marked.text
     body = marked.json()
     assert body["status"] == "failed"
-    assert _attempt(body, "a")["status"] == "success"
-    assert _attempt(body, "a")["read_only"] is True
+    marked_attempt = _attempt(body, "a")
+    assert marked_attempt["status"] == "success"
+    assert marked_attempt["read_only"] is True
+    assert marked_attempt["marked_success_by"] == "local-admin"
+    assert marked_attempt["marked_success_at"] is not None
+    assert body["marked_success_by"] is None
+    assert body["marked_success_at"] is None
+    assert body["manual_marks"]["is_marked_success"] is True
+    assert body["manual_marks"]["scope"] == "nodes"
+    assert body["manual_marks"]["marked_nodes_count"] == 1
+    assert body["manual_marks"]["actors"] == ["local-admin"]
+    assert body["manual_marks"]["latest_marked_at"] == marked_attempt["marked_success_at"]
+    assert body["manual_marks"]["nodes"] == [
+        {
+            "node_id": "a",
+            "marked_by": "local-admin",
+            "marked_at": marked_attempt["marked_success_at"],
+        }
+    ]
 
     # Downstream keeps its existing attempt: nothing is queued or dispatched.
     after_b = _attempt(body, "b")
@@ -156,6 +173,10 @@ def test_mark_node_success_finishes_the_run_when_every_node_succeeded(client):
     assert placeholder_after["id"] == placeholder_before["id"]
     assert placeholder_after["status"] == "success"
     assert placeholder_after["read_only"] is True
+    assert placeholder_after["marked_success_by"] is None
+    assert body["marked_success_by"] is None
+    assert body["manual_marks"]["scope"] == "nodes"
+    assert body["manual_marks"]["actors"] == ["local-admin"]
 
     detail = _latest_mark_audit(client)["detail"]
     assert detail["status"] == "success"
@@ -258,12 +279,15 @@ def test_mark_node_success_refuses_queued_running_debug_and_bad_targets(client):
     assert missing.json()["detail"]["reason"] == "node_not_in_graph"
 
 
-def test_mark_run_success_marks_every_node_and_the_placeholder(client):
+def test_mark_run_success_marks_only_the_run_and_preserves_node_states(client):
     dag_id = _dag(client, "run level", _graph("exit 1", "true"))
     failed = _run(client, dag_id)
     assert failed["status"] == "failed"
     assert _attempt(failed, "a")["status"] == "failed"
     assert _attempt(failed, "b")["status"] == "cancelled"
+    before_a = _attempt(failed, "a")
+    before_b = _attempt(failed, "b")
+    before_start = _attempt(failed, "start")
     placeholder_before = _placeholder(failed)
     assert placeholder_before["status"] == "failed"
 
@@ -271,27 +295,85 @@ def test_mark_run_success_marks_every_node_and_the_placeholder(client):
     assert marked.status_code == 200, marked.text
     body = marked.json()
     assert body["status"] == "success"
-    for node_id in ("start", "a", "b"):
-        row = _attempt(body, node_id)
-        assert row["status"] == "success"
-        assert row["read_only"] is True
+    assert body["marked_success_by"] == "local-admin"
+    assert body["marked_success_at"] is not None
+
+    # Every node attempt keeps its real status, timing, and mark metadata.
+    after_start = _attempt(body, "start")
+    after_a = _attempt(body, "a")
+    after_b = _attempt(body, "b")
+    assert after_start["status"] == "success"
+    assert after_start["marked_success_by"] is None
+    assert after_a["id"] == before_a["id"]
+    assert after_a["status"] == "failed"
+    assert after_a["read_only"] is False
+    assert after_a["started_at"] == before_a["started_at"]
+    assert after_a["finished_at"] == before_a["finished_at"]
+    assert after_a["marked_success_by"] is None
+    assert after_a["marked_success_at"] is None
+    assert after_b["id"] == before_b["id"]
+    assert after_b["status"] == "cancelled"
+    assert after_b["read_only"] is False
+    assert after_b["marked_success_by"] is None
+    assert after_b["marked_success_at"] is None
+
     placeholder_after = _placeholder(body)
     assert placeholder_after["id"] == placeholder_before["id"]
     assert placeholder_after["status"] == "success"
     assert placeholder_after["read_only"] is True
     assert not [row for row in body["attempts"] if row["status"] == "queued"]
 
+    assert body["manual_marks"] == {
+        "is_marked_success": True,
+        "scope": "run",
+        "marked_nodes_count": 0,
+        "actors": ["local-admin"],
+        "latest_marked_at": body["marked_success_at"],
+        "nodes": [],
+    }
+
     detail = _latest_mark_audit(client)["detail"]
     assert detail["scope"] == "run"
     assert detail["previous_status"] == "failed"
     assert detail["status"] == "success"
-    assert detail["marked_node_ids"] == ["a", "b"]
+    assert detail["marked_node_ids"] == []
+    assert detail["preserved_node_statuses"] == {
+        "cancelled": 1,
+        "failed": 1,
+        "success": 1,
+    }
+    assert before_a["id"] in detail["unchanged_node_attempt_ids"]
+    assert before_b["id"] in detail["unchanged_node_attempt_ids"]
+    assert before_start["id"] in detail["unchanged_node_attempt_ids"]
     assert detail["dispatched_node_ids"] == []
     assert placeholder_before["id"] in detail["frozen_attempt_ids"]
     assert detail["placeholder_attempt_ids"] == [placeholder_before["id"]]
 
-    # Nothing was queued for the worker; the override is purely state.
+    # Nothing was queued for the worker; the mark is purely state.
     assert poll_once() is None
+
+
+def test_mark_node_success_still_works_after_mark_run_success(client):
+    dag_id = _dag(client, "run then node", _graph("exit 1", "true"))
+    failed = _run(client, dag_id)
+    marked_run = client.post(f"/runs/{failed['id']}/mark-success")
+    assert marked_run.status_code == 200, marked_run.text
+
+    marked_node = client.post(f"/runs/{failed['id']}/nodes/a/mark-success")
+    assert marked_node.status_code == 200, marked_node.text
+    body = marked_node.json()
+    assert body["status"] == "success"
+    node = _attempt(body, "a")
+    assert node["status"] == "success"
+    assert node["read_only"] is True
+    assert node["marked_success_by"] == "local-admin"
+    assert node["marked_success_at"] is not None
+    assert _attempt(body, "b")["status"] == "cancelled"
+    assert body["marked_success_by"] == "local-admin"
+    assert body["manual_marks"]["scope"] == "both"
+    assert body["manual_marks"]["marked_nodes_count"] == 1
+    assert body["manual_marks"]["actors"] == ["local-admin"]
+    assert [row["node_id"] for row in body["manual_marks"]["nodes"]] == ["a"]
 
 
 def test_mark_run_success_requires_task_mark_success(client):
@@ -336,3 +418,26 @@ def test_mark_run_success_refuses_queued_running_debug_success_and_missing(clien
 
     missing = client.post("/runs/999999/mark-success")
     assert missing.status_code == 404
+
+
+def test_mark_run_success_after_node_mark_keeps_existing_node_mark(client):
+    dag_id = _dag(client, "node then run", _graph("exit 1", "true"))
+    failed = _run(client, dag_id)
+    marked_node = client.post(f"/runs/{failed['id']}/nodes/a/mark-success")
+    assert marked_node.status_code == 200, marked_node.text
+    assert marked_node.json()["status"] == "failed"
+    node_at = _attempt(marked_node.json(), "a")["marked_success_at"]
+
+    marked_run = client.post(f"/runs/{failed['id']}/mark-success")
+    assert marked_run.status_code == 200, marked_run.text
+    body = marked_run.json()
+    assert body["status"] == "success"
+    assert body["marked_success_by"] == "local-admin"
+    assert _attempt(body, "a")["status"] == "success"
+    assert _attempt(body, "a")["marked_success_by"] == "local-admin"
+    assert _attempt(body, "a")["marked_success_at"] == node_at
+    assert _attempt(body, "b")["status"] == "cancelled"
+    assert _attempt(body, "b")["marked_success_by"] is None
+    assert body["manual_marks"]["scope"] == "both"
+    assert body["manual_marks"]["marked_nodes_count"] == 1
+    assert body["manual_marks"]["actors"] == ["local-admin"]

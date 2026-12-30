@@ -43,6 +43,8 @@ export type AttemptRef = {
   reschedule_at?: string | null;
   reschedule_summary?: string | null;
   sensor_state?: Record<string, unknown> | null;
+  marked_success_by?: string | null;
+  marked_success_at?: string | null;
 };
 
 /** Child run id stored by trigger_task in the attempt's sensor_state. */

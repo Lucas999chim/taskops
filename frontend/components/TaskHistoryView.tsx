@@ -10,6 +10,7 @@ import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau, kindLabel, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
+import { readManualMarks, type ManualMarks } from "@/lib/markSuccessDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import type { TaskPermission } from "@/lib/session";
 import { RefreshCw } from "lucide-react";
@@ -29,6 +30,7 @@ type RunRow = {
   kind: DisplayKind;
   version: number;
   scheduled?: boolean;
+  manual_marks: ManualMarks | null;
 };
 
 type TaskBody = {
@@ -270,7 +272,7 @@ export function TaskHistoryView({
     {
       title: "Status",
       dataIndex: "status",
-      render: (status: string) => <StatusTag status={status} />,
+      render: (status: string, row) => <StatusTag status={status} manual={row.manual_marks} />,
     },
     {
       title: "Trigger",
@@ -647,6 +649,7 @@ function readHistoryRun(item: unknown): RunRow | null {
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
     scheduled: row.scheduled === true,
+    manual_marks: readManualMarks(row.manual_marks),
   };
 }
 

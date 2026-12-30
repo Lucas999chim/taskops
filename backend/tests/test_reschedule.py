@@ -471,11 +471,17 @@ def test_mark_success_freezes_a_rescheduled_attempt(client, node_mode):
         assert run is not None
         run.status = RunStatus.FAILED
         session.commit()
-    marked = client.post(f"/runs/{run_id}/mark-success")
+    marked = client.post(f"/runs/{run_id}/nodes/wait/mark-success")
     assert marked.status_code == 200, marked.text
     body = marked.json()
-    assert body["status"] == "success"
+    # Mark Node Success freezes the rescheduled attempt as a manual success.
     assert _attempt(client, run_id, "wait")["status"] == "success"
+    assert _attempt(client, run_id, "wait")["read_only"] is True
+    assert _attempt(client, run_id, "wait")["marked_success_by"] == "local-admin"
+    assert _attempt(client, run_id, "wait")["marked_success_at"] is not None
+    # The downstream node was never executed, so the run stays failed.
+    assert body["status"] == "failed"
+    assert body["manual_marks"]["scope"] == "nodes"
 
 
 def test_debug_wait_previews_instead_of_blocking(client):

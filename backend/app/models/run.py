@@ -191,6 +191,12 @@ class Run(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    # Manual Mark Run Success metadata. Null means the run was not marked at
+    # the run level; node-level marks live on the latest Attempt per node.
+    marked_success_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    marked_success_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     @property
     def kind(self) -> DisplayKind:

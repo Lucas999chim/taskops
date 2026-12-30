@@ -157,6 +157,13 @@ class Attempt(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    # Manual Mark Node Success metadata. Only the newest attempt per node
+    # counts; legacy rows stay null and are treated as unmarked.
+    marked_success_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    marked_success_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),

@@ -42,6 +42,7 @@ from app.services.access import (
 )
 from app.services.graph import is_empty_graph
 from app.services.heartbeat import latest_worker_heartbeat
+from app.services.manual_marks import manual_marks_by_run
 from app.services.rbac import Actor
 from app.services.schedule import summarize_schedule
 from app.services.heartbeat import worker_oracle_driver_health
@@ -201,9 +202,27 @@ def _status_counts(session: Session, dag_ids: set[int], window: Window) -> dict:
         )
     ).one()
     total, succeeded, failed, cancelled, running, queued, avg_delay = row
+    succeeded_ids = list(
+        session.scalars(
+            select(Run.id).where(
+                Run.dag_id.in_(dag_ids),
+                Run.listed_as("formal"),
+                started >= window.start_utc,
+                started <= window.end_utc,
+                Run.status == RunStatus.SUCCESS,
+            )
+        ).all()
+    )
+    succeeded_marks = manual_marks_by_run(session, succeeded_ids)
+    marked_succeeded = sum(
+        1
+        for run_id in succeeded_ids
+        if (succeeded_marks.get(int(run_id)) or {}).get("is_marked_success")
+    )
     return {
         "total_runs": int(total or 0),
         "succeeded": int(succeeded or 0),
+        "marked_succeeded": marked_succeeded,
         "failed": int(failed or 0),
         "cancelled": int(cancelled or 0),
         "running": int(running or 0),
@@ -232,6 +251,8 @@ def _failed_node_counts(
             Run.listed_as("formal"),
             started >= window.start_utc,
             started <= window.end_utc,
+            Run.status != RunStatus.SUCCESS,
+            Attempt.node_id.is_not(None),
             Attempt.status == RunStatus.FAILED,
             Attempt.read_only.is_(False),
         )
@@ -294,10 +315,30 @@ def _task_rows(
         .where(Run.dag_id.in_(dag_ids), Run.listed_as("formal"))
         .subquery()
     )
-    recent: dict[int, list[dict]] = {}
-    for row in session.execute(
+    recent_rows = session.execute(
         select(ranked).where(ranked.c.position <= RECENT_RUNS_PER_TASK)
-    ).all():
+    ).all()
+    window_succeeded_rows = session.execute(
+        select(Run.id, Run.dag_id).where(
+            Run.dag_id.in_(dag_ids),
+            Run.listed_as("formal"),
+            started >= window.start_utc,
+            started <= window.end_utc,
+            Run.status == RunStatus.SUCCESS,
+        )
+    ).all()
+    marked_run_ids = {int(row.id) for row in recent_rows} | {
+        int(row.id) for row in window_succeeded_rows
+    }
+    marks = manual_marks_by_run(session, marked_run_ids)
+    marked_by_dag: dict[int, int] = {}
+    for row in window_succeeded_rows:
+        if (marks.get(int(row.id)) or {}).get("is_marked_success"):
+            marked_by_dag[int(row.dag_id)] = marked_by_dag.get(int(row.dag_id), 0) + 1
+
+    recent: dict[int, list[dict]] = {}
+    for row in recent_rows:
+        mark = marks.get(int(row.id)) or {}
         recent.setdefault(int(row.dag_id), []).append(
             {
                 "id": int(row.id),
@@ -305,6 +346,10 @@ def _task_rows(
                 "created_at": _iso(row.created_at),
                 "started_at": _iso(row.started_at),
                 "finished_at": _iso(row.finished_at),
+                "is_marked_success": bool(mark.get("is_marked_success")),
+                "marked_success_actors": list(mark.get("actors") or []),
+                "marked_success_at": mark.get("latest_marked_at"),
+                "manual_marks": mark,
             }
         )
 
@@ -336,6 +381,7 @@ def _task_rows(
                 "recent_runs": history,
                 "runs_in_range": stats["runs"],
                 "failed_in_range": stats["failed"],
+                "marked_succeeded": marked_by_dag.get(dag.id, 0),
                 "success_rate": (
                     round(stats["succeeded"] / finished * 100, 1) if finished else None
                 ),
@@ -711,6 +757,7 @@ def _empty(
         "kpis": {
             "total_runs": 0,
             "succeeded": 0,
+            "marked_succeeded": 0,
             "failed": 0,
             "cancelled": 0,
             "running": 0,

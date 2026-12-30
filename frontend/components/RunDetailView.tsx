@@ -20,7 +20,12 @@ import {
 } from "@/components/RunSnapshotDiagram";
 import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { useSession } from "@/components/SessionGate";
-import { StatusTag } from "@/components/StatusTag";
+import { PortalHoverTooltip, StatusTag } from "@/components/StatusTag";
+import {
+  manualMarkTooltip,
+  readManualMarks,
+  runMarkHeaderLabel,
+} from "@/lib/markSuccessDisplay";
 import { apiFetch } from "@/lib/api";
 import {
   triggerChildRunId,
@@ -91,7 +96,7 @@ const REASON_TEXT: Record<string, string> = {
   duplicate_retry_node: "The same node was listed twice.",
   node_not_in_downstream: "A selected node is not downstream of the node you clicked.",
   mark_success_refused_while_queued_or_running:
-    "Mark Success is available after the run finishes. A queued or running run cannot be overridden.",
+    "Mark Success is available after the run finishes. A queued or running run cannot be marked.",
   mark_success_requires_formal_run: "Mark Success is only available on formal runs.",
   node_not_in_graph: "This node is not part of the run snapshot.",
   node_already_succeeded: "This node already succeeded.",
@@ -120,6 +125,8 @@ type AttemptRow = {
   first_started_at?: string | null;
   reschedule_at?: string | null;
   reschedule_summary?: string | null;
+  marked_success_by?: string | null;
+  marked_success_at?: string | null;
   sensor_state?: {
     kind?: unknown;
     summary?: unknown;
@@ -156,6 +163,9 @@ type RunBody = {
   control_nodes?: number;
   permissions?: string[];
   can_view_technical_logs?: boolean;
+  marked_success_by?: string | null;
+  marked_success_at?: string | null;
+  manual_marks?: unknown;
 };
 
 type ConsoleTab = "logs" | "xcom" | "artifacts";
@@ -232,6 +242,12 @@ export function RunDetailView({
   const permissions = useMemo(() => run?.permissions ?? [], [run?.permissions]);
   const runLoaded = run !== null;
   const runStatus = run?.status ?? null;
+  const manualMarks = useMemo(
+    () => readManualMarks(run?.manual_marks),
+    [run?.manual_marks],
+  );
+  const runMarkLabel = runMarkHeaderLabel(manualMarks);
+  const runMarkTooltip = manualMarkTooltip(manualMarks);
   const canViewDag = permissions.includes("task.view_dag");
   // Run-level readers without task.view_dag never enter node-scoped views:
   // the server also omits the snapshot and attempts, and these derived nulls
@@ -932,7 +948,14 @@ export function RunDetailView({
         tags={
           run ? (
             <Space size={8}>
-              <StatusTag status={run.status} testId="run-status" />
+              <StatusTag status={run.status} testId="run-status" manual={manualMarks} />
+              {runMarkLabel ? (
+                <PortalHoverTooltip content={runMarkTooltip ?? runMarkLabel}>
+                  <span data-testid="manual-mark-summary" className="inline-flex">
+                    <Tag color="gold">{runMarkLabel}</Tag>
+                  </span>
+                </PortalHoverTooltip>
+              ) : null}
               {run.node_mode && inProgress && !stopping ? (
                 <Tag color="blue">
                   {`Running ${runningNodes} / ${run.node_max_parallel ?? 0}`}
@@ -1614,7 +1637,7 @@ export function RunDetailView({
         <Alert
           type="warning"
           showIcon
-          title="Status override only"
+          title="Node status only"
           description="No execution is triggered. To run downstream nodes, clear them manually."
         />
       </Modal>
@@ -1630,14 +1653,14 @@ export function RunDetailView({
         onOk={() => void performMarkRunSuccess()}
       >
         <Typography.Paragraph style={{ marginTop: 0 }}>
-          Updates this run and all remaining unfinished nodes to Succeeded, and records an
-          audit entry.
+          Marks this run as Succeeded and records an audit entry. Every node keeps its
+          current status and attempts, including Failed, Cancelled, and Succeeded nodes.
         </Typography.Paragraph>
         <Alert
           type="warning"
           showIcon
-          title="Status override only"
-          description="No nodes will be executed."
+          title="Run status only"
+          description="No nodes will be executed or queued. Use Mark Success on a node to mark that node individually."
         />
       </Modal>
     </div>

@@ -176,6 +176,8 @@ def _clear_locked(
             worker_id=None,
             heartbeat_at=None,
             requeue_count=0,
+            marked_success_by=None,
+            marked_success_at=None,
         )
     )
     if result.rowcount != 1:

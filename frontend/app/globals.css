@@ -553,6 +553,14 @@
   border-color: var(--tone-success-border);
 }
 
+/* Manually marked node: dashed green border and ringed green status dot. */
+.react-flow__node .operator-node.is-run-success.is-marked-success,
+.react-flow__node:hover .operator-node.is-run-success.is-marked-success,
+.react-flow__node .operator-node.is-selected.is-run-success.is-marked-success {
+  border-color: var(--tone-success-border);
+  border-style: dashed;
+}
+
 .react-flow__node .operator-node.is-run-failed,
 .react-flow__node .operator-node.is-run-check-failed,
 .react-flow__node:hover .operator-node.is-run-failed,
@@ -1838,6 +1846,11 @@
   background: var(--tone-success-dot);
 }
 
+.operator-node__dot.is-run-success.is-marked-success {
+  background: var(--tone-success-dot);
+  box-shadow: 0 0 0 2px var(--tone-warning-dot);
+}
+
 .operator-node__dot.is-run-failed,
 .operator-node__dot.is-run-check-failed {
   background: var(--tone-failed-dot);
@@ -1885,6 +1898,12 @@
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
+}
+
+.operator-node__status [data-testid="manual-badge"] {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 5px;
 }
 
 .operator-node__port.is-true {

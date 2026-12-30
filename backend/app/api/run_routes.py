@@ -52,6 +52,7 @@ from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
 from app.services.graph import node_map
 from app.services.lifecycle import load_attempts
+from app.services.manual_marks import manual_marks_by_run
 from app.services.logs import (
     attempt_log_file,
     filter_user_log_lines,
@@ -185,6 +186,7 @@ def list_runs(
         else []
     )
     page_permissions = task_permissions_many(session, actor, page_dags)
+    page_marks = manual_marks_by_run(session, [run.id for run, _name, _number in rows])
     items = []
     for run, name, number in rows:
         item = run_list_payload(
@@ -192,6 +194,7 @@ def list_runs(
             name,
             version=number,
             node_counts=counts.get(run.id),
+            manual_marks=page_marks.get(run.id),
         )
         if not can_view_run_dag(
             actor, page_permissions.get(run.dag_id, frozenset())

@@ -289,6 +289,8 @@ export type NodeRunRow = {
   finished_at: string | null;
   duration_ms: number | null;
   error_summary: string | null;
+  marked_success_by: string | null;
+  marked_success_at: string | null;
 };
 
 export function readNodeRun(item: unknown): NodeRunRow | null {
@@ -329,6 +331,10 @@ export function readNodeRun(item: unknown): NodeRunRow | null {
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
     duration_ms: typeof row.duration_ms === "number" ? row.duration_ms : null,
     error_summary: typeof row.error_summary === "string" ? row.error_summary : null,
+    marked_success_by:
+      typeof row.marked_success_by === "string" ? row.marked_success_by : null,
+    marked_success_at:
+      typeof row.marked_success_at === "string" ? row.marked_success_at : null,
   };
 }
 

@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
+import { singleNodeManualMarks } from "@/lib/markSuccessDisplay";
 import { knownOperatorIds, useOperatorCatalog } from "@/lib/operatorCatalog";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
@@ -588,7 +589,7 @@ export function NodeRunsView({
         data-testid="node-runs-table-card"
       >
         <div className="relative overflow-hidden rounded-t-xl">
-          <Table className="min-w-[1420px]">
+          <Table className="min-w-[1478px]">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-10">
@@ -599,7 +600,7 @@ export function NodeRunsView({
                     onChange={togglePage}
                   />
                 </TableHead>
-                <TableHead className="w-[120px]">Status</TableHead>
+                <TableHead className="w-[178px]">Status</TableHead>
                 <TableHead className="w-[180px]">Node</TableHead>
                 <TableHead className="w-[220px]">Task</TableHead>
                 <TableHead className="w-[120px]">Run</TableHead>
@@ -646,7 +647,18 @@ export function NodeRunsView({
                           />
                         </TableCell>
                         <TableCell>
-                          <StatusTag status={row.status} />
+                          <StatusTag
+                            status={row.status}
+                            manual={
+                              row.status === "success"
+                                ? singleNodeManualMarks(
+                                    row.node_id,
+                                    row.marked_success_by,
+                                    row.marked_success_at,
+                                  )
+                                : null
+                            }
+                          />
                           {row.status === "rescheduled" && row.reschedule_at ? (
                             <div className="mt-1 max-w-[13rem] text-[11px] leading-4 text-fg-muted">
                               Next check <TimestampCell value={row.reschedule_at} now={now} />

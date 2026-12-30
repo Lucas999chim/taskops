@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
+import { readManualMarks, type ManualMarks } from "@/lib/markSuccessDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
   getQueryCache,
@@ -78,6 +79,7 @@ type RunRow = {
   nodes_succeeded: number;
   nodes_failed: number;
   nodes_running: number;
+  manual_marks: ManualMarks | null;
 };
 
 const EMPTY_COPY = {
@@ -399,10 +401,10 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         data-testid="task-runs-table-card"
       >
         <div className="relative overflow-hidden rounded-t-xl">
-          <Table className="min-w-[1180px] table-fixed">
+          <Table className="min-w-[1230px] table-fixed">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[128px] px-3">Status</TableHead>
+                <TableHead className="w-[178px] px-3">Status</TableHead>
                 <TableHead className="w-[116px] px-3">Run</TableHead>
                 <TableHead className="w-[112px] px-3">Task</TableHead>
                 <TableHead className="w-[68px] px-3">Nodes</TableHead>
@@ -447,7 +449,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         className="cursor-pointer"
                       >
                         <TableCell className="px-3">
-                          <StatusTag status={row.status} />
+                          <StatusTag status={row.status} manual={row.manual_marks} />
                         </TableCell>
                         <TableCell className="px-3">
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
@@ -596,6 +598,7 @@ function readRun(item: unknown): RunRow | null {
     nodes_succeeded: numberOrZero(row.nodes_succeeded),
     nodes_failed: numberOrZero(row.nodes_failed),
     nodes_running: numberOrZero(row.nodes_running),
+    manual_marks: readManualMarks(row.manual_marks),
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,

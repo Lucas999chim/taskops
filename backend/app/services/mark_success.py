@@ -1,25 +1,31 @@
-"""Operator overrides that mark work succeeded without executing anything.
+"""Operator marks that record work as succeeded without executing anything.
 
 Two levels are available on a finished formal run:
 
 ``Mark Node Success``
     Only the selected node is recorded as succeeded. Its newest attempt is
-    frozen as succeeded, older retry rows for that node become read-only, and
-    the run is re-evaluated: it becomes ``succeeded`` only when every node in
-    the snapshot now reports success. Downstream nodes are never queued or
-    dispatched; an operator who wants them to run uses Clear on those nodes.
+    frozen as succeeded with the marking actor and time, older retry rows for
+    that node become read-only, and the run is re-evaluated: it becomes
+    ``succeeded`` only when every node in the snapshot now reports success.
+    Downstream nodes are never queued or dispatched; an operator who wants them
+    to run uses Clear on those nodes.
 
 ``Mark Run Success``
-    The run and every node that is not yet succeeded are recorded as
-    succeeded. The run-level placeholder attempt is synced too, so a stale
-    failed or cancelled row cannot disagree with the run. No operator runs and
-    no downstream node is queued.
+    Only the run row is recorded as succeeded, with the marking actor and
+    time. Every node attempt (``node_id IS NOT NULL``) keeps its existing
+    status, timing, and mark metadata untouched. The run-level placeholder
+    attempt (``node_id IS NULL``) is synced too so a stale failed or cancelled
+    row cannot disagree with the run. No operator runs and no downstream node
+    is queued.
 
-Every override writes one ``mark_success`` audit row. The detail describes the
-scope, the statuses before and after, and the attempt ids that were frozen.
+Every mark writes one ``mark_success`` audit row. The detail describes the
+scope, the statuses before and after, and which attempts were frozen or left
+untouched.
 """
 
 from __future__ import annotations
+
+from datetime import datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -62,7 +68,7 @@ def mark_node_success(*, run_id: int, node_id: str, actor: str) -> dict:
 
 
 def mark_run_success(*, run_id: int, actor: str) -> dict:
-    """Mark the run and every node in it succeeded without executing anything."""
+    """Mark the run succeeded without changing any node attempt."""
     with immediate_transaction() as tx:
         payload = _mark_run_locked(tx.session, run_id=run_id, actor=actor)
         tx.commit()
@@ -84,7 +90,7 @@ def _mark_node_locked(
         raise MarkSuccessRejected("node_already_succeeded")
 
     marked_id, frozen = _freeze_attempt(
-        session, run=run, node_id=node_id, attempt=previous
+        session, run=run, node_id=node_id, attempt=previous, actor=actor
     )
     statuses = {name: status_value(attempt.status) for name, attempt in latest.items()}
     statuses[node_id] = "success"
@@ -120,39 +126,39 @@ def _mark_run_locked(session: Session, *, run_id: int, actor: str) -> dict:
     if current is RunStatus.SUCCESS:
         raise MarkSuccessRejected("run_already_succeeded")
 
-    nodes = _node_ids(version.definition)
+    now = utcnow()
     attempts = load_attempts(session, run.id)
-    latest = _latest_attempts(attempts)
-    writable_ids = [attempt.id for attempt in attempts if not attempt.read_only]
+    # Only run-level placeholder rows (node_id IS NULL) may follow the run
+    # status. Every node attempt keeps its real status and timing.
     placeholder_ids = [
         attempt.id
         for attempt in attempts
         if attempt.node_id is None and not attempt.read_only
     ]
-    marked_node_ids: list[str] = []
-    marked_attempt_ids: list[int] = []
-    frozen: list[int] = []
-    for name in sorted(nodes):
-        attempt = latest.get(name)
-        if attempt is not None and status_value(attempt.status) == "success":
-            continue
-        marked_node_ids.append(name)
-        final_id, ids = _freeze_attempt(
-            session, run=run, node_id=name, attempt=attempt
-        )
-        marked_attempt_ids.append(final_id)
-        frozen.extend(ids)
+    _set_writable_success(session, placeholder_ids, marked_at=now)
 
-    # Freeze every writable row that is not already covered: the run-level
-    # placeholder, success rows that stayed writable, and any attempt on a
-    # node that left the snapshot. No stale row may keep a non-success status
-    # under a succeeded run.
-    frozen_set = set(frozen)
-    remaining = [attempt_id for attempt_id in writable_ids if attempt_id not in frozen_set]
-    if remaining:
-        _set_writable_success(session, remaining)
-        frozen.extend(remaining)
-    _finish_success(session, run)
+    node_attempts = [attempt for attempt in attempts if attempt.node_id is not None]
+    unchanged_node_attempt_ids = [attempt.id for attempt in node_attempts]
+    latest = _latest_attempts(attempts)
+    preserved_statuses: dict[str, int] = {}
+    for attempt in latest.values():
+        key = status_value(attempt.status)
+        preserved_statuses[key] = preserved_statuses.get(key, 0) + 1
+
+    result = session.execute(
+        update(Run)
+        .where(Run.id == run.id)
+        .values(
+            status=RunStatus.SUCCESS,
+            finished_at=now,
+            worker_id=None,
+            marked_success_by=actor,
+            marked_success_at=now,
+        )
+    )
+    if result.rowcount != 1:
+        raise MarkSuccessRejected("lost_update", status_code=409)
+    session.flush()
 
     append_audit(
         session,
@@ -164,10 +170,11 @@ def _mark_run_locked(session: Session, *, run_id: int, actor: str) -> dict:
             "scope": "run",
             "previous_status": status_value(current),
             "status": status_value(RunStatus.SUCCESS),
-            "marked_node_ids": marked_node_ids,
-            "marked_attempt_ids": marked_attempt_ids,
-            "frozen_attempt_ids": frozen,
-            "placeholder_attempt_ids": placeholder_ids,
+            "marked_node_ids": [],
+            "preserved_node_statuses": dict(sorted(preserved_statuses.items())),
+            "unchanged_node_attempt_ids": unchanged_node_attempt_ids,
+            "frozen_attempt_ids": list(placeholder_ids),
+            "placeholder_attempt_ids": list(placeholder_ids),
             "dispatched_node_ids": [],
         },
     )
@@ -231,15 +238,17 @@ def _freeze_attempt(
     run: Run,
     node_id: str,
     attempt: Attempt | None,
+    actor: str,
 ) -> tuple[int, list[int]]:
-    """Store the override on the newest row, creating one when none exists.
+    """Store the mark on the newest row, creating one when none exists.
 
     Returns the id of the row that now carries the success status and the ids
     this call actually froze, so the audit reports facts rather than
-    candidates.
+    candidates. Only the newest node row receives ``marked_success_by/at``;
+    older retry rows are frozen as superseded history.
     """
+    now = utcnow()
     if attempt is None:
-        now = utcnow()
         attempt = Attempt(
             run_id=run.id,
             node_id=node_id,
@@ -249,16 +258,17 @@ def _freeze_attempt(
             read_only=True,
             started_at=now,
             finished_at=now,
+            marked_success_by=actor,
+            marked_success_at=now,
             created_at=now,
         )
         session.add(attempt)
         session.flush()
         return attempt.id, [attempt.id]
     if attempt.read_only:
-        # A read-only attempt cannot be updated in place. Append the override
-        # as a newer frozen row so the UI's newest-attempt rule shows success.
-        now = utcnow()
-        override = Attempt(
+        # A read-only attempt cannot be updated in place. Append the mark as
+        # a newer frozen row so the UI's newest-attempt rule shows success.
+        marked = Attempt(
             run_id=run.id,
             node_id=node_id,
             attempt_number=int(attempt.attempt_number or 0) + 1,
@@ -266,12 +276,14 @@ def _freeze_attempt(
             status=AttemptStatus.SUCCESS,
             read_only=True,
             started_at=attempt.started_at or now,
-            finished_at=now,
+            finished_at=attempt.finished_at or now,
+            marked_success_by=actor,
+            marked_success_at=now,
             created_at=now,
         )
-        session.add(override)
+        session.add(marked)
         session.flush()
-        return override.id, [override.id]
+        return marked.id, [marked.id]
     # Older retry rows stay writable until their target row is frozen. They
     # are superseded history now: freeze them too, so the newest-attempt rule
     # in the API and the UI cannot fall back to a failed retry.
@@ -287,29 +299,44 @@ def _freeze_attempt(
         ).all()
     )
     if older:
-        _set_writable_success(session, older)
-    _set_writable_success(session, [target_id])
+        _set_writable_success(session, older, marked_at=now)
+    _set_writable_success(
+        session,
+        [target_id],
+        marked_by=actor,
+        marked_at=now,
+    )
     return target_id, [*older, target_id]
 
 
-def _set_writable_success(session: Session, attempt_ids: list[int]) -> None:
+def _set_writable_success(
+    session: Session,
+    attempt_ids: list[int],
+    *,
+    marked_by: str | None = None,
+    marked_at: datetime | None = None,
+) -> None:
     if not attempt_ids:
         return
-    now = utcnow()
+    now = marked_at or utcnow()
+    values: dict[str, object] = {
+        "status": AttemptStatus.SUCCESS,
+        "read_only": True,
+        "failure_cause": None,
+        "started_at": func.coalesce(Attempt.started_at, now),
+        "finished_at": func.coalesce(Attempt.finished_at, now),
+        "error_summary": None,
+    }
+    if marked_by is not None:
+        values["marked_success_by"] = marked_by
+        values["marked_success_at"] = now
     session.execute(
         update(Attempt)
         .where(
             Attempt.id.in_(attempt_ids),
             Attempt.read_only.is_(False),
         )
-        .values(
-            status=AttemptStatus.SUCCESS,
-            read_only=True,
-            failure_cause=None,
-            started_at=func.coalesce(Attempt.started_at, now),
-            finished_at=func.coalesce(Attempt.finished_at, now),
-            error_summary=None,
-        )
+        .values(**values)
     )
     session.flush()
 
