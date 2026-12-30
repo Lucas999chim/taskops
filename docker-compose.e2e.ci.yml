@@ -1,0 +1,21 @@
+# CI-only build cache overrides for the E2E compose stack. The base
+# docker-compose.yml stays unchanged for local development and deployment.
+services:
+  api:
+    build:
+      cache_from:
+        - type=gha,scope=taskops-backend
+      cache_to:
+        - type=gha,mode=max,scope=taskops-backend,ignore-error=true
+  worker:
+    build:
+      cache_from:
+        - type=gha,scope=taskops-backend
+      cache_to:
+        - type=gha,mode=max,scope=taskops-backend,ignore-error=true
+  frontend:
+    build:
+      cache_from:
+        - type=gha,scope=taskops-frontend
+      cache_to:
+        - type=gha,mode=max,scope=taskops-frontend,ignore-error=true
