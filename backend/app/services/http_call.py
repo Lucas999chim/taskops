@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import io
 import os
 import re
@@ -88,6 +89,10 @@ class _AbortError(httpcore.ConnectError):
     """Connecting, TLS handshake, or stream registration lost an abort race."""
 
 
+class _FdExhaustedError(httpcore.ConnectError):
+    """The process or system ran out of file descriptors to duplicate a socket."""
+
+
 def _shutdown_and_close(sock: Any) -> None:
     """Shut a socket down and close it, ignoring already-closed errors.
 
@@ -113,12 +118,22 @@ def _dup_socket(sock: socket.socket) -> socket.socket | None:
     """
     try:
         fd = os.dup(sock.fileno())
-    except (OSError, ValueError):
+    except ValueError:
+        return None
+    except OSError as exc:
+        if exc.errno in (errno.EMFILE, errno.ENFILE):
+            raise _FdExhaustedError(
+                f"cannot duplicate socket: {exc.strerror or exc}"
+            ) from exc
         return None
     try:
         return socket.socket(sock.family, sock.type, sock.proto, fileno=fd)
-    except OSError:
+    except OSError as exc:
         os.close(fd)
+        if exc.errno in (errno.EMFILE, errno.ENFILE):
+            raise _FdExhaustedError(
+                f"cannot duplicate socket: {exc.strerror or exc}"
+            ) from exc
         return None
 
 
@@ -255,7 +270,19 @@ class _TrackedStream(httpcore.NetworkStream):
         except Exception:
             sock = None
         if isinstance(sock, socket.socket):
-            handle = _dup_socket(sock)
+            try:
+                handle = _dup_socket(sock)
+            except _FdExhaustedError:
+                # Without a duplicate abort() cannot interrupt the handshake;
+                # release this connection instead of starting it unguarded.
+                self._state.discard(self)
+                try:
+                    self._inner.close()
+                except Exception:
+                    pass
+                if self._state.is_aborted():
+                    raise _AbortError("http call aborted") from None
+                raise
             if handle is not None and not self._state.add_handle(handle):
                 handle.close()
                 raise _AbortError("http call aborted")
@@ -266,6 +293,9 @@ class _TrackedStream(httpcore.NetworkStream):
                 timeout=timeout,
             )
         except Exception:
+            # The inner stream closes its own socket on handshake failure, but
+            # this wrapper would otherwise stay tracked forever.
+            self._state.discard(self)
             if self._state.is_aborted():
                 raise _AbortError("http call aborted") from None
             raise
@@ -374,6 +404,15 @@ class _AbortableBackend(httpcore.NetworkBackend):
                         sock.close()
                     except OSError:
                         pass
+                raise
+            except _FdExhaustedError:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                if self._state.is_aborted():
+                    raise _AbortError("http call aborted") from None
                 raise
             except OSError as exc:
                 if sock is not None:

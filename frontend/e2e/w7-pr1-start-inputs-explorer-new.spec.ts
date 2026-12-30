@@ -152,6 +152,7 @@ test("W7-PR1: Start node Inspector edits Run Inputs & Task Variables and removes
     const log = (await logResponse.json()).content as string;
     expect(log).toContain("hello-w7 ops-core");
   } finally {
+    // Cleanup is best-effort: a DAG with run history returns 409, and CI uses a fresh disposable database.
     if (dagId !== null) await deleteBestEffort(page, `/api/dags/${dagId}`);
   }
 });
