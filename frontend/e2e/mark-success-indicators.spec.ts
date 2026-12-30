@@ -107,30 +107,27 @@ async function createTask(
   return { dagId, versionId: (await version.json()).id as number };
 }
 
+async function runStatus(page: Page, runId: number) {
+  return (await json(await page.request.get(`/api/runs/${runId}`))).status as string;
+}
+
 async function triggerAndWait(page: Page, dagId: number, versionId: number, wanted: string) {
   const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
     data: { dag_version_id: versionId, inputs: {} },
   });
   expect(triggered.status(), await triggered.text()).toBe(201);
   const runId = (await triggered.json()).id as number;
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    const body = await json(await page.request.get(`/api/runs/${runId}`));
-    if (body.status === wanted) return runId;
-    if (body.status === "failed" || body.status === "cancelled") {
-      throw new Error(`run ${runId} ended ${body.status}`);
-    }
-    await page.waitForTimeout(500);
-  }
-  throw new Error(`run ${runId} did not reach ${wanted}`);
+  await expect
+    .poll(() => runStatus(page, runId), { timeout: 60_000 })
+    .toBe(wanted);
+  return runId;
 }
 
 async function waitForRunStatus(page: Page, runId: number, wanted: string) {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    const body = await json(await page.request.get(`/api/runs/${runId}`));
-    if (body.status === wanted) return body;
-    await page.waitForTimeout(500);
-  }
-  throw new Error(`run ${runId} did not reach ${wanted}`);
+  await expect
+    .poll(() => runStatus(page, runId), { timeout: 60_000 })
+    .toBe(wanted);
+  return json(await page.request.get(`/api/runs/${runId}`));
 }
 
 test.describe("mark success indicators", () => {
