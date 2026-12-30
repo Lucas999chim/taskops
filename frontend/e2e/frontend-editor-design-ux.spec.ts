@@ -126,6 +126,11 @@ test("expanded editor scrim darkens both themes and placeholder scanning stops a
   try {
     await page.goto(`/tasks/${dagId}/design`);
     await page.getByTestId("operator-node-sql1").click();
+    await page.getByRole("button", { name: "Save draft" }).click();
+    const draftToast = page
+      .locator('[data-toast-container] [role="status"]')
+      .filter({ hasText: "Draft saved" });
+    await expect(draftToast).toBeVisible();
     await page
       .locator('#design-inspector [data-field="sql"]')
       .getByRole("button", { name: "Expand" })
@@ -134,15 +139,41 @@ test("expanded editor scrim darkens both themes and placeholder scanning stops a
     await expect(dialog).toBeVisible();
     const scrim = page.locator(".source-editor-scrim");
 
-    const alphas: Record<string, number> = {};
+    // The expanded editor scrim must cover the still-visible "Draft saved" toast.
+    await expect(draftToast).toBeVisible();
+    const layering = await page.evaluate(() => {
+      const layer = document.querySelector("[data-source-editor-layer]");
+      const toastContainer = document.querySelector("[data-toast-container]");
+      const toast = Array.from(
+        document.querySelectorAll('[data-toast-container] [role="status"]'),
+      ).find((element) => element.textContent?.includes("Draft saved"));
+      if (!layer || !toastContainer || !toast) return null;
+      const box = toast.getBoundingClientRect();
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return {
+        layerZ: Number(getComputedStyle(layer).zIndex),
+        toastZ: Number(getComputedStyle(toastContainer).zIndex),
+        toastWidth: box.width,
+        toastHeight: box.height,
+        topInsideLayer: top !== null && (top === layer || layer.contains(top)),
+        topInsideToast: top !== null && toastContainer.contains(top),
+      };
+    });
+    expect(layering, "scrim and Draft saved toast layering").not.toBeNull();
+    if (layering) {
+      expect(layering.layerZ, "scrim z-index").toBeGreaterThan(layering.toastZ);
+      expect(layering.toastWidth, "Draft saved toast width").toBeGreaterThan(0);
+      expect(layering.toastHeight, "Draft saved toast height").toBeGreaterThan(0);
+      expect(layering.topInsideToast, "Draft saved toast sits below the scrim").toBe(false);
+      expect(layering.topInsideLayer, "topmost hit at the toast is the scrim layer").toBe(true);
+    }
+
+    const expectedAlpha = { light: 0.74, dark: 0.82 } as const;
     for (const theme of ["light", "dark"] as const) {
       await setTheme(page, theme);
       const background = await scrim.evaluate((element) => getComputedStyle(element).backgroundColor);
-      alphas[theme] = parseColor(background)[3];
-      expect(alphas[theme], `${theme} scrim alpha`).toBeGreaterThanOrEqual(0.7);
+      expect(parseColor(background)[3], `${theme} scrim alpha`).toBeCloseTo(expectedAlpha[theme], 5);
     }
-    expect(alphas.light).not.toBeUndefined();
-    expect(alphas.dark).not.toBeUndefined();
     await setTheme(page, "light");
 
     const editor = dialog.locator(".cm-content");
@@ -328,20 +359,28 @@ test("narrow task workspace caps toasts at two and keeps the header reachable at
     let lightToastTone = "";
 
     async function triggerThreeToasts() {
-      const before = await toastContainer.locator('[role="status"]').count();
-      let triggered = 0;
-      while (triggered < 3) {
-        const checked = (await toggle.getAttribute("aria-checked")) === "true";
+      const statuses = toastContainer.locator('[role="status"]');
+      const confirmDialog = page.getByRole("dialog");
+      const overlay = page.locator('[data-slot="dialog-overlay"]');
+      let expectedEnabled = (await toggle.getAttribute("aria-checked")) === "true";
+      for (let triggered = 0; triggered < 3; triggered += 1) {
+        await expect(overlay, "no dialog overlay before toggling").toHaveCount(0);
+        const wasEnabled = expectedEnabled;
+        expectedEnabled = !wasEnabled;
         await toggle.click();
-        if (checked) {
+        if (wasEnabled) {
+          await expect(confirmDialog).toBeVisible();
           await expect(confirmDisable).toBeVisible();
           await confirmDisable.click();
-          await expect(confirmDisable).toHaveCount(0);
+          await expect(confirmDialog).toHaveCount(0);
+          await expect(overlay, "dialog overlay clears after disabling").toHaveCount(0);
         }
-        triggered += 1;
-        await page.waitForTimeout(40);
+        await expect(toggle).toHaveAttribute("aria-checked", String(expectedEnabled));
+        await expect(toggle).toBeEnabled();
+        await expect(overlay).toHaveCount(0);
+        await expect(statuses).toHaveCount(Math.min(triggered + 1, 2));
+        await expect(statuses.last()).toContainText(expectedEnabled ? "Task enabled" : "Task disabled");
       }
-      expect(before).toBeGreaterThanOrEqual(0);
     }
 
     for (const theme of ["light", "dark"] as const) {
@@ -554,16 +593,15 @@ test("sql_export guide example has no horizontal scroll and copies valid JSON", 
       await setTheme(page, theme);
       const metrics = await example.locator("pre").evaluate((element) => {
         const pre = element as HTMLElement;
-        const code = pre.querySelector("code") as HTMLElement | null;
         return {
-          preScroll: pre.scrollWidth,
-          preClient: pre.clientWidth,
-          codeScroll: code?.scrollWidth ?? 0,
-          codeClient: code?.clientWidth ?? 0,
+          scrollWidth: pre.scrollWidth,
+          clientWidth: pre.clientWidth,
         };
       });
-      expect(metrics.preScroll, `${label}: pre scroll width`).toBeLessThanOrEqual(metrics.preClient + 1);
-      expect(metrics.codeScroll, `${label}: code scroll width`).toBeLessThanOrEqual(metrics.codeClient + 1);
+      expect(metrics.clientWidth, `${label}: pre client width`).toBeGreaterThan(0);
+      expect(metrics.scrollWidth, `${label}: pre scroll width`).toBeLessThanOrEqual(
+        metrics.clientWidth + 1,
+      );
     }
 
     await expectNoHorizontalScroll("light", "1280 light");
