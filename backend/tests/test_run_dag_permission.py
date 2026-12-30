@@ -709,6 +709,10 @@ def test_self_read_audits_strip_node_identifiers_without_view_dag(client) -> Non
     for run_id in (mark_a, mark_b):
         marked = client.post(f"/runs/{run_id}/mark-success", headers=user_headers)
         assert marked.status_code == 200, marked.text
+        node_marked = client.post(
+            f"/runs/{run_id}/nodes/secret_step/mark-success", headers=user_headers
+        )
+        assert node_marked.status_code == 200, node_marked.text
     tried_b = client.post(
         f"/dags/{task_b}/try-run",
         headers=user_headers,
@@ -727,15 +731,27 @@ def test_self_read_audits_strip_node_identifiers_without_view_dag(client) -> Non
         for row in rows
         if row["action"] == "clear" and row["resource_type"] == "run"
     }
-    mark_rows = {
-        int(row["resource_id"]): row
+    mark_rows = [
+        row
         for row in rows
         if row["action"] == "mark_success" and row["resource_type"] == "run"
+    ]
+    run_marks = {
+        int(row["resource_id"]): row
+        for row in mark_rows
+        if row["detail"].get("scope") == "run"
+    }
+    node_marks = {
+        int(row["resource_id"]): row
+        for row in mark_rows
+        if row["detail"].get("scope") == "node"
     }
     # Task A grants task.view_dag (Operator): node detail stays.
     assert clear_rows[clear_a]["detail"]["node_ids"]
     assert "secret_step" in clear_rows[clear_a]["detail"]["node_ids"]
-    assert "secret_step" in mark_rows[mark_a]["detail"]["marked_node_ids"]
+    assert node_marks[mark_a]["detail"]["node_id"] == "secret_step"
+    assert "secret_step" in node_marks[mark_a]["detail"]["node_id"]
+    assert run_marks[mark_a]["detail"]["scope"] == "run"
     # Task B has no task.view_dag: every node identifier is stripped, while
     # unrelated run fields stay readable.
     detail_b = clear_rows[clear_b]["detail"]
@@ -743,10 +759,13 @@ def test_self_read_audits_strip_node_identifiers_without_view_dag(client) -> Non
     assert "node_ids" not in detail_b
     assert detail_b["cascade"] is True
     assert detail_b["previous_status"]
-    mark_detail_b = mark_rows[mark_b]["detail"]
-    assert "marked_node_ids" not in mark_detail_b
-    assert "dispatched_node_ids" not in mark_detail_b
-    assert mark_detail_b["scope"] == "run"
+    run_mark_b = run_marks[mark_b]["detail"]
+    assert "marked_node_ids" not in run_mark_b
+    assert "dispatched_node_ids" not in run_mark_b
+    assert run_mark_b["scope"] == "run"
+    node_mark_b = node_marks[mark_b]["detail"]
+    assert "node_id" not in node_mark_b
+    assert node_mark_b["scope"] == "node"
     try_rows = [
         row
         for row in rows

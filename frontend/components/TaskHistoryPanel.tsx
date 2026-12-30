@@ -32,6 +32,7 @@ import {
   setQueryCache,
 } from "@/lib/queryCache";
 import { formatDurationMs, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
+import { readManualMarks, type ManualMarks } from "@/lib/markSuccessDisplay";
 import { isSessionEnding } from "@/lib/session";
 import { diffDefinitions } from "@/lib/versionDiff";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
@@ -47,6 +48,7 @@ type RunRow = {
   kind: DisplayKind;
   version: number;
   scheduled: boolean;
+  manual_marks: ManualMarks | null;
 };
 
 function readRunRow(raw: unknown): RunRow | null {
@@ -63,6 +65,7 @@ function readRunRow(raw: unknown): RunRow | null {
     kind: readDisplayKind(row.kind) ?? "formal",
     version: typeof row.version === "number" ? row.version : 0,
     scheduled: row.scheduled === true,
+    manual_marks: readManualMarks(row.manual_marks),
   };
 }
 
@@ -417,7 +420,7 @@ export function TaskHistoryPanel({
                       </Link>
                     </TableCell>
                     <TableCell className="px-3 py-2">
-                      <StatusTag status={run.status} />
+                      <StatusTag status={run.status} manual={run.manual_marks} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap px-3 py-2 text-xs tabular-nums text-fg-secondary">
                       v{run.version}

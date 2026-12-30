@@ -217,7 +217,7 @@ test("cancel confirmation explains what happens to running and queued nodes", as
   await expect(page.getByText("Run cancelled")).toBeVisible({ timeout: 20_000 });
 });
 
-test("Mark Success overrides a failed node and finishes the run", async ({ page }) => {
+test("Mark Success marks a failed node and finishes the run", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
   const { dagId, versionId } = await createPublishedTask(page, "exit 1");
@@ -242,7 +242,7 @@ test("Mark Success overrides a failed node and finishes the run", async ({ page 
   await expect(dialog).toContainText(
     "Updates this node's status to Succeeded and records an audit entry.",
   );
-  await expect(dialog).toContainText("Status override only");
+  await expect(dialog).toContainText("Node status only");
   await expect(dialog).toContainText(
     "No execution is triggered. To run downstream nodes, clear them manually.",
   );
@@ -263,6 +263,11 @@ test("Mark Success overrides a failed node and finishes the run", async ({ page 
   );
   expect(node.status).toBe("success");
   expect(node.read_only).toBe(true);
+  expect(node.marked_success_by).toBe(USERNAME);
+  expect(node.marked_success_at).not.toBeNull();
+  expect(detail.manual_marks.is_marked_success).toBe(true);
+  expect(detail.manual_marks.scope).toBe("nodes");
+  expect(detail.manual_marks.actors).toContain(USERNAME);
 });
 
 test("node Mark Success is state-only and leaves downstream cancelled", async ({ page }) => {
@@ -332,7 +337,7 @@ test("node Mark Success is state-only and leaves downstream cancelled", async ({
   expect(finished.status).toBe("success");
 });
 
-test("Mark Run Success marks the run, every node, and the placeholder", async ({ page }) => {
+test("Mark Run Success marks only the run and preserves node states", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
   const { dagId, versionId } = await createPublishedTask(
@@ -356,10 +361,12 @@ test("Mark Run Success marks the run, every node, and the placeholder", async ({
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Mark Entire Run as Succeeded?");
   await expect(dialog).toContainText(
-    "Updates this run and all remaining unfinished nodes to Succeeded, and records an audit entry.",
+    "Marks this run as Succeeded and records an audit entry. Every node keeps its current status and attempts, including Failed, Cancelled, and Succeeded nodes.",
   );
-  await expect(dialog).toContainText("Status override only");
-  await expect(dialog).toContainText("No nodes will be executed.");
+  await expect(dialog).toContainText("Run status only");
+  await expect(dialog).toContainText(
+    "No nodes will be executed or queued. Use Mark Success on a node to mark that node individually.",
+  );
   await dialog.getByRole("button", { name: "Mark Run Succeeded" }).click();
   await expect(page.getByText("Run status updated to Succeeded.")).toBeVisible({
     timeout: 20_000,
@@ -367,12 +374,21 @@ test("Mark Run Success marks the run, every node, and the placeholder", async ({
 
   const detail = await (await page.request.get(`/api/runs/${runId}`)).json();
   expect(detail.status).toBe("success");
-  for (const nodeId of ["n2", "n3"]) {
-    const rows = detail.attempts.filter(
-      (row: { node_id: string | null }) => row.node_id === nodeId,
-    );
-    expect(rows[rows.length - 1].status).toBe("success");
-    expect(rows[rows.length - 1].read_only).toBe(true);
+  expect(detail.marked_success_by).toBe(USERNAME);
+  expect(detail.marked_success_at).not.toBeNull();
+  expect(detail.manual_marks.is_marked_success).toBe(true);
+  expect(detail.manual_marks.scope).toBe("run");
+  const n2 = detail.attempts.filter(
+    (row: { node_id: string | null }) => row.node_id === "n2",
+  );
+  const n3 = detail.attempts.filter(
+    (row: { node_id: string | null }) => row.node_id === "n3",
+  );
+  expect(n2[n2.length - 1].status).toBe("failed");
+  expect(n3[n3.length - 1].status).toBe("cancelled");
+  for (const row of [...n2, ...n3]) {
+    expect(row.marked_success_by).toBeNull();
+    expect(row.marked_success_at).toBeNull();
   }
   const placeholder = detail.attempts.filter(
     (row: { node_id: string | null }) => row.node_id === null,
@@ -384,6 +400,12 @@ test("Mark Run Success marks the run, every node, and the placeholder", async ({
   await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success", {
     timeout: 20_000,
   });
+  await expect(page.getByTestId("manual-mark-summary")).toContainText(`Marked by ${USERNAME}`);
+  const failNode = page.locator('[data-testid="snapshot-node-n2"]');
+  await expect(failNode).toContainText(/failed/i);
+  await expect(failNode).not.toHaveAttribute("data-marked-success", "true");
+  const downstreamNode = page.locator('[data-testid="snapshot-node-n3"]');
+  await expect(downstreamNode).toContainText(/cancelled/i);
   await expect(page.getByRole("button", { name: "Mark Run Success" })).toHaveCount(0);
 });
 

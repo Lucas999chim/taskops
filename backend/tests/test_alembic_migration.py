@@ -130,7 +130,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -172,7 +172,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -268,7 +268,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -297,7 +297,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -369,7 +369,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -411,7 +411,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -459,7 +459,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -510,7 +510,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -555,7 +555,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
 
     assert "alert_on_failure" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert {
         "alert_on_failure",
         "alert_smtp_connection_id",
@@ -634,7 +634,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "alert_on_failure" in _columns(database, "dags")
     assert _scalar(
         database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
@@ -704,7 +704,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0010_service_account_role_id"
+            ).scalar_one() == "0011_mark_success_metadata"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -752,7 +752,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert "variables" not in _tables(database)
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "variables" in _tables(database)
     assert {
         "id",
@@ -857,7 +857,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "variables" in _tables(database)
     assert _variable_global_index_is_partial(database)
 
@@ -909,7 +909,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert "sla_alerted_at" not in _columns(database, "runs")
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     checks = _check_constraints(database, "dags")
@@ -987,7 +987,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert _scalar(database, f"SELECT count(*) FROM runs WHERE id = {int(run_id)}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT sla_seconds FROM dags WHERE name = 'sla-existing-task'") is None
@@ -1026,7 +1026,7 @@ def test_trigger_task_parent_migration_round_trip_and_constraints(database):
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
     foreign_keys = [
         fk
@@ -1075,7 +1075,7 @@ def test_trigger_task_parent_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT count(*) FROM runs") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT trigger_depth FROM runs") == 0
     assert _scalar(database, "SELECT parent_run_id FROM runs") is None
@@ -1099,7 +1099,7 @@ def test_dag_enabled_switch_migration_round_trip_and_index(database):
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "is_enabled" in _columns(database, "dags")
     assert "ix_dags_is_enabled" in _index_names(database, "dags")
     assert _scalar(
@@ -1130,7 +1130,7 @@ def test_dag_enabled_switch_migration_round_trip_and_index(database):
     assert _scalar(database, "SELECT count(*) FROM dags") == 2
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert _scalar(database, "SELECT count(*) FROM dags WHERE is_enabled IS TRUE") == 2
 
 
@@ -1174,7 +1174,7 @@ def test_users_global_admin_and_drop_role_mappings_round_trip(database):
 
     # 0008 -> 0009
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "role_mappings" not in _tables(database)
     assert "is_global_admin" in _columns(database, "user_identities")
     assert _scalar(
@@ -1202,7 +1202,7 @@ def test_users_global_admin_and_drop_role_mappings_round_trip(database):
 
     # 0008 -> 0009 again
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "role_mappings" not in _tables(database)
     assert "is_global_admin" in _columns(database, "user_identities")
     assert _scalar(
@@ -1277,7 +1277,7 @@ def test_service_account_role_migration_default_legacy_role_moves_clients_to_run
 
     assert "role_id" not in _columns(database, "service_accounts")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert "role_id" in _columns(database, "service_accounts")
     assert _scalar(database, "SELECT count(*) FROM service_accounts WHERE role_id = %d" % int(runner_id)) == 2
     assert _scalar(database, "SELECT count(*) FROM rbac_roles WHERE name = 'Service Account'") == 0
@@ -1361,7 +1361,7 @@ def test_service_account_role_migration_customized_legacy_role_becomes_custom(da
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
     assert _scalar(database, "SELECT role_id FROM service_accounts WHERE name = 'billing-sync'") == custom_role_id
     assert _scalar(database, "SELECT is_system FROM rbac_roles WHERE id = %d" % int(custom_role_id)) is False
     assert _scalar(database, "SELECT name FROM rbac_roles WHERE id = %d" % int(custom_role_id)) == "Service Account"
@@ -1426,3 +1426,72 @@ def test_service_account_role_migration_creates_runner_when_legacy_roles_are_mis
 
 def get_engine_for_check(url: str):
     return create_engine(url)
+
+
+def test_mark_success_metadata_migration_round_trip_preserves_rows(database):
+    _run_alembic(database, "upgrade", "0010_service_account_role_id")
+    assert "marked_success_by" not in _columns(database, "runs")
+    assert "marked_success_at" not in _columns(database, "runs")
+    assert "marked_success_by" not in _columns(database, "attempts")
+    assert "marked_success_at" not in _columns(database, "attempts")
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            dag_id = connection.execute(
+                text(
+                    "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
+                    "VALUES ('mark-success-metadata', 1, FALSE) RETURNING id"
+                )
+            ).scalar_one()
+            version_id = connection.execute(
+                text(
+                    "INSERT INTO dag_versions (dag_id, version, definition, published) "
+                    "VALUES (:dag, 1, '{\"nodes\": [], \"edges\": []}'::json, TRUE) "
+                    "RETURNING id"
+                ),
+                {"dag": dag_id},
+            ).scalar_one()
+            run_id = connection.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, triggered_by) "
+                    "VALUES (:dag, :version, 'success', 'legacy-user') RETURNING id"
+                ),
+                {"dag": dag_id, "version": version_id},
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO attempts (run_id, node_id, attempt_number, retry_index, status) "
+                    "VALUES (:run, 'legacy-node', 1, 0, 'success')"
+                ),
+                {"run": int(run_id)},
+            )
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
+    for table in ("runs", "attempts"):
+        columns = _columns(database, table)
+        assert {"marked_success_by", "marked_success_at"} <= columns
+    assert _scalar(database, f"SELECT marked_success_by FROM runs WHERE id = {int(run_id)}") is None
+    assert _scalar(database, f"SELECT marked_success_at FROM runs WHERE id = {int(run_id)}") is None
+    assert _scalar(database, "SELECT marked_success_by FROM attempts LIMIT 1") is None
+    assert _scalar(database, "SELECT marked_success_at FROM attempts LIMIT 1") is None
+
+    _run_alembic(database, "downgrade", "0010_service_account_role_id")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0010_service_account_role_id"
+    for table in ("runs", "attempts"):
+        columns = _columns(database, table)
+        assert "marked_success_by" not in columns
+        assert "marked_success_at" not in columns
+    assert _scalar(database, "SELECT count(*) FROM runs WHERE id = %d" % int(run_id)) == 1
+    assert _scalar(database, "SELECT count(*) FROM attempts") == 1
+    assert _scalar(database, "SELECT status FROM attempts LIMIT 1") == "success"
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0011_mark_success_metadata"
+    assert {"marked_success_by", "marked_success_at"} <= _columns(database, "runs")
+    assert {"marked_success_by", "marked_success_at"} <= _columns(database, "attempts")
+    assert _scalar(database, "SELECT count(*) FROM runs") == 1
+    assert _scalar(database, "SELECT count(*) FROM attempts") == 1

@@ -52,6 +52,7 @@ from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
 from app.services.graph import node_map
 from app.services.lifecycle import load_attempts
+from app.services.manual_marks import manual_marks_by_run
 from app.services.logs import (
     attempt_log_file,
     filter_user_log_lines,
@@ -185,6 +186,7 @@ def list_runs(
         else []
     )
     page_permissions = task_permissions_many(session, actor, page_dags)
+    page_marks = manual_marks_by_run(session, [run.id for run, _name, _number in rows])
     items = []
     for run, name, number in rows:
         item = run_list_payload(
@@ -192,6 +194,7 @@ def list_runs(
             name,
             version=number,
             node_counts=counts.get(run.id),
+            manual_marks=page_marks.get(run.id),
         )
         if not can_view_run_dag(
             actor, page_permissions.get(run.dag_id, frozenset())
@@ -689,19 +692,21 @@ def complete_run(
 
 @router.post(
     "/runs/{run_id}/mark-success",
-    summary="Mark the run and every node in it succeeded",
+    summary="Mark the run succeeded while preserving node states",
 )
 def mark_run_success_route(
     run_id: int,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    """Override a finished formal run and every node in it to succeeded.
+    """Mark a finished formal run as succeeded without changing any node state.
 
-    Requires ``task.mark_success`` on the run's task. No operator runs and no
-    downstream node is queued; the run-level
-    placeholder attempt is synced so it cannot keep a failed status. The audit
-    row records the previous status, the marked nodes, and the frozen attempts.
+    Requires ``task.mark_success`` on the run's task. Only the top-level run
+    status becomes succeeded and records the marking actor and time; any
+    run-level placeholder attempt is synced. Every node attempt keeps its real
+    status, timing, and mark metadata, and no operator runs or downstream node
+    is queued. The audit row records the preserved node statuses and the
+    untouched node attempt ids.
     """
     actor = _run_reader(request)
     run = session.get(Run, run_id)
@@ -709,7 +714,7 @@ def mark_run_success_route(
         raise HTTPException(status_code=404, detail="run not found")
     _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.mark_success")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
-    # The request session must not hold a read lock across the override write.
+    # The request session must not hold a read lock across the mark write.
     session.rollback()
     try:
         payload = mark_run_success(run_id=run_id, actor=actor.username)
@@ -735,7 +740,7 @@ def mark_success(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    """Override one non-succeeded node in a finished formal run.
+    """Mark one non-succeeded node in a finished formal run as succeeded.
 
     Requires ``task.mark_success`` on the run's task. Only the selected node
     changes; downstream nodes are not queued. The
@@ -747,7 +752,7 @@ def mark_success(
         raise HTTPException(status_code=404, detail="run not found")
     _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.mark_success")
     can_tech = can_view_technical_logs(session, actor, run.dag_id)
-    # The request session must not hold a read lock across the override write.
+    # The request session must not hold a read lock across the mark write.
     session.rollback()
     try:
         payload = mark_node_success(

@@ -22,6 +22,7 @@ from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.graph import CONTROL_OPERATORS, is_control_operator, node_map
 from app.services.lifecycle import status_value
+from app.services.manual_marks import manual_marks_payload
 from app.services.logs import (
     attempt_log_file,
     log_row_details,
@@ -118,6 +119,9 @@ def attempt_payload(
         "selected_nodes": attempt.selected_nodes,
         "failure_cause": attempt.failure_cause if include_technical_details else None,
         "lease_expires_at": _iso(attempt.lease_expires_at),
+        # Manual Mark Node Success metadata. Legacy rows stay null.
+        "marked_success_by": attempt.marked_success_by,
+        "marked_success_at": _iso(attempt.marked_success_at),
         # Reschedule foundation. Additive for existing API clients. A wake time
         # derived from a secret Variable or sensitive input stays internal for
         # the scheduler and is never returned by the API.
@@ -204,7 +208,17 @@ def run_payload(
         )
         for attempt in attempts
     ]
+    payload["manual_marks"] = manual_marks_payload(
+        run, attempts, include_nodes=True
+    )
     return payload
+
+
+def _strip_manual_mark_nodes(payload: dict) -> None:
+    """Drop per-node mark identities from a run payload."""
+    marks = payload.get("manual_marks")
+    if isinstance(marks, dict):
+        marks.pop("nodes", None)
 
 
 def strip_run_definition(payload: dict) -> dict:
@@ -227,6 +241,7 @@ def strip_run_definition(payload: dict) -> dict:
                 attempt["node_class"] = None
                 attempt["selected_edge"] = None
                 attempt["selected_nodes"] = None
+    _strip_manual_mark_nodes(payload)
     return payload
 
 
@@ -236,6 +251,7 @@ def strip_run_summary_node_ids(payload: dict) -> dict:
         payload["try_node_id"] = None
     if "node_id" in payload:
         payload["node_id"] = None
+    _strip_manual_mark_nodes(payload)
     return payload
 
 
@@ -362,7 +378,9 @@ def _attempt_counts(
     }
 
 
-def run_summary_payload(run: Run, *, version: int) -> dict:
+def run_summary_payload(
+    run: Run, *, version: int, manual_marks: dict | None = None
+) -> dict:
     """Run fields for a history list. Attempt bodies stay on GET /runs/{id}."""
     return {
         "id": run.id,
@@ -383,6 +401,11 @@ def run_summary_payload(run: Run, *, version: int) -> dict:
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
+        "marked_success_by": run.marked_success_by,
+        "marked_success_at": _iso(run.marked_success_at),
+        "manual_marks": (
+            manual_marks if manual_marks is not None else manual_marks_payload(run)
+        ),
     }
 
 
@@ -414,12 +437,14 @@ def run_list_payload(
     *,
     version: int,
     node_counts: Mapping[str, int] | None = None,
+    manual_marks: dict | None = None,
 ) -> dict:
     """Global run list. Same summary as task history, plus the task name and
-    node progress. Callers compute ``node_counts`` for the whole page in one
-    query so the list stays free of per-run N+1 reads.
+    node progress. Callers compute ``node_counts`` and ``manual_marks`` for the
+    whole page in one query each so the list stays free of per-run N+1 reads.
+    List payloads never include ``manual_marks.nodes``.
     """
-    payload = run_summary_payload(run, version=version)
+    payload = run_summary_payload(run, version=version, manual_marks=manual_marks)
     payload["dag_name"] = dag_name
     for key in ("nodes_total", "nodes_succeeded", "nodes_failed", "nodes_running"):
         payload[key] = int(node_counts.get(key, 0)) if node_counts else 0

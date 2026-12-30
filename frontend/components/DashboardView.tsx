@@ -30,6 +30,11 @@ import { Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import {
+  markedRunSummary,
+  runMiniManualMarks,
+  type ManualMarks,
+} from "@/lib/markSuccessDisplay";
+import {
   getQueryCache,
   getQueryCacheEpoch,
   invalidateQueryCacheForStatus,
@@ -81,6 +86,10 @@ type RunMini = {
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
+  is_marked_success?: boolean;
+  marked_success_actors?: string[];
+  marked_success_at?: string | null;
+  manual_marks?: ManualMarks | null;
 };
 
 type DashboardTask = {
@@ -95,6 +104,7 @@ type DashboardTask = {
   recent_runs: RunMini[];
   runs_in_range: number;
   failed_in_range: number;
+  marked_succeeded: number;
   success_rate: number | null;
   schedule_enabled: boolean;
   schedule_timezone: string | null;
@@ -137,6 +147,7 @@ type DashboardPayload = {
   kpis: {
     total_runs: number;
     succeeded: number;
+    marked_succeeded: number;
     failed: number;
     cancelled: number;
     running: number;
@@ -492,7 +503,11 @@ export function DashboardView() {
             <KpiCard
               label="Total runs"
               value={String(kpis?.total_runs ?? 0)}
-              hint={`${kpis?.succeeded ?? 0} succeeded · ${kpis?.cancelled ?? 0} cancelled`}
+              hint={
+                (kpis?.marked_succeeded ?? 0) > 0
+                  ? `${kpis?.succeeded ?? 0} succeeded · ${kpis?.marked_succeeded ?? 0} marked`
+                  : `${kpis?.succeeded ?? 0} succeeded`
+              }
               icon={Layers}
               testId="kpi-total-runs"
             />
@@ -557,7 +572,17 @@ export function DashboardView() {
                     </p>
                   </div>
                   <span className="hidden items-center gap-2 text-[11px] text-fg-muted sm:flex">
-                    <DotLegend color="var(--tone-success-dot)" label="Succeeded" />
+                    <DotLegend
+                      color="var(--tone-success-dot)"
+                      label="Succeeded"
+                      testId="legend-succeeded"
+                    />
+                    <DotLegend
+                      color="var(--tone-success-dot)"
+                      label="Marked"
+                      ring
+                      testId="legend-marked"
+                    />
                     <DotLegend color="var(--tone-failed-dot)" label="Failed" />
                     <DotLegend color="var(--tone-running-dot)" label="Running" />
                   </span>
@@ -725,10 +750,28 @@ function KpiCard({
   );
 }
 
-function DotLegend({ color, label }: { color: string; label: string }) {
+function DotLegend({
+  color,
+  label,
+  ring = false,
+  testId,
+}: {
+  color: string;
+  label: string;
+  ring?: boolean;
+  testId?: string;
+}) {
   return (
-    <span className="inline-flex items-center gap-1">
-      <span aria-hidden="true" className="size-1.5 rounded-full" style={{ backgroundColor: color }} />
+    <span data-testid={testId} className="inline-flex items-center gap-1">
+      <span
+        aria-hidden="true"
+        data-ring={ring ? "true" : undefined}
+        className="size-1.5 rounded-full"
+        style={{
+          backgroundColor: color,
+          boxShadow: ring ? "0 0 0 2px var(--tone-warning-dot)" : undefined,
+        }}
+      />
       {label}
     </span>
   );
@@ -793,6 +836,14 @@ function TaskRow({
             </span>
             <span>
               {percent(task.success_rate)}{" "}
+              {(task.marked_succeeded ?? 0) > 0 ? (
+                <span
+                  data-testid="dashboard-task-marked"
+                  title={`${task.marked_succeeded} manually marked success in this range`}
+                >
+                  · {task.marked_succeeded} marked{" "}
+                </span>
+              ) : null}
               <span className="text-fg-muted/70">({task.runs_in_range} in range)</span>
             </span>
             <span
@@ -814,7 +865,7 @@ function TaskRow({
             </span>
             {lastRun ? (
               <span className="inline-flex items-center gap-1.5">
-                <StatusTag status={lastRun.status} />
+                <StatusTag status={lastRun.status} manual={runMiniManualMarks(lastRun)} />
                 <span>last run {lastRun.id} · {formatRelativeTime(lastRun.finished_at ?? lastRun.started_at, now)}</span>
               </span>
             ) : null}
@@ -829,21 +880,36 @@ function TaskRow({
             {task.recent_runs.length === 0 ? (
               <span className="text-[11px] text-fg-muted">No runs</span>
             ) : (
-              [...task.recent_runs].reverse().map((run) => (
-                <Link
-                  key={run.id}
-                  href={`/runs/${run.id}`}
-                  title={`Run ${run.id} · ${run.status} · ${formatInMacau(run.finished_at ?? run.started_at)}`}
-                  aria-label={`Run ${run.id} ${run.status}`}
-                  className="block rounded-full outline-none transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-ring/60"
-                  style={{
-                    width: 8,
-                    height: 8,
-                    backgroundColor: DOT_COLOR[run.status] ?? "var(--tone-queued-dot)",
-                    opacity: run.status === "success" ? 0.7 : 1,
-                  }}
-                />
-              ))
+              [...task.recent_runs].reverse().map((run) => {
+                const manual = runMiniManualMarks(run);
+                const marked = run.status === "success" && manual?.is_marked_success === true;
+                const markedSummary = marked ? markedRunSummary(manual) : null;
+                return (
+                  <Link
+                    key={run.id}
+                    href={`/runs/${run.id}`}
+                    data-marked-success={marked ? "true" : undefined}
+                    title={
+                      marked
+                        ? `#${run.id} · Succeeded (${markedSummary})`
+                        : `Run ${run.id} · ${run.status} · ${formatInMacau(run.finished_at ?? run.started_at)}`
+                    }
+                    aria-label={
+                      marked
+                        ? `Run ${run.id} Succeeded (${markedSummary})`
+                        : `Run ${run.id} ${run.status}`
+                    }
+                    className="block rounded-full outline-none transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-ring/60"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      backgroundColor: DOT_COLOR[run.status] ?? "var(--tone-queued-dot)",
+                      opacity: run.status === "success" && !marked ? 0.7 : 1,
+                      boxShadow: marked ? "0 0 0 2px var(--tone-warning-dot)" : undefined,
+                    }}
+                  />
+                );
+              })
             )}
           </div>
           <div className="ml-1 flex items-center gap-1">

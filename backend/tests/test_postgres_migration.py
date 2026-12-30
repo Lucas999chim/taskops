@@ -242,7 +242,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
                 assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0010_service_account_role_id"
+            ).scalar_one() == "0011_mark_success_metadata"
     finally:
         engine.dispose()
 

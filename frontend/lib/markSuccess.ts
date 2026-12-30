@@ -7,7 +7,7 @@ export type MarkSuccessAccess = {
   legacyMutate?: boolean;
 };
 
-function canOverrideRun(access: MarkSuccessAccess): boolean {
+function canMarkRun(access: MarkSuccessAccess): boolean {
   if (access.inProgress) return false;
   if (access.debug === true || access.dryRun === true) return false;
   if (access.legacyMutate === true) return true;
@@ -16,10 +16,10 @@ function canOverrideRun(access: MarkSuccessAccess): boolean {
 
 /** Node-level Mark Success applies to finished formal runs only. */
 export function canMarkNodeSuccess(access: MarkSuccessAccess): boolean {
-  return canOverrideRun(access);
+  return canMarkRun(access);
 }
 
 /** Run-level Mark Success also hides once the run already succeeded. */
 export function canMarkRunSuccess(access: MarkSuccessAccess): boolean {
-  return canOverrideRun(access) && access.status !== "success";
+  return canMarkRun(access) && access.status !== "success";
 }

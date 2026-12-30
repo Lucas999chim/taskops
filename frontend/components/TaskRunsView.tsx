@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
+import { readManualMarks, type ManualMarks } from "@/lib/markSuccessDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
   getQueryCache,
@@ -78,6 +79,7 @@ type RunRow = {
   nodes_succeeded: number;
   nodes_failed: number;
   nodes_running: number;
+  manual_marks: ManualMarks | null;
 };
 
 const EMPTY_COPY = {
@@ -402,15 +404,15 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           <Table className="min-w-[1180px] table-fixed">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[128px] px-3">Status</TableHead>
-                <TableHead className="w-[116px] px-3">Run</TableHead>
-                <TableHead className="w-[112px] px-3">Task</TableHead>
-                <TableHead className="w-[68px] px-3">Nodes</TableHead>
-                <TableHead className="w-[76px] px-3 text-right">Duration</TableHead>
-                <TableHead className="w-[168px] px-3">Scheduled</TableHead>
-                <TableHead className="w-[220px] px-3">Started</TableHead>
-                <TableHead className="w-[168px] px-3">Finished</TableHead>
-                <TableHead className="w-[124px] px-3">Trigger</TableHead>
+                <TableHead className="w-[184px] px-3">Status</TableHead>
+                <TableHead className="w-[100px] px-3">Run</TableHead>
+                <TableHead className="w-[100px] px-3">Task</TableHead>
+                <TableHead className="w-[66px] px-3">Nodes</TableHead>
+                <TableHead className="w-[74px] px-3 text-right">Duration</TableHead>
+                <TableHead className="w-[166px] px-3">Scheduled</TableHead>
+                <TableHead className="w-[210px] px-3">Started</TableHead>
+                <TableHead className="w-[166px] px-3">Finished</TableHead>
+                <TableHead className="w-[114px] px-3">Trigger</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -447,7 +449,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         className="cursor-pointer"
                       >
                         <TableCell className="px-3">
-                          <StatusTag status={row.status} />
+                          <StatusTag status={row.status} manual={row.manual_marks} />
                         </TableCell>
                         <TableCell className="px-3">
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
@@ -462,7 +464,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </Badge>
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-[112px] px-3">
+                        <TableCell className="max-w-[100px] px-3">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Link
@@ -504,7 +506,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         <TableCell className="whitespace-nowrap px-3">
                           <TimestampCell value={row.finished_at} now={now} />
                         </TableCell>
-                        <TableCell className="max-w-[124px] px-3">
+                        <TableCell className="max-w-[114px] px-3">
                           <span className="flex min-w-0 items-center gap-1 text-xs text-fg-secondary">
                             {row.scheduled ? (
                               <Clock3 className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
@@ -596,6 +598,7 @@ function readRun(item: unknown): RunRow | null {
     nodes_succeeded: numberOrZero(row.nodes_succeeded),
     nodes_failed: numberOrZero(row.nodes_failed),
     nodes_running: numberOrZero(row.nodes_running),
+    manual_marks: readManualMarks(row.manual_marks),
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,

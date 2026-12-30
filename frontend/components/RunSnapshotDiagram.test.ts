@@ -57,4 +57,36 @@ describe("RunSnapshotDiagram sql_branch handles", () => {
     expect(flow.edges.find((edge) => edge.id === "check->no")?.sourceHandle).toBe("false");
     expect(flow.edges.find((edge) => edge.id === "route->yes")?.sourceHandle).toBeUndefined();
   });
+
+  it("carries manual mark metadata into the snapshot node data", () => {
+    const flow = snapshotFlow(
+      {
+        nodes: [
+          {
+            id: "n",
+            display_name: "Marked node",
+            operator: "bash",
+            config: { command: "exit 1" },
+            position: { x: 0, y: 0 },
+          },
+        ],
+        edges: [],
+      },
+      [
+        {
+          id: 7,
+          node_id: "n",
+          attempt_number: 1,
+          status: "success",
+          read_only: true,
+          marked_success_by: "alice",
+          marked_success_at: "2026-12-31T04:00:00Z",
+        },
+      ],
+      null,
+    );
+    const node = flow.nodes.find((item) => item.id === "n")!;
+    expect(node.data.markedSuccessBy).toBe("alice");
+    expect(node.data.markedSuccessAt).toBe("2026-12-31T04:00:00Z");
+  });
 });

@@ -72,6 +72,7 @@ _TRIGGERS = ("scheduled", "manual")
 _ATTEMPT_COLUMNS = """
          a.id, a.run_id, a.node_id, a.attempt_number, a.retry_index,
          a.status, a.created_at, a.reschedule_at, a.sensor_state,
+         a.marked_success_by, a.marked_success_at,
          cr.dag_id AS run_dag_id, cr.dag_version_id, cr.status AS run_status,
          cr.debug, cr.dry_run, cr.scheduled, cr.triggered_by,"""
 
@@ -105,6 +106,8 @@ SELECT a.id AS attempt_id,
        a.created_at,
        a.reschedule_at,
        a.sensor_state,
+       a.marked_success_by,
+       a.marked_success_at,
        t.started_at,
        t.finished_at,
        t.error_summary
@@ -351,7 +354,8 @@ ranked_attempt AS (
 ),
 current_attempt AS (
   SELECT id, run_id, node_id, attempt_number, retry_index, status, created_at,
-         reschedule_at, sensor_state, node_label, operator,
+         reschedule_at, sensor_state, marked_success_by, marked_success_at,
+         node_label, operator,
          run_dag_id, dag_version_id, run_status, debug, dry_run, scheduled,
          triggered_by
   FROM ranked_attempt
@@ -562,6 +566,8 @@ def _payload(row, *, include_technical_details: bool = True) -> dict:
         "finished_at": finished_at,
         "duration_ms": _duration_ms(started_at, finished_at),
         "error_summary": error_summary,
+        "marked_success_by": row["marked_success_by"],
+        "marked_success_at": _iso(row["marked_success_at"]),
     }
 
 

@@ -56,6 +56,7 @@ from app.services.graph import (
     is_empty_graph,
 )
 from app.services.lifecycle import as_status, load_attempts, transition_run
+from app.services.manual_marks import manual_marks_by_run
 from app.services.node_executor import cancel_node_mode_run
 from app.services.rbac import Actor
 from app.services.schedule import (
@@ -159,9 +160,14 @@ def _dag_runs(
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
     permissions = task_permissions(session, actor, dag)
     show_node_ids = can_view_run_dag(actor, permissions)
+    marks_by_run = manual_marks_by_run(session, [row.id for row, _number in rows])
     items = []
     for row, number in rows:
-        item = run_summary_payload(row, version=number)
+        item = run_summary_payload(
+            row,
+            version=number,
+            manual_marks=marks_by_run.get(row.id),
+        )
         if not show_node_ids:
             strip_run_summary_node_ids(item)
         items.append(item)

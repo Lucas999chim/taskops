@@ -33,6 +33,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Button, Popover, Spin, Tag } from "@/components/ui/kit";
+import { ManualBadge } from "@/components/StatusTag";
+import { singleNodeManualMarks } from "@/lib/markSuccessDisplay";
 import { createContext, useContext, useMemo } from "react";
 
 type SnapshotNodeData = {
@@ -54,6 +56,8 @@ type SnapshotNodeData = {
   waitTag: string | null;
   waitMessage: string | null;
   childRunId: number | null;
+  markedSuccessBy: string | null;
+  markedSuccessAt: string | null;
 };
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
@@ -135,7 +139,13 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
   const tone = snapshotTone(data.status);
   const statusLabel = snapshotStatusLabel(data.status);
   const duration = snapshotDuration(data.startedAt, data.finishedAt);
+  const shownDuration = duration && duration !== "0ms" ? duration : null;
   const labeledBranch = isLabeledBranchNode({ data });
+  const manualMarks =
+    data.status === "success"
+      ? singleNodeManualMarks(id, data.markedSuccessBy, data.markedSuccessAt)
+      : null;
+  const marked = manualMarks !== null;
   const className = [
     "operator-node",
     "snapshot-node",
@@ -145,6 +155,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
     data.selected ? "is-selected" : "",
     tone ? "is-run" : "",
     tone ? `is-run-${tone}` : "",
+    marked ? "is-marked-success" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -171,6 +182,8 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           failureCause={data.failureCause}
           waitMessage={data.waitMessage}
           childRunId={data.childRunId}
+          markedBy={marked ? data.markedSuccessBy : null}
+          markedAt={marked ? data.markedSuccessAt : null}
           onLogs={() => openAttempts(id)}
         />
       }
@@ -179,6 +192,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
         aria-pressed={data.selected}
         className={className}
         data-missing={missing ? "true" : undefined}
+        data-marked-success={marked ? "true" : undefined}
         data-testid={`snapshot-node-${id}`}
         style={{ ["--operator-accent" as string]: accent }}
       >
@@ -207,15 +221,25 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
                     : data.operatorName}
               </div>
             </div>
-            {tone ? <span className={`operator-node__dot is-run-${tone}`} aria-hidden="true" /> : null}
+            {tone ? (
+              <span
+                className={`operator-node__dot is-run-${tone}${marked ? " is-marked-success" : ""}`}
+                aria-hidden="true"
+              />
+            ) : null}
           </div>
           {statusLabel && tone ? (
             <div className={`operator-node__status is-run-${tone}`}>
               <span>{statusLabel}</span>
+              {manualMarks ? <ManualBadge manual={manualMarks} /> : null}
               {(data.status === "running" || data.status === "rescheduled") && !data.control ? (
                 <Spin size="small" />
               ) : null}
-              {duration ? <span className="operator-node__duration">{duration}</span> : null}
+              {shownDuration ? (
+                <span className="operator-node__duration">{shownDuration}</span>
+              ) : marked ? (
+                <span className="operator-node__duration">—</span>
+              ) : null}
             </div>
           ) : null}
           {data.control ? (
@@ -356,6 +380,8 @@ function NodeHoverCard({
   failureCause,
   waitMessage,
   childRunId,
+  markedBy,
+  markedAt,
   onLogs,
 }: {
   operatorName: string;
@@ -369,6 +395,8 @@ function NodeHoverCard({
   failureCause: string | null;
   waitMessage: string | null;
   childRunId: number | null;
+  markedBy: string | null;
+  markedAt: string | null;
   onLogs: () => void;
 }) {
   const failureLabel = failureCauseLabel(failureCause);
@@ -382,6 +410,9 @@ function NodeHoverCard({
     { label: "Operator", value: operatorName },
   ];
   if (retryIndex > 0) rows.push({ label: "Retry", value: retryLabel(retryIndex) ?? String(retryIndex) });
+  if (markedBy) {
+    rows.push({ label: "Manual", value: `Marked by ${markedBy} · ${formatInMacau(markedAt)}` });
+  }
   if (failureLabel) rows.push({ label: "Failure", value: failureLabel });
   if (control) rows.push({ label: "Class", value: "Control (inline)" });
   if (description) rows.push({ label: "Description", value: description });
@@ -456,6 +487,8 @@ export function snapshotFlow(definition: unknown, attempts: AttemptRef[], select
         waitTag: connectionWaitTag(attempt),
         waitMessage: attempt?.connection_wait?.message ?? null,
         childRunId: triggerChildRunId(attempt),
+        markedSuccessBy: attempt?.marked_success_by ?? null,
+        markedSuccessAt: attempt?.marked_success_at ?? null,
       },
     };
   });
