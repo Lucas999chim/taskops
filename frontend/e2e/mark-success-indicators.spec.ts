@@ -420,13 +420,37 @@ test.describe("mark success indicators", () => {
     expect(marked.status(), await marked.text()).toBe(200);
     expect((await marked.json()).status).toBe("success");
 
+    // The widened Status column with a Manual badge still fits the nine-column
+    // table at 1280px without horizontal scrolling.
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/runs?tab=task-runs&dag_id=${dagId}`);
     const taskRunRow = page.getByRole("row").filter({ hasText: String(runId) }).filter({
       hasText: "Succeeded",
     });
     await expect(taskRunRow.first()).toBeVisible({ timeout: 30_000 });
-    await expect(taskRunRow.first().getByTestId("manual-badge")).toBeVisible();
-    await taskRunRow.first().getByTestId("manual-badge").hover();
+    const manualBadge = taskRunRow.first().getByTestId("manual-badge");
+    await expect(manualBadge).toBeVisible();
+    const sizes = await page
+      .getByRole("tabpanel", { name: "Task Runs" })
+      .locator('[data-slot="table-container"]')
+      .evaluate((element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }));
+    expect(sizes.scrollWidth, "Task Runs table horizontal overflow").toBeLessThanOrEqual(
+      sizes.clientWidth + 1,
+    );
+    const cellBox = await taskRunRow
+      .first()
+      .getByRole("cell")
+      .first()
+      .boundingBox();
+    const badgeBox = await manualBadge.boundingBox();
+    expect(cellBox).not.toBeNull();
+    expect(badgeBox).not.toBeNull();
+    expect(badgeBox!.x).toBeGreaterThanOrEqual(cellBox!.x - 1);
+    expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(cellBox!.x + cellBox!.width + 1);
+    await manualBadge.hover();
     const taskTooltip = page.locator('body > [data-testid="manual-mark-tooltip"]');
     await expect(taskTooltip).toBeVisible();
     await expect(taskTooltip).toContainText(`Marked by ${USERNAME} · `);

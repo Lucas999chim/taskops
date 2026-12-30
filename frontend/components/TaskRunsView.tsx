@@ -401,18 +401,18 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         data-testid="task-runs-table-card"
       >
         <div className="relative overflow-hidden rounded-t-xl">
-          <Table className="min-w-[1230px] table-fixed">
+          <Table className="min-w-[1180px] table-fixed">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[178px] px-3">Status</TableHead>
-                <TableHead className="w-[116px] px-3">Run</TableHead>
-                <TableHead className="w-[112px] px-3">Task</TableHead>
-                <TableHead className="w-[68px] px-3">Nodes</TableHead>
-                <TableHead className="w-[76px] px-3 text-right">Duration</TableHead>
-                <TableHead className="w-[168px] px-3">Scheduled</TableHead>
-                <TableHead className="w-[220px] px-3">Started</TableHead>
-                <TableHead className="w-[168px] px-3">Finished</TableHead>
-                <TableHead className="w-[124px] px-3">Trigger</TableHead>
+                <TableHead className="w-[184px] px-3">Status</TableHead>
+                <TableHead className="w-[100px] px-3">Run</TableHead>
+                <TableHead className="w-[100px] px-3">Task</TableHead>
+                <TableHead className="w-[66px] px-3">Nodes</TableHead>
+                <TableHead className="w-[74px] px-3 text-right">Duration</TableHead>
+                <TableHead className="w-[166px] px-3">Scheduled</TableHead>
+                <TableHead className="w-[210px] px-3">Started</TableHead>
+                <TableHead className="w-[166px] px-3">Finished</TableHead>
+                <TableHead className="w-[114px] px-3">Trigger</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -464,7 +464,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </Badge>
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-[112px] px-3">
+                        <TableCell className="max-w-[100px] px-3">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Link
@@ -506,7 +506,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         <TableCell className="whitespace-nowrap px-3">
                           <TimestampCell value={row.finished_at} now={now} />
                         </TableCell>
-                        <TableCell className="max-w-[124px] px-3">
+                        <TableCell className="max-w-[114px] px-3">
                           <span className="flex min-w-0 items-center gap-1 text-xs text-fg-secondary">
                             {row.scheduled ? (
                               <Clock3 className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
