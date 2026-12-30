@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -90,6 +91,18 @@ def _messages(client, run_id: int, attempt_id: int) -> list[str]:
     response = client.get(f"/runs/{run_id}/attempts/{attempt_id}/log")
     assert response.status_code == 200, response.text
     return [log_message(line) for line in response.json()["content"].splitlines()]
+
+
+def _wait_until(predicate, timeout: float = 30.0) -> bool:
+    # Spawning a node runner starts a fresh Python interpreter that imports the
+    # app before its operator runs; loaded CI runners can need far longer than
+    # an idle machine.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
 
 
 def test_run_python_syntax_error_never_logs_the_snippet(tmp_path):
@@ -201,16 +214,27 @@ def test_node_timeout_kill_grace_is_capped_at_one_second(
                     # clamped path kills it after 1 s. The trailing command
                     # keeps bash as the parent so its sleep child outlives the
                     # runner's parent-death SIGKILL and still ignores SIGTERM.
-                    "command": f"trap '' TERM; echo $$ > {marker}; sleep 5; echo done",
-                    "timeout_seconds": 1,
+                    # The marker is written after the trap is installed, and
+                    # the deadline leaves room for the node runner's Python
+                    # startup under parallel CI load; 1 s could expire before
+                    # bash reached the trap.
+                    "command": f"trap '' TERM; echo $$ > {marker}; sleep 30; echo done",
+                    "timeout_seconds": 5,
                 },
             )
         ],
     )
     run_id = _trigger(client, dag_id)
     started = time.monotonic()
-    poll_once()
+    thread = threading.Thread(target=poll_once, daemon=True)
+    thread.start()
+    marker_seen = _wait_until(
+        lambda: marker.exists() and marker.read_text(encoding="utf-8").strip().isdigit()
+    )
+    thread.join(timeout=20)
     elapsed = time.monotonic() - started
+    assert not thread.is_alive(), "poll_once did not return after the node timeout"
+    assert marker_seen, "bash did not install the SIGTERM trap before the deadline"
 
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "failed", body
@@ -218,11 +242,11 @@ def test_node_timeout_kill_grace_is_capped_at_one_second(
     attempt = _attempt(body, "slow")
     assert attempt["status"] == "failed"
     assert attempt["failure_cause"] == "timeout"
-    # deadline 1 s + clamped 1 s grace + scheduling margin under parallel runs
-    # (old behaviour: ~6 s). The lower bound proves SIGTERM was ignored, and
+    # deadline 5 s + clamped 1 s grace + scheduling margin under parallel runs
+    # (old behaviour: ~10 s). The lower bound proves SIGTERM was ignored, and
     # the upper bound still separates the clamped path from the old grace.
-    assert elapsed >= 1.7, f"node exited before the clamp window: {elapsed:.2f}s"
-    assert elapsed <= 3.5, f"timeout path took {elapsed:.2f}s"
+    assert elapsed >= 5.7, f"node exited before the clamp window: {elapsed:.2f}s"
+    assert elapsed <= 8.5, f"timeout path took {elapsed:.2f}s"
 
     good_dag = _publish(
         client,
