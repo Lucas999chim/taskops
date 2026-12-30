@@ -94,6 +94,7 @@ def exchange_token(
 def permissions(request: Request, session: Session = Depends(get_db)) -> dict:
     """Return the formally published tasks this service account is allowed to run."""
     actor = _authenticate(session, _bearer(request))
+    request.state.actor = actor
     if actor.service_account_id is None:
         raise HTTPException(status_code=403, detail="forbidden")
     return {"tasks": permission_tasks(session, actor.service_account_id)}
@@ -144,8 +145,16 @@ def login(
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request, session: Session = Depends(get_db)) -> None:
     token = _bearer(request)
-    if token is None or not revoke_token(session, token):
+    if token is None:
         raise HTTPException(status_code=401, detail="not authenticated")
+    try:
+        actor = authenticate_token(session, token)
+    except SessionDenied:
+        actor = None
+    if not revoke_token(session, token):
+        raise HTTPException(status_code=401, detail="not authenticated")
+    if actor is not None:
+        request.state.actor = actor
 
 
 # Only these internal session sources hold a local password hash. Local admins
@@ -221,6 +230,7 @@ def change_password(
 def me(request: Request, session: Session = Depends(get_db)) -> dict:
     token = _bearer(request)
     actor = _authenticate(session, token)
+    request.state.actor = actor
     admin = is_global_admin(actor)
     can_clear_any = admin
     if not admin:

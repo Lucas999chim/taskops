@@ -82,7 +82,17 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-TaskOps-User"],
     )
+
+    @app.middleware("http")
+    async def add_authenticated_user_header(request: Request, call_next):
+        response = await call_next(request)
+        actor = getattr(request.state, "actor", None)
+        username = getattr(actor, "username", None)
+        if isinstance(username, str) and username:
+            response.headers["X-TaskOps-User"] = username
+        return response
 
     @app.get("/health")
     def health(response: Response) -> dict[str, str]:

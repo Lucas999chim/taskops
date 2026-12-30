@@ -251,14 +251,26 @@ def test_system_health_endpoints_report_oracle_driver_mode(client, monkeypatch) 
     monkeypatch.setattr(sql_driver, "oracledb", _FakeOracleModule(thin=True))
     admin_health = client.get("/admin/system-health")
     assert admin_health.status_code == 200, admin_health.text
-    assert admin_health.json() == {"oracle_driver_mode": "thin"}
+    assert admin_health.json() == {
+        "oracle_driver_mode": "thin",
+        "worker_oracle_driver_mode": None,
+        "worker_oracle_driver_modes": {},
+        "oracle_driver_mismatch": False,
+    }
     dashboard = client.get("/dashboard/summary?range=24h")
     assert dashboard.status_code == 200, dashboard.text
     assert dashboard.json()["system_health"]["oracle_driver_mode"] == "thin"
 
     monkeypatch.setattr(sql_driver, "oracledb", _FakeOracleModule(thin=False))
-    assert client.get("/admin/system-health").json() == {"oracle_driver_mode": "thick"}
-    assert client.get("/dashboard/summary?range=24h").json()["system_health"]["oracle_driver_mode"] == "thick"
+    admin_thick = client.get("/admin/system-health").json()
+    assert admin_thick["oracle_driver_mode"] == "thick"
+    assert admin_thick["oracle_driver_mismatch"] is False
+    assert (
+        client.get("/dashboard/summary?range=24h").json()["system_health"][
+            "oracle_driver_mode"
+        ]
+        == "thick"
+    )
 
     # Non-global-admin is rejected on /admin/system-health and gets null system_health.
     create_local_user(client, "oracle-mode-viewer", "pass-123456")

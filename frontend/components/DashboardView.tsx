@@ -51,6 +51,7 @@ import {
   macauDate,
   type DashboardRangeKind,
 } from "@/lib/dashboardRange";
+import { oracleDriverMismatchMessage } from "@/lib/systemSettings";
 import { clampPage, pageSlice } from "@/lib/pagination";
 import { useDocumentVisible } from "@/lib/useDocumentVisible";
 import {
@@ -120,6 +121,8 @@ type SystemHealth = {
   node_stall_after_seconds: number;
   stale_runs: number;
   oracle_driver_mode?: "thin" | "thick";
+  worker_oracle_driver_mode?: "thin" | "thick" | null;
+  oracle_driver_mismatch?: boolean;
 };
 
 type DashboardPayload = {
@@ -954,11 +957,29 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
           <div className="col-span-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
             <dt className="text-[10px] tracking-wide text-fg-muted">Oracle driver</dt>
             <dd className="text-sm font-semibold tabular-nums text-foreground">
-              {health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
+              API {health.oracle_driver_mode === "thick" ? "Thick" : "Thin"}
+              {health.worker_oracle_driver_mode
+                ? ` · Worker ${health.worker_oracle_driver_mode === "thick" ? "Thick" : "Thin"}`
+                : ""}
             </dd>
           </div>
         ) : null}
       </dl>
+      {health.oracle_driver_mismatch ? (
+        <div
+          role="alert"
+          data-testid="oracle-driver-mismatch"
+          className="mx-4 mb-2 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+        >
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {oracleDriverMismatchMessage(
+              health.oracle_driver_mode,
+              health.worker_oracle_driver_mode,
+            )}
+          </span>
+        </div>
+      ) : null}
       <div className="border-t border-border px-4 py-2.5 text-[11px] text-fg-muted">
         {health.stale_runs > 0 ? (
           <span className="inline-flex items-center gap-1.5 text-[var(--tone-failed-text)]">

@@ -1,4 +1,8 @@
-import { clearQueryCache, invalidateQueryCacheForMutation } from "@/lib/queryCache";
+import {
+  clearQueryCache,
+  invalidateQueryCacheForMutation,
+  observeQueryCacheResponseUser,
+} from "@/lib/queryCache";
 import { isSessionEnding } from "@/lib/session";
 
 export function apiUrl(path: string) {
@@ -11,6 +15,10 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
     ...init,
     credentials: "same-origin",
   }).then((response) => {
+    const responseUser = response.headers.get("X-TaskOps-User");
+    if (responseUser) {
+      observeQueryCacheResponseUser(responseUser);
+    }
     if (response.status === 401 && !path.startsWith("/auth/login")) {
       clearQueryCache();
       if (

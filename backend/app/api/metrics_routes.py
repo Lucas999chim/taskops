@@ -39,11 +39,11 @@ def _static_metrics_token_matches(token: str | None) -> bool:
     return hmac.compare_digest(token.encode("utf-8"), configured.encode("utf-8"))
 
 
-def _authenticate_metrics_request(request: Request) -> None:
+def _authenticate_metrics_request(request: Request):
     """Allow the static metrics token, a Global Admin, or a service account."""
     token = bearer_token(request)
     if _static_metrics_token_matches(token):
-        return
+        return None
     if token is None:
         raise HTTPException(
             status_code=401,
@@ -68,11 +68,14 @@ def _authenticate_metrics_request(request: Request) -> None:
         session.close()
     if not (is_global_admin(actor) or is_service_account(actor)):
         raise HTTPException(status_code=403, detail="forbidden")
+    return actor
 
 
 @router.get("/metrics", summary="Prometheus operational metrics")
 def metrics(request: Request) -> Response:
-    _authenticate_metrics_request(request)
+    actor = _authenticate_metrics_request(request)
+    if actor is not None:
+        request.state.actor = actor
     body = render_prometheus(collect_metrics())
     return Response(
         content=body,

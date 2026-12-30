@@ -68,6 +68,7 @@ from app.services.brand_icon import (
     save_brand_icon,
 )
 from app.services.connection_scope import team_connection_bindings
+from app.services.heartbeat import worker_oracle_driver_health
 from app.services.lifecycle import utcnow
 from app.services.sql_driver import get_oracle_driver_mode
 from app.services.rbac import can
@@ -703,12 +704,14 @@ def update_appearance_settings(
 
 
 @router.get("/admin/system-health")
-def get_system_health_runtime(request: Request) -> dict[str, str]:
+def get_system_health_runtime(
+    request: Request, session: Session = Depends(get_db)
+) -> dict:
     """Read non-sensitive runtime driver status. Global admin only."""
     actor = current_actor(request)
     if not is_global_admin(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    return {"oracle_driver_mode": get_oracle_driver_mode()}
+    return worker_oracle_driver_health(session, api_mode=get_oracle_driver_mode())
 
 
 @router.get("/admin/settings/scheduler")

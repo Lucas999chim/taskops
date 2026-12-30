@@ -4,9 +4,11 @@ import {
   boundedSchedulerReason,
   examplesToggleMessage,
   formatPausedAt,
+  oracleDriverMismatchMessage,
   oracleDriverModeLabel,
   readExamplesSetting,
   readOracleDriverMode,
+  readOracleDriverStatus,
   readSchedulerMaintenance,
   schedulerMaintenanceMessage,
   SCHEDULER_REASON_MAX_CHARS,
@@ -102,5 +104,30 @@ describe("oracle driver mode helpers", () => {
   it("formats display labels for thin and thick modes", () => {
     expect(oracleDriverModeLabel("thin")).toBe("Thin");
     expect(oracleDriverModeLabel("thick")).toBe("Thick");
+  });
+
+  it("reads worker mode and mismatch state from the health payload", () => {
+    expect(
+      readOracleDriverStatus({
+        oracle_driver_mode: "thin",
+        worker_oracle_driver_mode: "thick",
+        oracle_driver_mismatch: true,
+      }),
+    ).toEqual({ mode: "thin", workerMode: "thick", mismatch: true });
+    expect(
+      readOracleDriverStatus({
+        oracle_driver_mode: "thick",
+        worker_oracle_driver_mode: null,
+      }),
+    ).toEqual({ mode: "thick", workerMode: null, mismatch: false });
+    expect(readOracleDriverStatus({ oracle_driver_mode: "other" })).toBeNull();
+  });
+
+  it("builds a clear API/worker mismatch warning", () => {
+    const message = oracleDriverMismatchMessage("thin", "thick");
+    expect(message).toContain("API runs in Thin mode");
+    expect(message).toContain("workers run in Thick mode");
+    expect(message).toContain("ORACLE_CLIENT_LIB_DIR");
+    expect(oracleDriverMismatchMessage("thin", null)).toContain("a different");
   });
 });

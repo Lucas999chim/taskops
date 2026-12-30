@@ -20,6 +20,7 @@ import base64
 import binascii
 import hashlib
 import io
+import struct
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -293,6 +294,7 @@ def _valid_png(data: bytes) -> bool:
     pos = 8
     first = True
     seen_idat = False
+    seen_iccp = False
     while pos < len(data):
         if pos + 12 > len(data):
             return False
@@ -317,6 +319,13 @@ def _valid_png(data: bytes) -> bool:
             return False
         if chunk_type == b"IDAT":
             seen_idat = True
+        if chunk_type == b"iCCP":
+            # PNG permits at most one iCCP chunk. Rejecting duplicates bounds
+            # total profile decompression to the single-chunk limit and avoids
+            # stacking multiple benign profiles to amplify decode work.
+            if seen_iccp:
+                return False
+            seen_iccp = True
         if chunk_type == b"IEND":
             return length == 0 and seen_idat and end == len(data)
         if not _png_chunk_clean(chunk_type, body):
@@ -484,14 +493,57 @@ def _strip_png_iccp_chunks(data: bytes) -> bytes:
     return bytes(out) if removed and seen_iend else data
 
 
+def _strip_ico_png_iccp_chunks(data: bytes) -> bytes:
+    """Strip ``iCCP`` chunks from PNG frames embedded in an ICO container."""
+    if len(data) < 22 or data[:4] != b"\x00\x00\x01\x00":
+        return data
+    count = int.from_bytes(data[4:6], "little")
+    if count < 1 or count > 1024:
+        return data
+    directory_end = 6 + 16 * count
+    if directory_end > len(data):
+        return data
+    entries: list[bytes] = []
+    payloads: list[bytes] = []
+    changed = False
+    for index in range(count):
+        entry_start = 6 + 16 * index
+        size = int.from_bytes(data[entry_start + 8 : entry_start + 12], "little")
+        offset = int.from_bytes(data[entry_start + 12 : entry_start + 16], "little")
+        if size == 0 or offset < directory_end or offset + size > len(data):
+            return data
+        payload = data[offset : offset + size]
+        if payload.startswith(_PNG_SIGNATURE):
+            stripped = _strip_png_iccp_chunks(payload)
+            if stripped != payload:
+                changed = True
+                payload = stripped
+        entries.append(data[entry_start : entry_start + 8])
+        payloads.append(payload)
+    if not changed:
+        return data
+    out = bytearray(data[:6])
+    next_offset = directory_end
+    for head, payload in zip(entries, payloads):
+        out.extend(head)
+        out.extend(struct.pack("<II", len(payload), next_offset))
+        next_offset += len(payload)
+    for payload in payloads:
+        out.extend(payload)
+    return bytes(out)
+
+
 def _decodes_as_expected_raster(data: bytes, content_type: str) -> bool:
     """True only when Pillow fully decodes the bytes as the detected format."""
     expected = _PIL_FORMATS.get(content_type)
     if expected is None:
         return False
-    decode_data = (
-        _strip_png_iccp_chunks(data) if content_type == PNG_CONTENT_TYPE else data
-    )
+    if content_type == PNG_CONTENT_TYPE:
+        decode_data = _strip_png_iccp_chunks(data)
+    elif content_type == ICO_CONTENT_TYPE:
+        decode_data = _strip_ico_png_iccp_chunks(data)
+    else:
+        decode_data = data
     try:
         with Image.open(io.BytesIO(decode_data)) as image:
             if image.format != expected:
@@ -564,7 +616,10 @@ def _encode_webp(image: Image.Image, quality: int) -> bytes:
 
 
 def _strip_and_resize(data: bytes) -> Image.Image:
-    decode_data = _strip_png_iccp_chunks(data)
+    if data.startswith(b"\x00\x00\x01\x00"):
+        decode_data = _strip_ico_png_iccp_chunks(data)
+    else:
+        decode_data = _strip_png_iccp_chunks(data)
     with Image.open(io.BytesIO(decode_data)) as source:
         width, height = source.size
         if width <= 0 or height <= 0 or width * height > MAX_BRAND_ICON_PIXELS:
@@ -591,7 +646,10 @@ def _strip_and_resize(data: bytes) -> Image.Image:
 def _optimize_brand_icon(data: bytes, content_type: str) -> ValidatedBrandIcon:
     """Resize/re-encode validated raster icons so stored payloads stay compact."""
     if content_type == ICO_CONTENT_TYPE and len(data) <= MAX_BRAND_ICON_ICO_BYTES:
-        return ValidatedBrandIcon(content_type=content_type, data=data)
+        return ValidatedBrandIcon(
+            content_type=content_type,
+            data=_strip_ico_png_iccp_chunks(data),
+        )
 
     clean = _strip_and_resize(data)
     png_bytes = _encode_png(clean)

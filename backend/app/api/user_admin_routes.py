@@ -155,6 +155,12 @@ def update_user_identity(
     was_admin = _is_row_global_admin(row, admins)
     was_active = bool(row.is_active)
 
+    if body.is_active is False and username == settings.local_admin_username:
+        raise HTTPException(
+            status_code=409,
+            detail="cannot disable the built-in local admin",
+        )
+
     if body.is_global_admin is False:
         if username == settings.local_admin_username:
             raise HTTPException(

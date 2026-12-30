@@ -60,7 +60,10 @@ from app.services.node_executor import (
     recover_stale_nodes,
 )
 from app.services.retention import sweep_retention
-from app.services.run_files import sweep_idle_run_directories
+from app.services.run_files import (
+    sweep_idle_run_directories,
+    sweep_orphan_staging_directories,
+)
 from app.services.schedule import tick_schedules
 from app.services.sla_alerts import sweep_sla_alerts
 from app.services.sql_driver import init_oracle_thick_mode_if_configured
@@ -302,6 +305,10 @@ def run_loop() -> None:
         )
     try:
         init_db()
+        try:
+            sweep_orphan_staging_directories()
+        except Exception:
+            logger.exception("orphan staging directory sweep failed")
         _record_worker_heartbeat(pool)
         try:
             sweep_retention_logged()

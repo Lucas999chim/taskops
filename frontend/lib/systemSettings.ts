@@ -66,12 +66,42 @@ export function formatPausedAt(value: string | null | undefined): string {
 
 export type OracleDriverMode = "thin" | "thick";
 
+function oracleDriverModeValue(value: unknown): OracleDriverMode | null {
+  return value === "thin" || value === "thick" ? value : null;
+}
+
 export function readOracleDriverMode(body: unknown): OracleDriverMode | null {
   if (!body || typeof body !== "object") return null;
-  const value = (body as { oracle_driver_mode?: unknown }).oracle_driver_mode;
-  return value === "thin" || value === "thick" ? value : null;
+  return oracleDriverModeValue((body as { oracle_driver_mode?: unknown }).oracle_driver_mode);
+}
+
+export type OracleDriverStatus = {
+  mode: OracleDriverMode;
+  workerMode: OracleDriverMode | null;
+  mismatch: boolean;
+};
+
+export function readOracleDriverStatus(body: unknown): OracleDriverStatus | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  const mode = oracleDriverModeValue(record.oracle_driver_mode);
+  if (!mode) return null;
+  return {
+    mode,
+    workerMode: oracleDriverModeValue(record.worker_oracle_driver_mode),
+    mismatch: record.oracle_driver_mismatch === true,
+  };
 }
 
 export function oracleDriverModeLabel(mode: OracleDriverMode): string {
   return mode === "thick" ? "Thick" : "Thin";
+}
+
+export function oracleDriverMismatchMessage(
+  apiMode: OracleDriverMode | null | undefined,
+  workerMode: OracleDriverMode | null | undefined,
+): string {
+  const api = apiMode ? oracleDriverModeLabel(apiMode) : "unknown";
+  const worker = workerMode ? oracleDriverModeLabel(workerMode) : "a different";
+  return `Oracle driver mismatch: the API runs in ${api} mode while active workers run in ${worker} mode. Set ORACLE_CLIENT_LIB_DIR identically on the API and every worker, then restart both.`;
 }

@@ -33,6 +33,10 @@ let sessionEpoch = 0;
 // confirmed owner on this tab. Permanently disabled after clearQueryCache()
 // (logout, 401, or account switch) so post-logout/stale writes can never be adopted.
 let allowUnownedBootstrap = true;
+// First account observed through X-TaskOps-User during cold start. A later
+// response naming a different account clears earlier bootstrap entries so they
+// can never be adopted by the new owner.
+let bootstrapOwner: string | null = null;
 let totalApproxBytes = 0;
 
 function bucketOf(key: string): CacheBucket {
@@ -94,8 +98,55 @@ export function clearQueryCache(): void {
   entries.clear();
   totalApproxBytes = 0;
   activeOwner = null;
+  bootstrapOwner = null;
   allowUnownedBootstrap = false;
   sessionEpoch += 1;
+}
+
+function resetBootstrapEntries(): void {
+  // Keep cold-start adoption enabled, but invalidate every in-flight write
+  // started before the conflicting account response arrived.
+  entries.clear();
+  totalApproxBytes = 0;
+  bootstrapOwner = null;
+  sessionEpoch += 1;
+}
+
+function normalizeResponseUser(responseUser: string | null | undefined): string | null {
+  if (typeof responseUser !== "string") return null;
+  const trimmed = responseUser.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Enforce the authenticated response account reported by X-TaskOps-User.
+ * A response from a different account is never allowed to populate or keep
+ * another account's cache.
+ */
+export function observeQueryCacheResponseUser(
+  responseUser: string | null | undefined,
+): boolean {
+  const username = normalizeResponseUser(responseUser);
+  if (username === null) return true;
+  if (isSessionEnding()) return false;
+  if (activeOwner !== null) {
+    if (username !== activeOwner) {
+      clearQueryCache();
+      return false;
+    }
+    return true;
+  }
+  if (!allowUnownedBootstrap) return false;
+  if (bootstrapOwner === null) {
+    bootstrapOwner = username;
+    return true;
+  }
+  if (bootstrapOwner !== username) {
+    resetBootstrapEntries();
+    bootstrapOwner = username;
+    return false;
+  }
+  return true;
 }
 
 export function setQueryCacheOwner(username: string | null): void {
@@ -107,11 +158,20 @@ export function setQueryCacheOwner(username: string | null): void {
     if (allowUnownedBootstrap) {
       // Cold-start race: bind same-epoch writes captured before /auth/me resolved
       // to the first confirmed session owner on this tab; drop everything else.
-      for (const [key, entry] of Array.from(entries.entries())) {
-        if (entry.owner === null && entry.epoch === sessionEpoch) {
-          entry.owner = username;
-        } else if (entry.owner !== username || entry.epoch !== sessionEpoch) {
-          deleteEntry(key);
+      if (bootstrapOwner !== null && bootstrapOwner !== username) {
+        entries.clear();
+        totalApproxBytes = 0;
+        sessionEpoch += 1;
+      } else {
+        for (const [key, entry] of Array.from(entries.entries())) {
+          if (
+            (entry.owner === null || entry.owner === username) &&
+            entry.epoch === sessionEpoch
+          ) {
+            entry.owner = username;
+          } else {
+            deleteEntry(key);
+          }
         }
       }
     } else {
@@ -119,6 +179,7 @@ export function setQueryCacheOwner(username: string | null): void {
       clearQueryCache();
     }
     allowUnownedBootstrap = false;
+    bootstrapOwner = null;
     activeOwner = username;
     return;
   }
@@ -126,6 +187,7 @@ export function setQueryCacheOwner(username: string | null): void {
     clearQueryCache();
   }
   allowUnownedBootstrap = false;
+  bootstrapOwner = null;
   activeOwner = username;
 }
 
@@ -134,7 +196,11 @@ export function getQueryCache<T>(key: string): T | undefined {
   if (activeOwner === null && !allowUnownedBootstrap) return undefined;
   const entry = entries.get(key);
   if (!entry) return undefined;
-  if (entry.owner !== activeOwner || entry.epoch !== sessionEpoch) {
+  const ownerMatches =
+    activeOwner !== null
+      ? entry.owner === activeOwner
+      : entry.owner === null || entry.owner === bootstrapOwner;
+  if (!ownerMatches || entry.epoch !== sessionEpoch) {
     deleteEntry(key);
     return undefined;
   }
@@ -151,11 +217,27 @@ export function getQueryCache<T>(key: string): T | undefined {
 export function setQueryCache<T>(
   key: string,
   data: T,
-  options?: { ttlMs?: number; epoch?: number },
+  options?: { ttlMs?: number; epoch?: number; responseUser?: string | null },
 ): boolean {
   if (isSessionEnding()) return false;
-  if (activeOwner === null && !allowUnownedBootstrap) return false;
   const expectedEpoch = options?.epoch ?? sessionEpoch;
+  const responseUser = normalizeResponseUser(options?.responseUser);
+  if (responseUser !== null) {
+    if (activeOwner !== null && responseUser !== activeOwner) {
+      clearQueryCache();
+      return false;
+    }
+    if (activeOwner === null) {
+      if (!allowUnownedBootstrap) return false;
+      if (bootstrapOwner !== null && bootstrapOwner !== responseUser) {
+        resetBootstrapEntries();
+        bootstrapOwner = responseUser;
+        return false;
+      }
+      if (bootstrapOwner === null) bootstrapOwner = responseUser;
+    }
+  }
+  if (activeOwner === null && !allowUnownedBootstrap) return false;
   if (expectedEpoch !== sessionEpoch) return false;
   const approxBytes = estimateBytes(data);
   if (approxBytes > MAX_CACHE_APPROX_BYTES) {
@@ -166,7 +248,7 @@ export function setQueryCache<T>(
   const bucket = bucketOf(key);
   entries.set(key, {
     data,
-    owner: activeOwner,
+    owner: activeOwner ?? bootstrapOwner,
     epoch: sessionEpoch,
     updatedAt: Date.now(),
     ttlMs: options?.ttlMs ?? DEFAULT_QUERY_TTL_MS,

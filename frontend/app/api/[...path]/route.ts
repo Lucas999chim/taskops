@@ -22,6 +22,7 @@ const FORWARDED_RESPONSE_HEADERS = [
   "last-modified",
   "retry-after",
   "x-content-type-options",
+  "x-taskops-user",
 ];
 
 const ARTIFACT_DOWNLOAD_PATH = /^\/api\/runs\/[^/]+\/artifacts\/.+/;
