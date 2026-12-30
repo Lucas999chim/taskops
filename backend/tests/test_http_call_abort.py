@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import socket
 import threading
 import time
@@ -334,3 +336,138 @@ def test_normal_close_untracks_stream_without_leaking():
 
     call.abort()
     assert stream.close_calls == 1
+
+
+def test_start_tls_failure_untracks_stream_and_releases_socket(monkeypatch):
+    """A failed handshake must not leave one tracked wrapper per attempt."""
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    listener.settimeout(2)
+    port = listener.getsockname()[1]
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            try:
+                conn.settimeout(2)
+                conn.recv(4096)
+                conn.sendall(b"not a TLS server\r\n")
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+    server = threading.Thread(target=serve, name="tls-reject-peer", daemon=True)
+    server.start()
+    url = f"https://127.0.0.1:{port}/"
+    call = build_call(base_url=url, username=None, password=None)
+    fd_dir = "/proc/self/fd"
+    baseline = len(os.listdir(fd_dir)) if os.path.isdir(fd_dir) else None
+    try:
+        for _ in range(5):
+            with pytest.raises(HttpCallError):
+                call.perform(
+                    method="GET",
+                    url=url,
+                    headers=(),
+                    body=None,
+                    timeout_seconds=3,
+                    sink=io.BytesIO(),
+                    cancel=_NotCancelled(),
+                )
+            assert call._abort_state._streams == set()
+            assert call._abort_state._handles == set()
+        if baseline is not None:
+            assert len(os.listdir(fd_dir)) <= baseline + 1
+    finally:
+        call.abort()
+        listener.close()
+        server.join(timeout=2)
+        get_settings.cache_clear()
+
+
+def test_emfile_while_duplicating_socket_fails_fast_and_closes_stream(monkeypatch):
+    """EMFILE during TLS setup must fail fast instead of hanging or leaking."""
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(3)
+    port = listener.getsockname()[1]
+    accepted = threading.Event()
+    peer: dict[str, Any] = {}
+
+    def serve() -> None:
+        try:
+            conn, _ = listener.accept()
+        except OSError as exc:
+            peer["accept_error"] = exc
+            return
+        accepted.set()
+        conn.settimeout(5)
+        received = 0
+        try:
+            while True:
+                data = conn.recv(4096)
+                if not data:
+                    break
+                received += len(data)
+            peer["received"] = received
+        except OSError as exc:
+            peer["error"] = exc
+        finally:
+            conn.close()
+
+    server = threading.Thread(target=serve, name="emfile-peer", daemon=True)
+    server.start()
+    real_dup = os.dup
+    dup_calls = 0
+
+    def flaky_dup(fd: int) -> int:
+        nonlocal dup_calls
+        dup_calls += 1
+        # The connect phase takes one duplicate; start_tls hits the fd limit.
+        if dup_calls == 2:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real_dup(fd)
+
+    monkeypatch.setattr(os, "dup", flaky_dup)
+    url = f"https://127.0.0.1:{port}/"
+    call = build_call(base_url=url, username=None, password=None)
+    try:
+        started = time.monotonic()
+        with pytest.raises(HttpCallError) as caught:
+            call.perform(
+                method="GET",
+                url=url,
+                headers=(),
+                body=None,
+                timeout_seconds=10,
+                sink=io.BytesIO(),
+                cancel=_NotCancelled(),
+            )
+        elapsed = time.monotonic() - started
+
+        assert dup_calls == 2
+        assert elapsed < 2.0
+        assert "too many open files" in caught.value.reason.lower()
+        assert accepted.wait(2), "underlying TCP connection stayed open"
+        server.join(timeout=2)
+        assert server.is_alive() is False
+        assert peer.get("received") == 0
+        assert call._abort_state._streams == set()
+        assert call._abort_state._handles == set()
+    finally:
+        call.abort()
+        listener.close()
+        server.join(timeout=2)
+        get_settings.cache_clear()

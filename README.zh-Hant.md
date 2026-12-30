@@ -484,6 +484,8 @@ Trigger 仍然會記錄一個 run-level attempt。當圖具有 node 且 run 尚�
 
 本地 admin：設定 `LOCAL_ADMIN_PASSWORD`（與 `SECRET_KEY`），然後啟動 API。第一次啟動會 hash 一筆 row。使用 `LOCAL_ADMIN_USERNAME` 在 `/login` 登入。密碼錯誤會停留在該頁。`POST /auth/logout` 之後 `GET /dags` 會回傳 401。沒有路由可以建立第二個本地 admin。
 
+本地使用者：管理員於 **Admin → Users** 建立的帳號（local user accounts）也可以使用其使用者名稱與密碼在 `/login` 登入。
+
 LDAP：設定 `LDAP_URL`。API 僅在此時 import `ldap3`。Bind 使用 `LDAP_USER_DN_TEMPLATE`（`{username}` 與 `{base}`）。群組映射（`RoleMapping`／`POST /role-mappings`）已移除；任務權限透過 Teams 與 ACL 管理，全域管理員身分則由 `user_identities.is_global_admin`（於 **Admin → Users**）控制。只要使用者名稱位於登入白名單（**Admin → Users** 或以 `POST /login-whitelist` 送出 `{"username": "alice"}`）、已在 Team／ACL 預先授權，或已存在為啟用中的 LDAP `user_identities` 記錄，即可登入。白名單比對完全一致且區分大小寫，伺服器不會 trim。本地 admin（`LOCAL_ADMIN_USERNAME`）永遠不會接受白名單檢查。從白名單移除使用者名稱不會封鎖已啟用的 LDAP 身分；如需阻止登入，請於 **Admin → Users** 停用該帳號。已開啟的 session 會在登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）到期，或在 `SESSION_IDLE_TIMEOUT_MINUTES`（預設 60 分鐘）沒有請求後失效，以先到者為準；logout 會即時撤銷。被拒絕的 token 會回傳 401，原因為 `session expired`、`session idle timeout` 或 `session revoked`，訊息永不包含 token。`last_used_at` 每分鐘最多更新一次。在新增這些欄位之前儲存的 session 會被拒絕，因此升級後需要重新登入。失效的 session 會在 `SESSION_PURGE_GRACE_DAYS`（預設 7；0 代表下一次掃描即刪）之後被刪除；API 於啟動時掃描一次，之後每個 process 最多每 24 小時一次。測試使用一個目錄替身（`set_directory`）而不是真實伺服器。
 
 trigger 上的 `triggered_by` 為已登入的使用者名稱。用戶端提供的 actor 會被忽略。
