@@ -60,20 +60,24 @@ export function TaskSelect({
   );
 }
 
-export function TimeRangeField({
+export type TimeRangeOption<T extends string> = { label: string; value: T };
+
+export function TimeRangeField<T extends string = TimeRange>({
   value,
   from,
   to,
+  options = TIME_RANGE_OPTIONS as unknown as readonly TimeRangeOption<T>[],
   error = null,
   onChange,
   onFromChange,
   onToChange,
 }: {
-  value: TimeRange;
+  value: T;
   from: string;
   to: string;
+  options?: readonly TimeRangeOption<T>[];
   error?: string | null;
-  onChange: (value: TimeRange) => void;
+  onChange: (value: T) => void;
   onFromChange: (value: string) => void;
   onToChange: (value: string) => void;
 }) {
@@ -82,9 +86,9 @@ export function TimeRangeField({
       <div
         role="group"
         aria-label="Time range"
-        className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface-2/70 p-0.5"
+        className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface-2/70 p-0.5"
       >
-        {TIME_RANGE_OPTIONS.map((option) => (
+        {options.map((option) => (
           <button
             key={option.value}
             type="button"

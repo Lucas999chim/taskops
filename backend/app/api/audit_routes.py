@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import Text, cast, func, or_, select
@@ -27,19 +27,13 @@ from app.services.access import (
 )
 from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
+from app.services.run_range import RangeError, resolve_audit_range
 from app.services.serialization import (
     audit_payload,
     strip_audit_node_identifiers,
 )
 
 router = APIRouter()
-
-
-def _audit_bound(value: datetime | None) -> datetime | None:
-    """Normalize a tz-aware bound to naive UTC, matching stored timestamps."""
-    if value is None or value.tzinfo is None:
-        return value
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _audit_items_for_actor(
@@ -123,15 +117,17 @@ def list_audits(
     database, so ``total`` always describes the filtered set rather than the
     unfiltered page. Multi-value filters accept repeated or comma-separated
     parameters: values inside one field combine with OR and fields with AND.
+    Omitting both date bounds defaults to the last 7 days; explicit ranges are
+    capped at 90 days and normalized from offsets to UTC before filtering.
     """
     actor = require(request, "read_audit")
     actors = split_multi(actor_filter)
     actions = split_multi(action_filter)
     resource_types = split_multi(resource_type_filter)
-    start = _audit_bound(date_from)
-    end = _audit_bound(date_to)
-    if start is not None and end is not None and end < start:
-        raise HTTPException(status_code=422, detail="to must be on or after from")
+    try:
+        start, end = resolve_audit_range(date_from, date_to)
+    except RangeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     query = select(Audit)
     if actor.role != "admin":
         query = query.where(Audit.actor == actor.username)
@@ -149,8 +145,7 @@ def list_audits(
             if len(resource_types) == 1
             else Audit.resource_type.in_(resource_types)
         )
-    if start is not None:
-        query = query.where(Audit.created_at >= start)
+    query = query.where(Audit.created_at >= start)
     if end is not None:
         query = query.where(Audit.created_at <= end)
     if q and q.strip():

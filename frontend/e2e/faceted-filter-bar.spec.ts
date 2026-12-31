@@ -111,15 +111,20 @@ test("audit faceted filters support multi-select, option search, chips, dates, a
     await expect(chips).not.toContainText("Actor: admin");
     await expect(chips).toContainText("Action: Variable created");
 
-    // Date range popover validates order and commits a valid window.
-    await bar.getByLabel("Date range").click();
-    const datePopover = page.getByTestId("facet-date-popover");
-    await datePopover.getByLabel("From", { exact: true }).fill("2020-01-01T00:00");
-    await datePopover.getByLabel("To", { exact: true }).fill("2026-12-31T23:59");
-    await datePopover.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(chips).toContainText("Date:");
+    // The audit time-range presets sit in the filter bar with no All option.
+    const timeRange = bar.getByRole("group", { name: "Time range" });
+    await expect(timeRange.getByRole("button", { name: "Last 7 days", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(timeRange.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
+    await timeRange.getByRole("button", { name: "Last 24 hours", exact: true }).click();
+    await expect(timeRange.getByRole("button", { name: "Last 24 hours", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
 
-    // Search field clear button and Clear all reset everything.
+    // Search field clear button and Clear all reset everything, including time.
     const search = bar.getByLabel("Search audit entries");
     await search.fill(plainKey);
     await expect(page.getByRole("row").filter({ hasText: plainKey }).first()).toBeVisible();
@@ -128,6 +133,10 @@ test("audit faceted filters support multi-select, option search, chips, dates, a
     await expect(search).toHaveValue("");
     await chips.getByRole("button", { name: "Clear all" }).click();
     await expect(page.getByTestId("active-filter-chips")).toHaveCount(0);
+    await expect(timeRange.getByRole("button", { name: "Last 7 days", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   } finally {
     for (const id of created) await cleanup(page, `/api/variables/${id}`);
   }
