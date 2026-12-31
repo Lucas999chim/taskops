@@ -12,7 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_actor
+from app.api.deps import Int4Id, current_actor
 from app.database import get_db
 from app.models.access import Team
 from app.models.variable import Variable
@@ -143,7 +143,7 @@ def create_variable(
 
 @router.patch("/variables/{variable_id}")
 def update_variable(
-    variable_id: int,
+    variable_id: Int4Id,
     body: VariableUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -203,7 +203,7 @@ def update_variable(
 
 @router.delete("/variables/{variable_id}", status_code=204)
 def delete_variable(
-    variable_id: int,
+    variable_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:

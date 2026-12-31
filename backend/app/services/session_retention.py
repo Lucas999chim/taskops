@@ -1,4 +1,4 @@
-"""Purge login sessions that have been invalid past a grace period.
+"""Purge invalid login sessions plus expired tokens and stale login failures.
 
 A session is invalid when it is revoked, when its absolute expiry has passed,
 when it has been idle past the timeout, or when it predates the lifetime
@@ -23,6 +23,7 @@ DELETE re-checks its predicate against the updated row and leaves it alone.
 
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import datetime, timedelta
 
@@ -32,7 +33,12 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import immediate_transaction
 from app.models.auth_session import AuthSession
+from app.models.login_failure import LoginFailure
+from app.models.service_account import ServiceToken
 from app.services.lifecycle import utcnow
+from app.services.login_limits import login_failure_window
+
+logger = logging.getLogger("task_orchestrator.session_retention")
 
 # Rows deleted per batch, so one transaction stays short.
 BATCH_ROWS = 500
@@ -44,7 +50,12 @@ _last_sweep_at: datetime | None = None
 
 
 def purge_expired_sessions(*, now: datetime | None = None) -> int:
-    """Delete invalid sessions past the grace period and return the count."""
+    """Purge invalid sessions, expired service tokens, and stale login failures.
+
+    Returns the total number of rows deleted. Each category is removed in
+    short transactions; active sessions, unexpired tokens, and counters still
+    inside the active lockout window are never touched.
+    """
     settings = get_settings()
     moment = utcnow() if now is None else now
     grace = timedelta(days=settings.session_purge_grace_days)
@@ -76,7 +87,7 @@ def purge_expired_sessions(*, now: datetime | None = None) -> int:
             ).all()
             if not rows:
                 tx.commit()
-                return deleted
+                break
             candidates = [
                 row.id for row in rows if _due_for_purge(row, moment, grace, idle)
             ]
@@ -91,6 +102,63 @@ def purge_expired_sessions(*, now: datetime | None = None) -> int:
                 deleted += max(result.rowcount or 0, 0)
             tx.commit()
         last_id = rows[-1].id
+
+    deleted_sessions = deleted
+    deleted_tokens = _purge_expired_service_tokens(moment)
+    deleted_failures = _purge_stale_login_failures(moment)
+    total = deleted_sessions + deleted_tokens + deleted_failures
+    if total:
+        logger.info(
+            "retention sweep deleted %d sessions, %d service tokens, %d login failures",
+            deleted_sessions,
+            deleted_tokens,
+            deleted_failures,
+        )
+    return total
+
+
+def _purge_expired_service_tokens(now: datetime) -> int:
+    """Delete service tokens whose expiry is strictly before ``now``.
+
+    Ids advance monotonically so each row is read at most once even without an
+    index on ``expires_at``. The DELETE repeats the expiry predicate so a token
+    refreshed to a later expiry between the read and the delete survives.
+    """
+    deleted = 0
+    last_id = 0
+    while True:
+        with immediate_transaction() as tx:
+            ids = tx.session.scalars(
+                select(ServiceToken.id)
+                .where(ServiceToken.id > last_id, ServiceToken.expires_at < now)
+                .order_by(ServiceToken.id.asc())
+                .limit(BATCH_ROWS)
+            ).all()
+            if not ids:
+                tx.commit()
+                break
+            result = tx.session.execute(
+                delete(ServiceToken).where(
+                    ServiceToken.id.in_(ids),
+                    ServiceToken.expires_at < now,
+                )
+            )
+            deleted += max(result.rowcount or 0, 0)
+            tx.commit()
+        last_id = ids[-1]
+    return deleted
+
+
+def _purge_stale_login_failures(now: datetime) -> int:
+    """Delete login-failure counters whose lockout window has fully elapsed."""
+    cutoff = now - login_failure_window()
+    with immediate_transaction() as tx:
+        result = tx.session.execute(
+            delete(LoginFailure).where(LoginFailure.window_start < cutoff)
+        )
+        deleted = max(result.rowcount or 0, 0)
+        tx.commit()
+    return deleted
 
 
 def _select_still_due(

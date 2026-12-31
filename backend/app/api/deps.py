@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, Request
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Path, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.run import Run
 from app.services.auth import SessionDenied, authenticate_token
 from app.services.rbac import Actor, can, can_mutate_run, sees_all_runs, sees_unpublished
+
+# Largest value PostgreSQL INT4 accepts. Every integer path id must stay in
+# range so an out-of-range id is rejected by validation as 422 instead of
+# reaching the database and raising a 500 DataError.
+INT4_MAX = 2_147_483_647
+Int4Id = Annotated[int, Path(ge=1, le=INT4_MAX)]
 
 
 def bearer_token(request: Request) -> str | None:

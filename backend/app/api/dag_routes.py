@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
     require,
     require_session,
@@ -339,7 +340,7 @@ def dashboard_summary_route(
 
 
 @router.get("/dags/{dag_id}")
-def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def get_dag(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     actor = current_actor(request)
     dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     folder_name = None
@@ -359,7 +360,7 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
 
 @router.get("/dags/{dag_id}/failure-alerts")
 def get_dag_failure_alerts(
-    dag_id: int, request: Request, session: Session = Depends(get_db)
+    dag_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     actor = current_actor(request)
     dag, _permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
@@ -368,7 +369,7 @@ def get_dag_failure_alerts(
 
 @router.put("/dags/{dag_id}/failure-alerts")
 def put_dag_failure_alerts(
-    dag_id: int,
+    dag_id: Int4Id,
     body: FailureAlertsWrite,
     request: Request,
     session: Session = Depends(get_db),
@@ -388,7 +389,7 @@ def put_dag_failure_alerts(
 
 @router.post("/dags/{dag_id}/failure-alerts/test")
 def test_dag_failure_alerts(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     body: FailureAlertsWrite | None = None,
     session: Session = Depends(get_db),
@@ -440,7 +441,7 @@ def test_dag_failure_alerts(
 
 
 @router.get("/dags/{dag_id}/schedule")
-def get_dag_schedule(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def get_dag_schedule(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     actor = current_actor(request)
     dag, _permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     published = _is_published(session, dag_id)
@@ -449,7 +450,7 @@ def get_dag_schedule(dag_id: int, request: Request, session: Session = Depends(g
 
 @router.put("/dags/{dag_id}/schedule")
 def put_dag_schedule(
-    dag_id: int,
+    dag_id: Int4Id,
     body: ScheduleWrite,
     request: Request,
     session: Session = Depends(get_db),
@@ -476,7 +477,7 @@ def put_dag_schedule(
 
 @router.post("/dags/{dag_id}/schedule/validate")
 def validate_dag_schedule(
-    dag_id: int,
+    dag_id: Int4Id,
     body: ScheduleWrite,
     request: Request,
     session: Session = Depends(get_db),
@@ -516,7 +517,7 @@ def python_syntax(body: PythonSyntaxIn, request: Request) -> PythonSyntaxOut:
 
 @router.patch("/dags/{dag_id}")
 def update_dag(
-    dag_id: int,
+    dag_id: Int4Id,
     body: DagUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -599,7 +600,7 @@ def update_dag(
 
 @router.get("/dags/{dag_id}/runs")
 def list_dag_runs(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
@@ -612,7 +613,7 @@ def list_dag_runs(
 
 @router.get("/dags/{dag_id}/debug-runs")
 def list_dag_debug_runs(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
@@ -625,7 +626,7 @@ def list_dag_debug_runs(
 
 @router.get("/dags/{dag_id}/dry-runs")
 def list_dag_dry_runs(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
@@ -640,7 +641,7 @@ def list_dag_dry_runs(
     "/dags/{dag_id}/versions",
     summary="List published versions of a task",
 )
-def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
+def list_dag_versions(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> list[dict]:
     """Published versions, newest first, including archived rows.
 
     Archived rows stay visible and read-only. Trigger, debug, try-run, and
@@ -684,8 +685,8 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
     summary="Get one published version of a task with its definition",
 )
 def get_dag_version(
-    dag_id: int,
-    version_id: int,
+    dag_id: Int4Id,
+    version_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
     actor: Actor = Depends(require_session),
@@ -722,7 +723,7 @@ def get_dag_version(
 
 
 @router.get("/dags/{dag_id}/draft")
-def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def get_dag_draft(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     """Read the saved draft canvas.
 
     task.view is enough so viewers can diff the draft against the active
@@ -743,7 +744,7 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
 
 
 @router.post("/dags/{dag_id}/design-lock")
-def claim_design_lock(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def claim_design_lock(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     """Acquire, renew, or watch the Design lease. Holder heartbeat and spectator poll."""
     actor = current_actor(request)
     require_task_perm(session, actor, dag_id, "task.edit")
@@ -755,7 +756,7 @@ def claim_design_lock(dag_id: int, request: Request, session: Session = Depends(
 
 
 @router.delete("/dags/{dag_id}/design-lock", status_code=204)
-def release_design_lock(dag_id: int, request: Request, session: Session = Depends(get_db)) -> None:
+def release_design_lock(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> None:
     """Free the lease when this tab holds it. Otherwise a no-op."""
     actor = current_actor(request)
     require_task_perm(session, actor, dag_id, "task.edit")
@@ -766,7 +767,7 @@ def release_design_lock(dag_id: int, request: Request, session: Session = Depend
 
 
 @router.put("/dags/{dag_id}/draft")
-def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
+def put_dag_draft(dag_id: Int4Id, body: DraftWrite, request: Request) -> dict:
     """Store the canvas without publishing a version."""
     actor = current_actor(request)
     with _design_guard(dag_id, request, actor.username, "save", permission="task.edit") as session:
@@ -805,7 +806,7 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
 
 
 @router.post("/dags/{dag_id}/versions", status_code=201)
-def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) -> dict:
+def create_dag_version(dag_id: Int4Id, body: DagVersionCreate, request: Request) -> dict:
     actor = current_actor(request)
     with _design_guard(dag_id, request, actor.username, "publish", permission="task.publish") as session:
         if is_empty_graph(body.definition):
@@ -903,8 +904,8 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
 
 @router.post("/dags/{dag_id}/versions/{version_id}/activate")
 def activate_dag_version(
-    dag_id: int,
-    version_id: int,
+    dag_id: Int4Id,
+    version_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
     actor: Actor = Depends(require_session),
@@ -940,7 +941,7 @@ def activate_dag_version(
 
 
 @router.post("/dags/{dag_id}/versions/{version_id}/archive")
-def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
+def archive_dag_version(dag_id: Int4Id, version_id: Int4Id, request: Request) -> dict:
     actor = current_actor(request)
     try:
         with _design_guard(

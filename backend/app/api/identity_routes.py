@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     require,
 )
 from app.config import get_settings
@@ -93,7 +94,7 @@ def create_login_whitelist_entry(
 
 @router.delete("/login-whitelist/{entry_id}", status_code=204)
 def delete_login_whitelist_entry(
-    entry_id: int,
+    entry_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:

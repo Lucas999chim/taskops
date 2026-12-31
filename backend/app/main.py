@@ -31,6 +31,12 @@ from app.services.sql_driver import init_oracle_thick_mode_if_configured
 
 logger = logging.getLogger("task_orchestrator.api")
 
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -89,6 +95,9 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def add_authenticated_user_header(request: Request, call_next):
         response = await call_next(request)
+        for name, value in _SECURITY_HEADERS.items():
+            # Keep headers set intentionally by a route (e.g. brand icon).
+            response.headers.setdefault(name, value)
         actor = getattr(request.state, "actor", None)
         username = getattr(actor, "username", None)
         if isinstance(username, str) and username:

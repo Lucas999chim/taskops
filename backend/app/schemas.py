@@ -42,7 +42,9 @@ DataSourceExtra = Annotated[
 ]
 HostExtra = Annotated[dict[str, Any] | None, BeforeValidator(_parse_extra("host"))]
 UnvalidatedInputs = Any
-StrictPositiveInt = Annotated[int, Strict(), Field(ge=1)]
+INT4_MAX = 2_147_483_647
+Int4Positive = Annotated[int, Field(ge=1, le=INT4_MAX)]
+StrictPositiveInt = Annotated[int, Strict(), Field(ge=1, le=INT4_MAX)]
 
 
 class DagCreate(BaseModel):
@@ -50,7 +52,7 @@ class DagCreate(BaseModel):
     description: str | None = None
     concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1)
     pass_output_to_downstream: bool = DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
-    folder_id: int | None = Field(default=None, ge=1)
+    folder_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
 
 
 class DagUpdate(BaseModel):
@@ -59,7 +61,7 @@ class DagUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     concurrency: int | None = Field(default=None, ge=1)
-    folder_id: int | None = Field(default=None, ge=1)
+    folder_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     is_enabled: StrictBool | None = None
 
     @field_validator("description")
@@ -101,7 +103,7 @@ class TaskImportRequest(BaseModel):
     connection_refs: Any = None
     failure_alerts: Any = None
     name: str | None = None
-    folder_id: int | None = Field(default=None, ge=1)
+    folder_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     dry_run: bool = False
 
     def export_document(self) -> dict[str, Any]:
@@ -123,7 +125,7 @@ class TaskCloneRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
-    folder_id: int | None = Field(default=None, ge=1)
+    folder_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     source: Literal["active", "draft"] = "active"
 
 
@@ -211,6 +213,8 @@ class FailureAlertsWrite(BaseModel):
             first = chosen[0]
             if any(value != first for value in chosen[1:]):
                 raise ValueError(f"{primary} and {alias} disagree")
+            if first is not None and not 1 <= first <= INT4_MAX:
+                raise ValueError(f"{primary} must be between 1 and {INT4_MAX}")
             return first
 
         email_to = pick("email_to")
@@ -250,7 +254,7 @@ class FailureAlertsWrite(BaseModel):
 
 class DebugCreate(BaseModel):
     definition: dict | None = None
-    dag_version_id: int | None = Field(default=None, ge=1)
+    dag_version_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     inputs: UnvalidatedInputs = None
 
 
@@ -261,7 +265,7 @@ class DryRunCreate(DebugCreate):
 class TryRunCreate(BaseModel):
     node_id: str = Field(min_length=1, max_length=255)
     definition: dict | None = None
-    dag_version_id: int | None = Field(default=None, ge=1)
+    dag_version_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     inputs: UnvalidatedInputs = None
 
 
@@ -278,7 +282,7 @@ class ScheduleWrite(BaseModel):
 class TriggerCreate(BaseModel):
     # Ignored. The stored actor is the logged-in user.
     triggered_by: str | None = Field(default=None, max_length=255)
-    dag_version_id: int | None = Field(default=None, ge=1)
+    dag_version_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     inputs: UnvalidatedInputs = None
 
     @field_validator("triggered_by")
@@ -578,7 +582,7 @@ class TokenExchange(BaseModel):
 
 class ServiceAccountCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
-    dag_ids: list[int] = Field(default_factory=list)
+    dag_ids: list[Int4Positive] = Field(default_factory=list)
     role_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
     @field_validator("name")
@@ -593,7 +597,7 @@ class ServiceAccountCreate(BaseModel):
 class ServiceAccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     enabled: bool | None = None
-    dag_ids: list[int] | None = None
+    dag_ids: list[Int4Positive] | None = None
     role_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
     @field_validator("name")
@@ -637,7 +641,7 @@ class ClearCreate(BaseModel):
 class NodeRunTarget(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    run_id: int = Field(ge=1)
+    run_id: int = Field(ge=1, le=INT4_MAX)
     node_id: str = Field(min_length=1, max_length=255)
 
 
@@ -647,8 +651,8 @@ class NodeRunFilter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["formal", "debug", "dry"] = "formal"
-    dag_id: int | None = Field(default=None, ge=1)
-    dag_ids: list[Annotated[int, Field(ge=1)]] | None = None
+    dag_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
+    dag_ids: list[Int4Positive] | None = None
     node: str | None = None
     operator: str | None = None
     operators: list[str] | None = None
@@ -760,7 +764,7 @@ class LocalUserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
     is_global_admin: bool = False
-    team_ids: list[int] = Field(default_factory=list)
+    team_ids: list[Int4Positive] = Field(default_factory=list)
 
 
 class LocalUserUpdate(BaseModel):
