@@ -79,9 +79,13 @@ test("admin users merge LDAP allowlist, refine API clients, and manage system ro
     await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /LDAP Allowlist/i })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "+ Allow LDAP user" }).click();
+    await page.getByRole("button", { name: "+ Add user" }).click();
     const allowDialog = page.getByRole("dialog");
-    await expect(allowDialog.getByRole("heading", { name: "Allow LDAP user" })).toBeVisible();
+    await expect(allowDialog.getByRole("heading", { name: "Add user" })).toBeVisible();
+    await expect(allowDialog.getByRole("button", { name: "LDAP user", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await allowDialog.getByLabel("LDAP username").fill(localUsername);
     await allowDialog.getByRole("button", { name: "Allow user", exact: true }).click();
     await expect(page.locator("[data-toast-container]")).toContainText(
@@ -156,7 +160,12 @@ test("admin users merge LDAP allowlist, refine API clients, and manage system ro
     await createDialog.getByLabel("Service account name").fill(clientName);
     const list = createDialog.getByTestId("task-access-list");
     await expect(list).toBeVisible();
-    await page.waitForTimeout(300);
+    await expect
+      .poll(() => createDialog.evaluate((element) => element.getAnimations().length))
+      .toBe(0);
+    await expect
+      .poll(async () => Math.round((await list.boundingBox())?.height ?? 0))
+      .toBeGreaterThanOrEqual(240);
     const listBox = await list.boundingBox();
     expect(listBox).not.toBeNull();
     expect(listBox!.height).toBeGreaterThanOrEqual(240);

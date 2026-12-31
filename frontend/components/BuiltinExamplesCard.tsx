@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { App, Switch, Typography } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { examplesToggleMessage, readExamplesSetting } from "@/lib/systemSettings";
 
 async function explain(response: Response): Promise<string> {
@@ -15,7 +16,7 @@ async function explain(response: Response): Promise<string> {
   return `Request failed (${response.status})`;
 }
 
-export function BuiltinExamplesCard() {
+export function BuiltinExamplesCard({ embedded = false }: { embedded?: boolean } = {}) {
   const { message } = App.useApp();
   const [show, setShow] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -69,7 +70,12 @@ export function BuiltinExamplesCard() {
   return (
     <section
       data-testid="builtin-examples-card"
-      className="rounded-lg border border-border bg-card p-4"
+      className={cn(
+        "p-4",
+        embedded
+          ? "border-b border-border"
+          : "rounded-lg border border-border bg-card",
+      )}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

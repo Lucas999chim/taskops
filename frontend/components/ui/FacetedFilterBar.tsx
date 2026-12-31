@@ -104,6 +104,7 @@ export function FacetedFilterBar({
   actions,
   testId = "filter-bar",
   extraChips,
+  embedded = false,
 }: {
   fields: FacetField[];
   search?: FacetSearch;
@@ -117,6 +118,7 @@ export function FacetedFilterBar({
   actions?: ReactNode;
   testId?: string;
   extraChips?: FacetChip[];
+  embedded?: boolean;
 }) {
   const listBaseId = useId();
   const [open, setOpen] = useState<PopoverState | null>(null);
@@ -238,7 +240,11 @@ export function FacetedFilterBar({
   return (
     <div
       data-testid={testId}
-      className="mb-4 rounded-xl border border-border bg-card px-3 py-2.5 shadow-sm"
+      className={cn(
+        embedded
+          ? "border-b border-border bg-surface px-4 py-3"
+          : "mb-4 rounded-xl border border-border bg-card px-3 py-2.5 shadow-sm",
+      )}
     >
       <div className="flex flex-wrap items-center gap-2">
         {search ? (

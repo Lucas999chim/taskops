@@ -6,6 +6,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { App, Button, Input, Typography } from "@/components/ui/kit";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_WORKSPACE_NAME,
   DEFAULT_WORKSPACE_TAGLINE,
@@ -27,7 +28,7 @@ function explain(body: unknown, status: number): string {
   return `Request failed (${status})`;
 }
 
-export function WorkspaceIdentityCard() {
+export function WorkspaceIdentityCard({ embedded = false }: { embedded?: boolean } = {}) {
   const { message } = App.useApp();
   const env = useSystemEnv();
   const iconVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
@@ -125,7 +126,12 @@ export function WorkspaceIdentityCard() {
   return (
     <section
       data-testid="workspace-identity-card"
-      className="rounded-lg border border-border bg-card p-4"
+      className={cn(
+        "p-4",
+        embedded
+          ? "border-t border-border first:border-t-0"
+          : "rounded-lg border border-border bg-card",
+      )}
     >
       <div className="min-w-0 max-w-2xl">
         <Typography.Title level={5} className="m-0 text-base">

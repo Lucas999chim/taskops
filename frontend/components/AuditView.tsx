@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, Copy, RefreshCw } from "lucide-react"
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AdminTabLayout } from "@/components/admin/AdminTabLayout";
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
@@ -562,26 +563,15 @@ export function AuditView({
       : []),
   ];
 
-  return (
+  const refreshButton = (
+    <Button icon={<RefreshCw />} onClick={() => void load()}>
+      Refresh
+    </Button>
+  );
+  const content = (
     <>
-      {embedded ? (
-        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
-          <Button icon={<RefreshCw />} onClick={() => void load()}>
-            Refresh
-          </Button>
-        </div>
-      ) : (
-        <PageHeader
-          title="Audit"
-          extra={
-            <Button icon={<RefreshCw />} onClick={() => void load()}>
-              Refresh
-            </Button>
-          }
-        />
-      )}
-
       <FacetedFilterBar
+        embedded={embedded}
         testId="audit-filter-bar"
         fields={fields}
         search={{
@@ -622,21 +612,26 @@ export function AuditView({
       />
 
       {error ? (
-        <Alert
-          type="error"
-          showIcon
-          className="mb-4"
-          title="Could not load the audit list"
-          description={error}
-          action={
-            <Button size="small" onClick={() => void load()}>
-              Retry
-            </Button>
-          }
-        />
+        <div className={embedded ? "border-b border-border px-4 py-3" : "mb-4"}>
+          <Alert
+            type="error"
+            showIcon
+            title="Could not load the audit list"
+            description={error}
+            action={
+              <Button size="small" onClick={() => void load()}>
+                Retry
+              </Button>
+            }
+          />
+        </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-lg border border-border bg-surface">
+      <div
+        className={
+          embedded ? "overflow-hidden" : "overflow-hidden rounded-lg border border-border bg-surface"
+        }
+      >
         <Table<AuditRow>
           size="middle"
           rowKey="id"
@@ -677,7 +672,13 @@ export function AuditView({
       </div>
 
       {isAdmin ? (
-        <section className="mt-6 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
+        <section
+          className={
+            embedded
+              ? "m-4 rounded-lg border border-destructive/30 bg-destructive/5 p-4"
+              : "mt-6 rounded-lg border border-destructive/30 bg-destructive/5 p-4"
+          }
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <Typography.Title level={5} className="m-0 text-base text-destructive">
@@ -707,6 +708,21 @@ export function AuditView({
           </div>
         </section>
       ) : null}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <AdminTabLayout title="Audit Log" actions={refreshButton}>
+        {content}
+      </AdminTabLayout>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title="Audit" extra={refreshButton} />
+      {content}
     </>
   );
 }

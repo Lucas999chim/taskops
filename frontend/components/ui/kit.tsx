@@ -2098,6 +2098,7 @@ type AppApi = {
     info: (content: MessageConfig) => void;
     warning: (content: MessageConfig) => void;
     loading: (content: MessageConfig) => void;
+    clear: (key?: string) => void;
   };
   modal: {
     confirm: (config: ConfirmConfig) => void;
@@ -2123,7 +2124,7 @@ export function useApp(): AppApi {
   if (value) return value;
   const noop = () => undefined;
   return {
-    message: { success: noop, error: noop, info: noop, warning: noop, loading: noop },
+    message: { success: noop, error: noop, info: noop, warning: noop, loading: noop, clear: noop },
     modal: { confirm: noop },
   };
 }
@@ -2171,6 +2172,12 @@ export function UIProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const clear = useCallback((key?: string) => {
+    setToasts((current) =>
+      key === undefined ? [] : current.filter((toast) => toast.key !== key),
+    );
+  }, []);
+
   const api = useMemo<AppApi>(
     () => ({
       message: {
@@ -2179,12 +2186,13 @@ export function UIProvider({ children }: { children: ReactNode }) {
         info: (content) => push("info", content),
         warning: (content) => push("warning", content),
         loading: (content) => push("info", content),
+        clear,
       },
       modal: {
         confirm: (config) => setConfirmState({ ...config, id: ++toastSeq }),
       },
     }),
-    [push],
+    [push, clear],
   );
 
   return (

@@ -3,6 +3,7 @@
 import { AlertTriangle, FolderX, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { AdminTabLayout } from "@/components/admin/AdminTabLayout";
 import {
   Alert,
   App,
@@ -271,11 +272,10 @@ export function AdminPluginsPanel() {
   );
 
   return (
-    <div className="flex flex-col">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4">
-        <div className="max-w-3xl">
-          <Typography.Text strong>Plugin registry</Typography.Text>
-        </div>
+    <AdminTabLayout
+      title="Custom operator plugins"
+      description="Inspect loaded operator plugins and reload the registry after mounting or updating files."
+      actions={
         <Button
           type="primary"
           icon={<RefreshCw className="size-4" />}
@@ -286,8 +286,8 @@ export function AdminPluginsPanel() {
         >
           Reload plugins
         </Button>
-      </div>
-
+      }
+    >
       {error && !snapshot ? (
         <div className="p-4">
           <Alert
@@ -387,7 +387,7 @@ export function AdminPluginsPanel() {
               </div>
             ) : (
               <div className="p-4 pt-3">
-                <div className="overflow-hidden rounded-lg border border-border">
+                <div className="overflow-hidden">
                   <Table<AdminPlugin>
                     size="middle"
                     rowKey="id"
@@ -475,6 +475,6 @@ export function AdminPluginsPanel() {
           </div>
         ) : null}
       </Modal>
-    </div>
+    </AdminTabLayout>
   );
 }

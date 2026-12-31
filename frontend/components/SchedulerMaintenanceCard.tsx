@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/SessionGate";
 import { App, Button, Checkbox, Input, Modal, Typography } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_SCHEDULER_MAINTENANCE,
   SCHEDULER_REASON_MAX_CHARS,
@@ -26,7 +27,7 @@ async function explain(response: Response): Promise<string> {
   return explainBody(await response.json().catch(() => null), response.status);
 }
 
-export function SchedulerMaintenanceCard() {
+export function SchedulerMaintenanceCard({ embedded = false }: { embedded?: boolean } = {}) {
   const { message } = App.useApp();
   const { refresh } = useSession();
   const [state, setState] = useState<SchedulerMaintenanceState>(DEFAULT_SCHEDULER_MAINTENANCE);
@@ -170,7 +171,10 @@ export function SchedulerMaintenanceCard() {
   return (
     <section
       data-testid="scheduler-maintenance-card"
-      className="rounded-lg border border-border bg-card p-4"
+      className={cn(
+        "p-4",
+        !embedded && "rounded-lg border border-border bg-card",
+      )}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">

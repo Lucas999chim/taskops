@@ -1041,16 +1041,16 @@ export function TaskWorkspace() {
             Explorer
           </button>
         ) : (
-          <aside className="flex h-full w-9 shrink-0 flex-col items-center border-r border-border bg-surface py-2">
+          <aside className="flex h-full w-10 shrink-0 flex-col items-center border-r border-border bg-surface py-2">
             <button
               type="button"
               aria-label="Expand explorer"
               onClick={expandExplorer}
-              className="grid size-7 place-items-center rounded-md text-fg-muted outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+              className="grid size-8 place-items-center rounded-lg text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <PanelLeftOpen className="size-4" aria-hidden="true" />
             </button>
-            <span className="mt-1 text-[10px] tracking-wide text-fg-muted [writing-mode:vertical-rl]">
+            <span className="mt-1.5 text-xs tracking-wide text-fg-muted [writing-mode:vertical-rl]">
               Explorer
             </span>
           </aside>
@@ -1066,7 +1066,7 @@ export function TaskWorkspace() {
               : "relative border-r border-border",
           )}
         >
-          <div className="flex shrink-0 flex-col gap-2 border-b border-border px-2 py-2">
+          <div className="flex shrink-0 flex-col gap-2.5 border-b border-border px-3 py-2.5">
             <div className="flex items-center justify-between gap-2">
               {canCreateTask || admin ? (
                 <DropdownMenu>
@@ -1075,11 +1075,11 @@ export function TaskWorkspace() {
                       type="button"
                       size="sm"
                       data-testid="explorer-new-menu-trigger"
-                      className="h-7 gap-1 px-2.5 text-xs font-medium"
+                      className="h-8 gap-1.5 px-3 text-[13px] font-medium"
                     >
-                      <Plus className="size-3.5" aria-hidden="true" />
+                      <Plus className="size-4" aria-hidden="true" />
                       New
-                      <ChevronDown className="size-3 opacity-80" aria-hidden="true" />
+                      <ChevronDown className="size-3.5 opacity-80" aria-hidden="true" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
@@ -1100,10 +1100,10 @@ export function TaskWorkspace() {
                         >
                           <Plus className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                           <span className="flex min-w-0 flex-col">
-                            <span className="text-xs font-medium leading-4 text-foreground">
+                            <span className="text-[13px] font-medium leading-5 text-foreground">
                               New task
                             </span>
-                            <span className="text-[11px] leading-4 text-fg-muted">
+                            <span className="text-xs leading-4 text-fg-muted">
                               Blank workflow
                             </span>
                           </span>
@@ -1120,10 +1120,10 @@ export function TaskWorkspace() {
                             aria-hidden="true"
                           />
                           <span className="flex min-w-0 flex-col">
-                            <span className="text-xs font-medium leading-4 text-foreground">
+                            <span className="text-[13px] font-medium leading-5 text-foreground">
                               Import JSON
                             </span>
-                            <span className="text-[11px] leading-4 text-fg-muted">
+                            <span className="text-xs leading-4 text-fg-muted">
                               From exported file
                             </span>
                           </span>
@@ -1144,10 +1144,10 @@ export function TaskWorkspace() {
                           aria-hidden="true"
                         />
                         <span className="flex min-w-0 flex-col">
-                          <span className="text-xs font-medium leading-4 text-foreground">
+                          <span className="text-[13px] font-medium leading-5 text-foreground">
                             New folder
                           </span>
-                          <span className="text-[11px] leading-4 text-fg-muted">
+                          <span className="text-xs leading-4 text-fg-muted">
                             Group tasks
                           </span>
                         </span>
@@ -1156,20 +1156,20 @@ export function TaskWorkspace() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : (
-                <span className="pl-1 text-xs font-semibold text-fg-secondary">Tasks</span>
+                <span className="pl-1 text-[13px] font-semibold text-fg-secondary">Tasks</span>
               )}
               <button
                 type="button"
                 aria-label="Collapse explorer"
                 onClick={collapseExplorer}
-                className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 <PanelLeftClose className="size-4" aria-hidden="true" />
               </button>
             </div>
             <div className="relative min-w-0 w-full">
               <Search
-                className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
                 aria-hidden="true"
               />
               <Input
@@ -1177,13 +1177,13 @@ export function TaskWorkspace() {
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="Filter tasks…"
                 aria-label="Filter tasks"
-                className="h-7 w-full border-transparent bg-surface-2/70 pl-7 pr-2 text-xs shadow-none focus-visible:border-ring"
+                className="h-8 w-full rounded-lg border-border bg-surface pl-8 pr-2.5 text-[13px] shadow-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
               />
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-1 px-3 pb-1 pt-2">
-            <span className="text-[10px] font-semibold tracking-wider text-fg-muted">
+          <div className="flex shrink-0 items-center justify-between gap-1 px-3 pb-1.5 pt-2.5">
+            <span className="text-xs font-semibold tracking-wide text-fg-muted">
               Folders
             </span>
             {numericTaskId === null ? (
@@ -1191,20 +1191,20 @@ export function TaskWorkspace() {
                 type="button"
                 aria-label="Refresh tasks"
                 onClick={() => void load()}
-                className="grid size-5 place-items-center rounded text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                className="grid size-7 place-items-center rounded-lg text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
               >
-                <RefreshCw className={cn("size-3", loading && "animate-spin")} aria-hidden="true" />
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
               </button>
             ) : null}
           </div>
 
-          <nav aria-label="Folders and tasks" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+          <nav aria-label="Folders and tasks" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
             {error ? (
-              <div className="px-2 py-3 text-xs text-destructive" role="alert">
+              <div className="px-2 py-3 text-[13px] text-destructive" role="alert">
                 {error}
                 <button
                   type="button"
-                  className="ml-1 underline"
+                  className="ml-1 underline underline-offset-2 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   onClick={() => void load()}
                 >
                   Retry
@@ -1213,11 +1213,11 @@ export function TaskWorkspace() {
             ) : showExplorerSkeleton ? (
               <div className="space-y-2 px-1 py-1">
                 {Array.from({ length: 6 }).map((_value, index) => (
-                  <Skeleton key={index} className="h-6 w-full" />
+                  <Skeleton key={index} className="h-8 w-full rounded-lg" />
                 ))}
               </div>
             ) : loading && tasks.length === 0 ? null : tree.length === 0 ? (
-              <p className="px-2 py-6 text-center text-xs text-fg-muted">No matching tasks.</p>
+              <p className="px-2 py-6 text-center text-[13px] text-fg-muted">No matching tasks.</p>
             ) : (
               dragTree.map((group) => {
                 const key = groupKey(group);
@@ -1234,16 +1234,23 @@ export function TaskWorkspace() {
                     onDragLeave={(event) => onGroupDragLeave(event, key)}
                     onDrop={(event) => onGroupDrop(event, group)}
                     className={cn(
-                      "mb-0.5 rounded-md ring-1 ring-transparent transition-[background-color,box-shadow] duration-150",
+                      "mb-1 rounded-lg ring-1 ring-transparent transition-[background-color,box-shadow] duration-150",
                       dropActive && "bg-primary/5 ring-primary/50",
                     )}
                   >
                     <div
+                      data-active={
+                        group.id !== null &&
+                        group.id === selectedFolderId &&
+                        numericTaskId === null
+                          ? "true"
+                          : undefined
+                      }
                       className={cn(
-                        "group/row flex items-center gap-1 rounded-md px-1.5 py-1 text-xs",
+                        "group/row flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[13px] transition-colors",
                         group.id !== null && group.id === selectedFolderId && numericTaskId === null
-                          ? "bg-surface-2 text-foreground"
-                          : "text-fg-secondary hover:bg-surface-2/60",
+                          ? "bg-primary/10 font-medium text-primary shadow-sm ring-1 ring-inset ring-primary/15"
+                          : "text-fg-secondary hover:bg-surface-2/80",
                       )}
                     >
                       <button
@@ -1253,19 +1260,19 @@ export function TaskWorkspace() {
                         onClick={() =>
                           setCollapsedGroups((current) => ({ ...current, [key]: open }))
                         }
-                        className="grid size-4 shrink-0 place-items-center rounded text-fg-muted hover:text-foreground"
+                        className="grid size-6 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                       >
                         {open ? (
-                          <ChevronDown className="size-3.5" aria-hidden="true" />
+                          <ChevronDown className="size-4" aria-hidden="true" />
                         ) : (
-                          <ChevronRight className="size-3.5" aria-hidden="true" />
+                          <ChevronRight className="size-4" aria-hidden="true" />
                         )}
                       </button>
                       {group.id === null ? (
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
-                          <Layers className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-                          <span className="truncate">{group.name}</span>
-                          <span className="ml-auto rounded-full bg-surface-2 px-1.5 py-px text-[10px] tabular-nums text-fg-muted">
+                        <span className="flex min-w-0 flex-1 items-center gap-2 font-medium">
+                          <Layers className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                          <span className="ml-auto shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-xs tabular-nums leading-4 text-fg-muted">
                             {group.tasks.length}
                           </span>
                         </span>
@@ -1274,11 +1281,11 @@ export function TaskWorkspace() {
                           type="button"
                           aria-label={`Open folder ${group.name}`}
                           onClick={() => openFolder(group.id as number)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium outline-none hover:text-foreground focus-visible:underline"
+                          className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                         >
-                          <Folder className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-                          <span className="truncate">{group.name}</span>
-                          <span className="ml-auto rounded-full bg-surface-2 px-1.5 py-px text-[10px] tabular-nums text-fg-muted">
+                          <Folder className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                          <span className="ml-auto shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-xs tabular-nums leading-4 text-fg-muted">
                             {group.tasks.length}
                           </span>
                         </button>
@@ -1289,9 +1296,9 @@ export function TaskWorkspace() {
                             <button
                               type="button"
                               aria-label={`Folder actions for ${group.name}`}
-                              className="grid size-5 shrink-0 place-items-center rounded text-fg-muted opacity-0 transition-opacity hover:bg-surface-2 hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100"
+                              className="grid size-6 shrink-0 place-items-center rounded-md text-fg-muted opacity-0 transition-opacity hover:bg-surface-2 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover/row:opacity-100 data-[state=open]:opacity-100"
                             >
-                              <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="start" className="w-44">
@@ -1337,9 +1344,9 @@ export function TaskWorkspace() {
                       ) : null}
                     </div>
                     {open ? (
-                      <ul className="ml-3 space-y-0.5 border-l border-border/70 pl-1.5">
+                      <ul className="ml-3.5 space-y-0.5 border-l border-border/70 pl-2">
                         {group.tasks.length === 0 ? (
-                          <li className="px-2 py-1 text-[11px] text-fg-muted">No tasks</li>
+                          <li className="px-2 py-1.5 text-xs text-fg-muted">No tasks</li>
                         ) : (
                           group.tasks.map((task) => (
                             <li key={task.id}>
@@ -1360,17 +1367,17 @@ export function TaskWorkspace() {
                                   if (isMobile) setMobileExplorerOpen(false);
                                 }}
                                 className={cn(
-                                  "relative flex items-center gap-1.5 rounded-md py-1 pl-2 pr-1.5 text-xs outline-none transition-colors",
+                                  "relative flex min-w-0 items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-2 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1 focus-visible:ring-offset-surface",
                                   canDragTask(task) && "cursor-grab active:cursor-grabbing",
                                   task.id === numericTaskId
-                                    ? "bg-primary/10 font-medium text-foreground"
-                                    : "text-fg-secondary hover:bg-surface-2/70 hover:text-foreground",
+                                    ? "bg-primary/10 font-medium text-primary shadow-sm ring-1 ring-inset ring-primary/15"
+                                    : "text-fg-secondary hover:bg-surface-2/80 hover:text-foreground",
                                 )}
                               >
                                 {task.id === numericTaskId ? (
                                   <span
                                     aria-hidden="true"
-                                    className="absolute left-0 top-1/2 h-3.5 w-0.5 -translate-y-1/2 rounded-full bg-primary"
+                                    className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-primary"
                                   />
                                 ) : null}
                                 <span
@@ -1380,26 +1387,26 @@ export function TaskWorkspace() {
                                     statusToneClass(taskStatusTone(task.latest_run?.status)),
                                   )}
                                 />
-                                <span className="truncate">{task.name}</span>
+                                <span className="min-w-0 flex-1 truncate">{task.name}</span>
                                 {task.is_enabled === false ? (
                                   <Badge
                                     variant="outline"
                                     data-testid="explorer-task-disabled"
-                                    className="ml-auto shrink-0 border-border bg-surface-2 px-1.5 py-0 text-[10px] font-medium text-fg-muted"
+                                    className="ml-auto shrink-0 border-border bg-surface/80 px-1.5 py-0 text-xs font-medium leading-5 text-fg-muted"
                                   >
                                     Disabled
                                   </Badge>
                                 ) : task.published && task.schedule_enabled ? (
                                   <span className="ml-auto flex shrink-0 items-center gap-1">
                                     <CalendarClock
-                                      className="size-3 shrink-0 text-fg-muted"
+                                      className="size-3.5 shrink-0 text-fg-muted"
                                       aria-label="Scheduled"
                                     />
                                     {schedulerPaused ? (
                                       <span
                                         data-testid="task-explorer-paused"
                                         title="Scheduler paused for maintenance"
-                                        className="rounded-full border border-amber-300 bg-amber-50 px-1 text-[9px] font-medium leading-4 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                                        className="rounded-full border border-amber-300 bg-amber-50 px-1.5 text-xs font-medium leading-5 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
                                       >
                                         Paused
                                       </span>
