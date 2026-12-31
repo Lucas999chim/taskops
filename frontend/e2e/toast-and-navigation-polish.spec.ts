@@ -37,7 +37,7 @@ async function expectElementNotCoveredByToast(
   expect(hit.selfOrInside, `${label} center hit ${hit.hitTag} instead of button`).toBe(true);
 }
 
-test("P2R5-PR3: toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard/nav polish, and log console", async ({
+test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard/nav polish, and log console", async ({
   page,
 }) => {
   test.setTimeout(150_000);

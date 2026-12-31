@@ -18,7 +18,7 @@ async function deleteBestEffort(page: Page, url: string) {
   }
 }
 
-test("W7-PR1: Start node Inspector edits Run Inputs & Task Variables and removes top-bar Inputs button", async ({
+test("Start node Inspector edits Run Inputs & Task Variables and removes top-bar Inputs button", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -157,7 +157,7 @@ test("W7-PR1: Start node Inspector edits Run Inputs & Task Variables and removes
   }
 });
 
-test("W7-PR1: Explorer + New menu unifies actions across /tasks, /tasks/:id, and mobile drawer", async ({
+test("Explorer + New menu unifies actions across /tasks, /tasks/:id, and mobile drawer", async ({
   page,
 }) => {
   test.setTimeout(120_000);

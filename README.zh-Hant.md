@@ -39,7 +39,7 @@ docker compose up --build
 
 ## Production PostgreSQL
 
-應用程式資料庫為 PostgreSQL 16，透過 `DATABASE_URL` 設定，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。transaction-scoped advisory lock 會序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。連線池使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）。
+應用程式資料庫為 PostgreSQL 16，透過 `DATABASE_URL` 設定，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。Schema 由 Alembic 管理，版本鏈自 `0001_baseline` 至 `0011_mark_success_metadata`（`0010_service_account_role_id` 將 API Client 綁定至 RBAC Role，`0011_mark_success_metadata` 記錄手動 Mark Success 的執行者與時間）。所有 API 與 Next.js 回應均帶有基礎 HTTP 安全標頭 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 與 `Referrer-Policy: strict-origin-when-cross-origin`（包含未處理的 500 回應）；整數路徑參數與 id 欄位受 PostgreSQL INT4 邊界限制，超出範圍會回傳 422；排程的 session retention 掃描亦會清除過期的 service token 與失效的登入失敗計數。Transaction-scoped advisory lock 會序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。連線池使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）。
 
 停止並保留資料庫與 log：
 
@@ -255,20 +255,25 @@ cp .env.example .env.local
 npm run dev
 ```
 
-開發伺服器於 [http://127.0.0.1:43123](http://127.0.0.1:43123) 監聽。`/` 會重新導向至 `/tasks`。
+開發伺服器於 [http://127.0.0.1:43123](http://127.0.0.1:43123) 監聽。`/` 顯示 Dashboard；`/api-docs` 為公開頁面，其他主控台路由均需要 session。
 
 `frontend/next.config.ts` 允許 `127.0.0.1` 開發來源。若缺少此設定，Next.js 會封鎖該 host 的 hot reload，頁面會停留在 server-rendered 外殼。其他你使用的 hostname 需加入 `allowedDevOrigins`。
 
 | 路徑 | 頁面 |
 | --- | --- |
-| `/login` | 本地 admin 或 LDAP 登入 |
-| `/tasks` | 任務列表佔位 |
-| `/tasks/[id]/design` | 空白 React Flow 畫布 |
-| `/runs` | Run 列表佔位 |
-| `/runs/[id]` | Run 詳細資料佔位 |
-| `/connections` | Data source 與 host |
-| `/audit` | Append-only audit 佔位 |
-| `/admin` | 角色說明與 API 健康探測 |
+| `/login` | 本地 admin、本地使用者或 LDAP 登入 |
+| `/` | Dashboard：時間範圍篩選、KPI、圖表與任務摘要 |
+| `/tasks` | 任務工作區，含可收合的 Tasks explorer 與任務詳情 |
+| `/tasks/[id]` | 單一任務的工作區 |
+| `/tasks/[id]/design` | 獨立 React Flow 設計器 |
+| `/runs` | Runs 與 Node Runs 列表，附有界時間篩選 |
+| `/runs/[id]` | Run 詳情：attempts、DAG 快照、日誌、XCom 與 artifacts |
+| `/connections` | Data sources、hosts、HTTP connections 與 SMTP connections |
+| `/variables` | 集中式任務、團隊與全域變數 |
+| `/operator-guide` | 應用內 Operator Guide，涵蓋全部 23 個內建算子與 `start` |
+| `/api-docs` | 公開 Integration API 參考文件與 Global Admin 完整 schema |
+| `/audit` | Audit Log 檢視；Global Admin 會被重新導向 Admin → Audit Log |
+| `/admin` | Admin 分頁：Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、Audit Log、System Health |
 
 ## Run slice
 
@@ -280,6 +285,12 @@ queued → cancelled
 ```
 
 success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 或 `running` 發起，該請求會將 run 設為 `cancelled`。run 狀態集合只有 `queued`、`running`、`success`、`failed` 與 `cancelled`；attempt 另有 `rescheduled` 與節點層 `skipped`。當所有節點皆為 `success` 或 `skipped` 時 run 結算為 `success`，而真正的 Cancel 仍會將節點標為 `cancelled`。`cancelling`、`cancel_requested`、`try_cancel` 與 `cancel_failed` 不是狀態。從 `queued` cancel 會釋放一個 worker 尚未認領的 concurrency 名額。從 `running` cancel 為相同的直接轉換。`CancelWatch` 會察覺 run 不再是 `running`，然後以 best-effort 方式停止進行中的工作：對 bash、python、ssh、timedelta 的算子 process group 發送 SIGTERM，對 `sql_execute` 的 SQL 連線在 driver 支援時呼叫 `cancel()`。Run 詳細資料的 Cancel 按鈕僅在狀態為 `queued` 或 `running` 時顯示。其 loading spinner 會跟隨該 HTTP 請求。
+
+### Mark Success 與 skipped attempt
+
+`POST /runs/{id}/mark-success`（`Mark Run Success`）僅作用於 Run 層級：它只將頂層 run row 標記為 `success`，並記錄 `marked_success_by` 與 `marked_success_at`。所有節點 attempt 均保留真實狀態、時間與標記中繼資料；不會執行任何算子，也不會將下游節點排入佇列。`POST /runs/{id}/nodes/{node_id}/mark-success`（`Mark Node Success`）只標記單一節點 attempt，並僅在全部節點皆為 `success` 或 `skipped` 時重新結算 run，同樣不會派發下游節點。兩個端點均要求 `task.mark_success`，僅接受已完結的正式 run（`queued` 或 `running` 回傳 409；debug、try-run 與 dry-run 會被拒絕），並各自寫入一筆 `mark_success` audit row。手動標記的成功會在全站以琥珀色 `Manual` 徽章顯示（run 詳情、run 列表、任務歷史、Node Runs、DAG 畫布與 Dashboard）。Dashboard 回應提供 `marked_succeeded`；當範圍內有任何成功 run 為手動標記時，Total runs KPI 提示文字為 `X succeeded · Y marked`，任務摘要亦會加上 `· N marked`。
+
+節點層 `skipped` 是僅限 attempt 的狀態（run 不會採用此狀態）：分支排除、trigger rule 略過、`soft_fail` 感測器逾時，以及 `TaskSkipException` 均結算為 `skipped`；略過的節點不視為失敗，也不會觸發告警。Python、Python Branch 與 Python Sensor 腳本可 `from taskops import TaskSkipException` 並 raise 它以略過節點，重試次數為 0；attempt log 會記錄 `skipped: <reason>`，若原因為 `None` 或空白，則記錄預設文案 `skipped: skipped by operator`（絕不會是 `skipped: None`）。
 
 任務的 `concurrency` 為同時正式 run 的上限。新任務預設為 `1`。`POST /dags/{id}/trigger` 使用 transaction-scoped PostgreSQL advisory lock。當 queued 或 running 的正式 run 已達上限時，處理器會 commit 一筆 append-only 的 `trigger_rejected` audit row（`reason` 為 `concurrency`），然後回傳 `409`：
 
@@ -294,9 +305,9 @@ success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 
 
 debug、try-run 與 dry-run 不計入 `concurrency`。`PATCH /dags/{id}` 帶 `{"concurrency": N}` 可以變更上限（`N >= 1`）。仍然具有 `single_run` 的資料庫，無論 `true` 或 `false` 都會遷移為 `concurrency = 1`。
 
-存取遵循統一模型：LDAP 使用者必須獲 LDAP 白名單允許（否則拒絕），全域管理員由 `user_identities.is_global_admin` 識別，所有非管理員資源存取透過 Teams 加上 Folder／Task ACL 授予（未授權時預設拒絕）。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急管理員。任務權限透過 13 粒原子權限與 5 個內建系統 Role 管理，不再使用 LDAP 群組角色映射。
+存取遵循統一模型：LDAP 使用者必須獲 LDAP 白名單允許（否則拒絕），全域管理員由 `user_identities.is_global_admin` 識別，所有非管理員資源存取透過 Teams 加上 Folder／Task ACL 授予（未授權時預設拒絕）。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急管理員。任務權限透過 14 項原子權限與 4 個內建系統 Role（`Viewer`、`Runner`、`Operator`、`Editor`）管理；API Client 可綁定至任一 Role（預設為 `Runner`），且僅能對明確授權的任務操作。不再使用 LDAP 群組角色映射。
 
-業務 audit 寫入維持 insert-only。ORM 事件與 PostgreSQL trigger 會拒絕 `UPDATE` 與 `DELETE`。admin 可以 `DELETE /audits/{id}`，或以 `{"before": "<iso timestamp>"}` 呼叫 `POST /audits/purge`。該路徑會為該語句設定 `audit_purge_guard.flag`，然後清除它。其他角色會收到 403。
+業務 audit 寫入維持 insert-only。ORM 事件與 PostgreSQL trigger 會拒絕 `UPDATE` 與 `DELETE`。admin 可以 `DELETE /audits/{id}`，或以 `{"before": "<iso timestamp>"}` 呼叫 `POST /audits/purge`。該路徑會為該語句設定 `audit_purge_guard.flag`，然後清除它。其他角色會收到 403。Audit Log 預設為 `Last 7 days`，僅提供 `Last 24 hours`、`Last 7 days`、`Last 30 days` 與 `Custom`（沒有 `All`），並在前後端一致強制 90 日上限；`GET /audits/facets` 僅限 admin，且與 `GET /audits` 使用相同的有界時間窗。
 
 ## List pages
 
@@ -312,6 +323,8 @@ debug、try-run 與 dry-run 不計入 `concurrency`。`PATCH /dags/{id}` 帶 `{"
 Run 以最新者優先（`id` 倒序）。Audit 亦以最新者優先（`id` 倒序）。非 admin 的 audit 頁面僅包含該使用者自己的 row，`total` 亦只計算這些 row。列表 payload 不包含 `worker_id`、`heartbeat_at` 或 `requeue_count`。
 
 在這些列表路由中，`offset` 為 row 跳過數。`GET /runs/{id}/attempts/{attempt_id}/log` 仍然使用 `offset` 作為單一 log 檔案的 byte index。
+
+`GET /audits` 與 `GET /audits/facets` 接受 `from` 與 `to` 時間界線。兩者皆省略時預設為最近 7 日，而非掃描整張表；僅提供 `from` 的預設範圍在回顧不超過 90 日時會被接受，明確範圍允許恰好 90 日，而僅提供 `to`、起訖反轉或超過 90 日的範圍會回傳 422。Audit Log 介面會將所選預設或自訂範圍保存在 URL，並阻擋超過 90 日的自訂範圍。
 
 `pass_output_to_downstream` 預設為 false。Clear 不會讀取它，也不會執行算子。成功 node 的 XCom 值會寫入該 run 的 `attempt_xcom` 表。Clear 會保留其未重新規劃的 node 的 row，因此僅重跑下游時仍然可以讀取已成功的上游 attempt 的 `{{ xcom.<upstream>.<key> }}`。被重新規劃的 node 的 row 會在再次執行之前刪除，因此新的發佈會取代舊值，不再發佈的 key 亦不會殘留。
 
@@ -392,22 +405,27 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 回應會保留 run id 1，並將其轉回 `queued`。具有 node 的版本會依拓撲順序重新嘗試這些 node；`{"cascade":false}` 僅重新嘗試 roots。邊具有 cycle 的版本會回傳 `400` 與 `downstream_traversal_failed`，寫入 `clear_rejected`，run 維持不變。
 
-## 原子權限與系統角色（RBAC）
+## 原子權限與系統角色（RBAC，14 項原子權限）
 
-TaskOps 採用 13 粒原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為兩組顯示：
+TaskOps 採用 14 項原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為兩組顯示：
 
 - **Tasks（7）**：`task.view`（View tasks & runs）、`task.trigger`（Run task）、`task.select_version`（Choose run version）、`task.edit`（Edit design & settings）、`task.publish`（Publish & manage versions）、`task.delete`（Delete task）、`task.manage_access`（Manage task access）
-- **Runs（6）**：`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
+- **Runs（7）**：`task.view_dag`（View run DAG）、`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
 
-5 個內建系統 Role（`Viewer`、`Runner`、`Operator`、`Editor`、`Service Account`）預設權限：
+`task.view_dag` 控制 run 圖形結構的可見性。未持有此權限的人類呼叫者所取得的 run payload 會移除 DAG definition 與節點層 attempts，無法看見或開啟 **Node Runs**（分頁與其任務篩選均隱藏），日誌會合併為中性的 run-output 輸出，artifact 列表亦不顯示節點歸屬。此權限在 `Viewer` 與 `Runner` 預設關閉，在 `Operator` 與 `Editor` 預設開啟。
+
+4 個內建系統 Role 及其預設權限：
 
 - **Viewer**：`task.view`、`task.download_artifacts`
 - **Runner**：`task.view`、`task.download_artifacts`、`task.trigger`
-- **Operator**：`task.view`、`task.download_artifacts`、`task.view_xcom`、`task.view_logs`、`task.trigger`、`task.cancel`、`task.clear`、`task.mark_success`
-- **Editor**：以上全部，另加 `task.select_version`、`task.edit`、`task.publish`
-- **Service Account**：`task.view`、`task.trigger`；API Client 只會對明確授權的任務即時套用此 Role 的權限集合
+- **Operator**：`task.view`、`task.view_dag`、`task.download_artifacts`、`task.view_xcom`、`task.view_logs`、`task.trigger`、`task.cancel`、`task.clear`、`task.mark_success`
+- **Editor**：Operator 的全部權限，另加 `task.select_version`、`task.edit`、`task.publish`
 
-Global Admin 可透過 `PATCH /roles/{id}` 直接修改 5 個內建系統 Role 的權限勾選（嘗試改名回傳 `409` `system role name cannot be changed`，刪除維持 `409` `system role is protected`）。當系統 Role 權限異於預設值時，`GET /roles` 會回傳 `default_permissions` 與 `is_customized: true`，介面亦會顯示 **Customized** 徽章與 **Reset** 按鈕（呼叫 `POST /roles/{id}/reset` 並寫入 `role_reset` 稽核紀錄）。由舊有 8 權限模型升級，以及新增 Service Account 角色的預設回填，分別透過 `system_settings` 的 `rbac_atomic_permissions_version = 2` 與 `rbac_service_account_role_version = 1` 執行一次性冪等升級（零資料庫 migration），之後重啟服務或呼叫 `GET /roles` 均不會覆寫管理員的自訂權限。
+API Client（Admin → API Clients）透過 `role_id` 各自綁定一個獨立的 Role row；建立時省略 `role_id` 則預設為 `Runner`。API Client 僅會對明確授權的任務即時套用所綁定 Role 的權限，變更 Role 會在下一次請求立即生效。`GET /roles` 會回傳 `in_use` 與 `usage_counts`（`tasks`、`folders`、`service_accounts`）。於 Admin → Roles 中，`In use` 數量可點擊開啟唯讀的 `Role usage` 對話框，每列的動作選單亦提供 `View usage`；`GET /roles/{id}/usage` 會回傳綁定的任務、資料夾與 API Client，刪除仍在使用中的 Role 會回傳 `409` 並列出綁定的 API Client 名稱。
+
+Global Admin 可透過 `PATCH /roles/{id}` 修改 4 個內建系統 Role 的權限勾選（嘗試改名回傳 `409` `system role name cannot be changed`，刪除維持 `409` `system role is protected`）。當系統 Role 權限異於預設值時，`GET /roles` 會回傳 `default_permissions` 與 `is_customized: true`，介面亦會顯示 **Customized** 徽章與 **Reset** 按鈕（呼叫 `POST /roles/{id}/reset` 並寫入 `role_reset` 稽核紀錄）。`ensure_system_roles` 會透過 `system_settings` 的 `rbac_atomic_permissions_version`（現行值為 `3`）執行一次性冪等升級：v1→v2 為舊有 8 權限系統 Role 與自訂 Role 執行回填，v2→v3 為 `Operator` 與 `Editor` 加入 `task.view_dag`，並為已持有 `task.clear`、`task.mark_success`、`task.edit` 或 `task.view_logs` 的自訂 Role 回填該權限。標記達到 v3 後，重啟服務或呼叫 `GET /roles` 均不會覆寫管理員的自訂權限。Alembic `0010_service_account_role_id` 會遷移舊有 `Service Account` 系統 Role：若原 Role 維持預設權限，其 API Client 改綁定至 `Runner`；若該 Role 已被自訂，則轉為一般自訂 Role；全新資料庫只會建立 4 個人類系統 Role。
+
+Admin 採用統一的單層分頁佈局（Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、Audit Log、System Health），`+ Add user` 開啟單一對話框並提供 LDAP 與 Local 切換。任務工作區的 Tasks explorer 提供可搜尋、可收合的資料夾與任務導覽，並包含重新整理與 New 選單。
 
 ## Operators
 
@@ -428,7 +446,7 @@ Global Admin 可透過 `PATCH /roles/{id}` 直接修改 5 個內建系統 Role �
 
 `python` 的 config 預設為 inline：`{"mode": "inline", "code": "print(1)"}`。若要改為執行已掛載的腳本，請設定 `{"mode": "file", "script": "etl/daily_sync.py", "args": ["--date", "{{ var.run_date }}"]}`。腳本路徑必須相對於 `PYTHON_SCRIPTS_DIR`（預設為 `/scripts`）；絕對路徑、`..`、非 `.py` 檔案、不存在的檔案，以及解析後位於根目錄之外的符號連結，都會在直譯器啟動前被拒絕。Docker stack 會將 `PYTHON_SCRIPTS_HOST_DIR`（預設為 `./python-scripts`）以唯讀方式掛載至該處。Inline 原始碼會在獨立隔離的直譯器（`python -I`）中由 stdin 執行；腳本則以獨立程序執行，且其所在目錄會加入匯入路徑。兩者都會接收直接上游的 XCom JSON 作為 `TASKOPS_XCOM_JSON`，以及直接下游 id 作為 `TASKOPS_DOWNSTREAM_IDS`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 與 bash 相同。Cancel 會終止 process group。
 
-`python_branch` 是一個可執行的 Python 節點，會選擇直接下游節點，而不是跟隨 `true`／`false` 標籤。它接受與 `python` 相同的 `mode`、`script`、`args`、`env`、`timeout_seconds` 與 `keep_working_directory` 欄位。其程式碼會輸出一個 `BRANCH` 標記：`BRANCH "load_users"` 選擇一個子節點，`BRANCH ["load_a", "load_b"]` 選擇多個子節點並行執行，`BRANCH []` 則略過所有子節點。每個 id 都必須是直接下游節點；未知或非直接的 id、無效 JSON，或缺少標記，都會使該節點失敗。決策會儲存在 attempt 的 `selected_nodes`；未被選取的下游節點會轉為 `skipped`，而正常的 `XCOM` 行仍會將值發佈給被選取的子節點。Python、Python Branch 與 Python Sensor 腳本亦可 `from taskops import TaskSkipException` 並 raise 它以略過節點而不重試，原因會記錄為 `skipped: <reason>`。
+`python_branch` 是一個可執行的 Python 節點，會選擇直接下游節點，而不是跟隨 `true`／`false` 標籤。它接受與 `python` 相同的 `mode`、`script`、`args`、`env`、`timeout_seconds` 與 `keep_working_directory` 欄位。其程式碼會輸出一個 `BRANCH` 標記：`BRANCH "load_users"` 選擇一個子節點，`BRANCH ["load_a", "load_b"]` 選擇多個子節點並行執行，`BRANCH []` 則略過所有子節點。每個 id 都必須是直接下游節點；未知或非直接的 id、無效 JSON，或缺少標記，都會使該節點失敗。決策會儲存在 attempt 的 `selected_nodes`；未被選取的下游節點會轉為 `skipped`，而正常的 `XCOM` 行仍會將值發佈給被選取的子節點。Python、Python Branch 與 Python Sensor 腳本亦可 `from taskops import TaskSkipException` 並 raise 它以略過節點而不重試（重試次數為 0），原因會記錄為 `skipped: <reason>`；若原因為 `None` 或空白，則記錄預設文案 `skipped: skipped by operator`（絕不會是 `skipped: None`）。
 
 `ssh` 的 config 為 `{"host": "edge", "command": "echo hi"}`。`host` 為 `POST /hosts` 的 host 名稱或 id。密碼與私鑰在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它們。只有後端會解密，而且僅在啟動 ssh 時。兩者皆儲存時，會使用私鑰。ssh 算子不會讀取 host row 或明文。可選的 `timeout_seconds` 適用。Cancel 會終止 ssh process group。
 

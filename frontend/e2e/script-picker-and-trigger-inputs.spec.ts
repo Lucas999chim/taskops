@@ -11,7 +11,7 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
-test("W5-PR3: script file picker & Example 12 trigger_task auto-discovery work in light and dark themes", async ({
+test("script file picker and Example 12 trigger_task auto-discovery work in light and dark themes", async ({
   page,
 }) => {
   test.setTimeout(180_000);

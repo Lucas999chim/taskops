@@ -75,7 +75,7 @@ async function expectPaletteIconsCentered(palette: Locator, label: string) {
   expect(result.issues, `${label} centering issues`).toEqual([]);
 }
 
-test("W6-PR1: Example 8 rapid node switching, TriggerTask wait deps, and OperatorPalette collapse alignment", async ({
+test("Example 8 rapid node switching, TriggerTask wait deps, and OperatorPalette collapse alignment", async ({
   page,
 }) => {
   test.setTimeout(180_000);

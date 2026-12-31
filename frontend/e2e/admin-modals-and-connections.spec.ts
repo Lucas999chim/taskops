@@ -28,7 +28,7 @@ async function maybeShot(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS_DIR}/${name}.png`, fullPage: false });
 }
 
-test("W9-PR2: admin modals, blocking secret dialog, unified connections, and clean headers", async ({
+test("admin modals, blocking secret dialog, unified connections, and clean headers", async ({
   page,
 }) => {
   test.setTimeout(150_000);

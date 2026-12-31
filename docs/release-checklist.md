@@ -3,7 +3,7 @@
 **English** | [繁體中文](release-checklist.zh-Hant.md)
 
 Repo: https://github.com/Lucas999chim/taskops · `main` · public
-Status: release verification for the current platform, aligned with `main@9721398` on 2026-12-24. Every step below is executable against the running stack from section A.
+Status: release verification for the current platform, aligned with `main@446d907` on 2026-12-31. Every step below is executable against the running stack from section A.
 Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm."
 API and UI copy is English; commands assume the stack from section A is running and `$TOKEN` is a bearer token from a Global Admin login (see README Exercise).
 
@@ -137,8 +137,8 @@ Precondition: the stack from A1–A3 is running.
 | 6 | `/variables` | Variables page loads for users with variable read permission; the sidebar entry is hidden without it |
 | 7 | `/operator-guide` | In-app guide opens and covers all built-in operators plus `start` |
 | 8 | `/api-docs` (also signed out) | Scalar API Reference renders the public Integration subset; a Global Admin can switch to Full API |
-| 9 | `/audit` | Admin sees Delete / Purge earlier records; non-admin sees no delete or purge entry (see UC-12) |
-| 10 | `/admin` | Global Admin sees the tabs Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, System Health; non-admin navigation hides Admin and admin API calls return 403 |
+| 9 | `/audit` | Admin is redirected to Admin → Audit Log and sees Delete / Purge earlier records; the Audit Log defaults to Last 7 days with no All option and a 90-day cap; non-admin sees no delete or purge entry (see UC-12) |
+| 10 | `/admin` | Global Admin sees one unified single-layer tab layout with Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, Audit Log, System Health; `+ Add user` opens one modal with an LDAP / Local switch; non-admin navigation hides Admin and admin API calls return 403 |
 | 11 | Click sidebar items in order | URL and highlight agree (`AppShell.tsx`); the header shows the Operator Guide link, the environment badge, and `Change password` for local-password accounts |
 
 ---
@@ -163,7 +163,7 @@ Precondition: signed in with task edit/publish permission.
 |---|---|---|
 | 1 | Run the B4 constant self-check | `RoleName` has exactly four values `admin` `developer` `operator` `viewer`; no `editor` |
 | 2 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin` and `LOCAL_ADMIN_PASSWORD`; the password hashes the single local emergency admin (`user_identities.is_global_admin = true`) on first boot |
-| 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles are protected in Roles and eight atomic permissions exist |
+| 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) are protected in Roles; 14 atomic permissions exist (Tasks 7 / Runs 7, including `task.view_dag`); API Clients bind to roles and default to `Runner` |
 | 4 | Sign in as viewer / operator / developer / admin in turn | Capabilities match the role matrix: viewer cannot trigger a Run; non-admin cannot change `/admin` settings (403); only Global Admin can manage Global variables |
 | 5 | Try to create a second local emergency admin through the UI or API | No such entry exists; the local emergency admin stays single |
 
@@ -320,6 +320,7 @@ Business write paths stay append-only: ordinary writes cannot UPDATE/DELETE. Onl
 | 7 | Anonymous call of the delete or purge above | 401 |
 | 8 | Plain SQL `UPDATE audits` / `DELETE FROM audits`, or an ORM update/delete | Still refused (PostgreSQL trigger or `AuditAppendOnlyError`). `audit_purge_guard.flag` is 0 after the statement |
 | 9 | Read the comment in `backend/app/models/audit.py` | Business writes forbid UPDATE/DELETE; admin cleanup goes through `app.services.audit_purge` |
+| 10 | Open Admin → Audit Log as Global Admin, then call `GET /audits` with no bounds, with an over-90-day range, and call `GET /audits/facets` as a non-admin | The Time range control defaults to `Last 7 days`, offers `Last 24 hours` / `Last 7 days` / `Last 30 days` / `Custom`, has no `All`, and blocks custom ranges over 90 days; `GET /audits` with no bounds returns only the last 7 days, an over-90-day or `to`-only range returns 422, and `/audits/facets` uses the same bounded window and returns 403 for non-admin |
 
 ---
 
@@ -327,9 +328,9 @@ Business write paths stay append-only: ordinary writes cannot UPDATE/DELETE. Onl
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Global Admin opens `/admin` | Admin tabs: Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, System Health (Scheduler Maintenance Mode + API health probe) |
+| 1 | Global Admin opens `/admin` | One unified single-layer Admin tab layout with Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, Audit Log, System Health; `+ Add user` opens one modal with an LDAP / Local switch |
 | 2 | Non-admin opens the console | The Admin navigation entry is hidden; direct non-admin calls to `/admin/settings/*` return 403 |
-| 3 | Global Admin edits roles/teams/folders/API docs settings | Changes save and audit; Team Admin manages only its own team membership |
+| 3 | Global Admin edits roles/teams/folders/API docs settings | Changes save and audit; Team Admin manages only its own team membership; Roles shows `In use` and `View usage` details for bound tasks, folders, and API clients |
 | 4 | Try to create a second local emergency admin | Not possible; the local account remains the single `LOCAL_ADMIN_USERNAME` identity |
 | 5 | Open Admin → Branding with the default icon; request `GET /system/env` signed out and `GET`/`HEAD /system/brand-icon` | The Branding tab shows `Brand Icon`, `Default TO mark active`, and disabled `Reset to default`; `/system/env` includes `"brand_icon_version": null`; `/system/brand-icon` returns 404 |
 | 6 | In Admin → Branding choose a valid PNG/WebP/JPEG/ICO up to 512 KB and click `Upload` | `PUT /admin/settings/brand-icon` returns 200 with `has_custom_icon: true`, a 12-hex `version`, `content_type`, and `updated_at`; UI shows `Custom icon active`; sidebar, `/login`, and versioned favicon use the custom icon; `GET /system/env` returns the same `brand_icon_version`; public `GET`/`HEAD /system/brand-icon?v=<version>` returns the bytes with `X-Content-Type-Options: nosniff` and `Cache-Control: public, max-age=300`; audit `brand_icon_updated` records only metadata |
@@ -562,16 +563,16 @@ Login and service-token exchange commit the session row before the response is s
 
 ---
 
-### UC-25 Alembic 0001 → 0008 upgrade on PostgreSQL 16
+### UC-25 Alembic 0001 → 0011 upgrade on PostgreSQL 16
 
-The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch`; `init_db` runs `alembic upgrade head` at API/worker startup.
+The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch` → `0009_users_admin_drop_mappings` → `0010_service_account_role_id` → `0011_mark_success_metadata`; `init_db` runs `alembic upgrade head` at API/worker startup.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0008` in order with no error; `alembic current` prints `0008_dag_enabled_switch (head)`; the inserted row survives |
-| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, `sla_seconds` with its minimum check, and `is_enabled` boolean not null default true with index `ix_dags_is_enabled`; `runs` has `sla_alerted_at`, `parent_run_id`, and `trigger_depth`; `alembic_version.version_num` is `0008_dag_enabled_switch` |
+| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0011` in order with no error; `alembic current` prints `0011_mark_success_metadata (head)`; the inserted row survives |
+| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, `sla_seconds` with its minimum check, and `is_enabled` boolean not null default true with index `ix_dags_is_enabled`; `service_accounts` has `role_id`; `runs` has `sla_alerted_at`, `parent_run_id`, `trigger_depth`, `marked_success_by`, and `marked_success_at`; `attempts` has `marked_success_by` and `marked_success_at`; `alembic_version.version_num` is `0011_mark_success_metadata` |
 | 3 | Run `alembic check` on the upgraded database | Exits 0 (`No new upgrade operations detected`) |
-| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0008_dag_enabled_switch`; a second start is a no-op and keeps existing rows |
+| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0011_mark_success_metadata`; a second start is a no-op and keeps existing rows |
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -743,7 +744,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 2. The B4 constant self-check
 3. UC-01, the full UC-02 table, UC-03, UC-04, UC-05, UC-06, UC-11, UC-12, UC-13, UC-15
 4. Record the result: date / commit SHA / machine / all green or not / failing item numbers
-5. Before a Production/UAT release, run the platform checks: UC-09 (23 built-in operators, including Wave 4 operators), UC-13 (Admin Branding tab + custom brand icon upload/reset), UC-25 (Alembic 0001 → 0008), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge + `brand_icon_version`), UC-34 (Task Master Enable/Disable Switch)
+5. Before a Production/UAT release, run the platform checks: UC-09 (23 built-in operators), UC-13 (Admin Branding tab + custom brand icon upload/reset), UC-25 (Alembic 0001 → 0011), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge + `brand_icon_version`), UC-34 (Task Master Enable/Disable Switch)
 
 ---
 
@@ -763,7 +764,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | Connection deletion | Any `data_source` / `host` key (including nested, any operator). An unpublished debug snapshot still blocks; archived versions do not | See UC-16 |
 | Cancel | Only `queued`\|`running`, and the request goes straight to `cancelled`. `CancelWatch` best-effort stops the process group or interrupts the SQL | See UC-17 |
 | API | Session Bearer after login; `/health`, `/system/env`, and the public `/api-docs` subset stay public; `/metrics` is never public | See UC-27; README Exercise |
-| Audit | Business writes stay append-only; ordinary writes cannot UPDATE/DELETE. Only an admin can `DELETE /audits/{id}` or `POST /audits/purge` by cutoff | Non-admin gets 403. The audit page has the entries. See UC-12 |
+| Audit | Business writes stay append-only; ordinary writes cannot UPDATE/DELETE. Only an admin can `DELETE /audits/{id}` or `POST /audits/purge` by cutoff. `GET /audits` and `/audits/facets` default to the last 7 days with a 90-day cap; the UI has no `All` preset | Non-admin gets 403. The audit page has the entries. See UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 | Variables | `{{ var.<key> }}` and `taskops.variable()` resolve Task-local → Team → Global; secrets are Fernet-encrypted and masked by `LogMasker` (`< 4` characters: whole trimmed line only) | See UC-28 |
 | Operator docs | Any operator addition or parameter/behaviour change updates `frontend/lib/operatorGuide.ts` (`/operator-guide`) and its tests in the same PR | 23 built-in operators; see UC-09 and ARCHITECTURE-LOCK Operators |
@@ -772,4 +773,4 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | Task master switch | `PATCH /dags/{id}` accepts `is_enabled`; disabled tasks are hidden from non-editors and formal triggers return 409 `Task is disabled.`; historical runs stay readable for `task.view` holders | See UC-34 |
 | Brand icon | Global Admin uploads PNG/WebP/JPEG/ICO up to 512 KB or resets in Admin → Branding; `/system/env` exposes the 12-hex `brand_icon_version` | See UC-13 |
 
-*QA · executable release checklist · aligned with `main@9721398` on 2026-12-24*
+*QA · executable release checklist · aligned with `main@446d907` on 2026-12-31*

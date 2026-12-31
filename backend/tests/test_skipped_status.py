@@ -378,6 +378,45 @@ def test_python_sensor_skip_exception(client, monkeypatch, node_mode):
     assert not any("python_sensor failed" in line for line in messages)
 
 
+@pytest.mark.parametrize("node_mode", [False, True])
+@pytest.mark.parametrize("operator", ["python_branch", "python_sensor"])
+def test_python_branch_and_sensor_none_skip_message_uses_default(
+    client, monkeypatch, node_mode, operator
+):
+    _engine(monkeypatch, node_mode)
+    if operator == "python_branch":
+        node_id = "gate"
+        config = {
+            "code": (
+                "from taskops import TaskSkipException\n"
+                "raise TaskSkipException(None)\n"
+            ),
+            "max_retries": 2,
+        }
+    else:
+        node_id = "watch"
+        config = {
+            "code": (
+                "from taskops import TaskSkipException\n"
+                "def poke(context):\n"
+                "    raise TaskSkipException(None)\n"
+            ),
+            "poke_interval_seconds": 5,
+            "max_retries": 3,
+        }
+    definition = {"nodes": [_node(node_id, operator, config)], "edges": []}
+    dag_id = _publish(client, f"none-skip-{operator}-{node_mode}", definition)
+    run_id = _trigger(client, dag_id)
+    body = _settle(client, run_id, node_mode=node_mode)
+    assert body["status"] == "success", body
+    skipped = _attempt(body, node_id)
+    assert skipped["status"] == "skipped"
+    assert len([row for row in body["attempts"] if row["node_id"] == node_id]) == 1
+    messages = _messages(client, run_id, skipped["id"])
+    assert "skipped: skipped by operator" in messages
+    assert "skipped: None" not in "\n".join(messages)
+
+
 def test_python_skip_in_debug_and_try_run_previews(client, monkeypatch):
     _engine(monkeypatch, False)
     code = "from taskops import TaskSkipException\nraise TaskSkipException('preview skip')\n"

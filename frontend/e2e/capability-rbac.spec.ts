@@ -55,7 +55,7 @@ async function waitForRunLogs(page: Page, runId: number) {
   );
 }
 
-test("W10-PR1: 14 atomic permissions, editable & resettable system role lifecycle, and zero-403 UI gating", async ({
+test("14 atomic permissions, editable and resettable system role lifecycle, and zero-403 UI gating", async ({
   page,
   browser,
 }) => {
