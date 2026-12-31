@@ -194,13 +194,13 @@ test("Select anti-truncation, collapsible sections, Env KV round-trip, and Examp
   let dagId: number | null = null;
   try {
     const targetCreated = await page.request.post("/api/dags", {
-      data: { name: `E2E W5-PR2 target task ${Date.now()}`, concurrency: 1 },
+      data: { name: `E2E inspector readability target task ${Date.now()}`, concurrency: 1 },
     });
     expect(targetCreated.status()).toBe(201);
     targetDagId = (await targetCreated.json()).id as number;
 
     const created = await page.request.post("/api/dags", {
-      data: { name: `E2E W5-PR2 inspector UX ${Date.now()}`, concurrency: 1 },
+      data: { name: `E2E inspector readability UX ${Date.now()}`, concurrency: 1 },
     });
     expect(created.status()).toBe(201);
     dagId = (await created.json()).id as number;

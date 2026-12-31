@@ -3,7 +3,7 @@ import path from "node:path";
 
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
-const SHOT_DIR = process.env.W9_PR5_SHOT_DIR ?? "";
+const SHOT_DIR = process.env.PLACEHOLDER_PICKER_SHOT_DIR ?? "";
 
 async function signIn(page: Page) {
   await page.goto("/login");
@@ -141,9 +141,9 @@ test("{x} placeholder picker works across templateable fields, 4 groups, cursor 
 }) => {
   test.setTimeout(120_000);
   const suffix = `${Date.now()}`;
-  const secretKey = `W9_SECRET_${suffix}`;
+  const secretKey = `E2E_PLACEHOLDER_SECRET_${suffix}`;
   const secretValue = `never-leak-${suffix}-xyz`;
-  const taskVarKey = `W9_PREFIX_${suffix}`;
+  const taskVarKey = `E2E_PLACEHOLDER_PREFIX_${suffix}`;
 
   await signIn(page);
 
@@ -166,7 +166,7 @@ test("{x} placeholder picker works across templateable fields, 4 groups, cursor 
 
     const dag = await json<{ id: number }>(
       await page.request.post("/api/dags", {
-        data: { name: `W9 Placeholder Picker ${suffix}`, concurrency: 1 },
+        data: { name: `E2E Placeholder Picker ${suffix}`, concurrency: 1 },
       }),
     );
     dagId = dag.id;
@@ -292,12 +292,12 @@ test("{x} placeholder picker works across templateable fields, 4 groups, cursor 
     await setTheme(page, "light");
     await assertElementContrast(page, '[data-testid="placeholder-picker-trigger"]', 4.5, "trigger light");
     await assertElementContrast(page, '[data-testid="placeholder-picker-popover"] .placeholder-picker-popover__code', 4.5, "popover code light");
-    await maybeShot(page, "w9-pr5-sql-export-picker-light.png");
+    await maybeShot(page, "placeholder-picker-sql-export-light.png");
 
     await setTheme(page, "dark");
     await assertElementContrast(page, '[data-testid="placeholder-picker-trigger"]', 4.5, "trigger dark");
     await assertElementContrast(page, '[data-testid="placeholder-picker-popover"] .placeholder-picker-popover__code', 4.5, "popover code dark");
-    await maybeShot(page, "w9-pr5-sql-export-picker-dark.png");
+    await maybeShot(page, "placeholder-picker-sql-export-dark.png");
     await setTheme(page, "light");
 
     // Search filters to Date & Run only.
@@ -332,7 +332,7 @@ test("{x} placeholder picker works across templateable fields, 4 groups, cursor 
     await expect(popover.getByTestId("placeholder-group-xcom")).toContainText("output_path");
     await expect(popover.getByTestId("placeholder-group-xcom")).toContainText("row_count");
     await assertInViewport(page, '[data-testid="placeholder-picker-popover"]', "file_compress popover");
-    await maybeShot(page, "w9-pr5-file-compress-xcom-light.png");
+    await maybeShot(page, "placeholder-picker-file-compress-xcom-light.png");
     await popover.getByRole("button", { name: /\{\{ xcom\.exp1\.output_path \}\}/ }).click();
     await expect(sourcePaths).toHaveValue("exports/{{ xcom.exp1.output_path }}.csv");
 
@@ -387,9 +387,9 @@ test("{x} placeholder picker works across templateable fields, 4 groups, cursor 
     await expect(popover).toContainText(`taskops.variable("${secretKey}")`);
     await expect(popover).toContainText('taskops.xcom("sql1", "scalar")');
     await setTheme(page, "dark");
-    await maybeShot(page, "w9-pr5-python-picker-dark.png");
+    await maybeShot(page, "placeholder-picker-python-dark.png");
     await setTheme(page, "light");
-    await maybeShot(page, "w9-pr5-python-picker-light.png");
+    await maybeShot(page, "placeholder-picker-python-light.png");
     await popover.getByRole("button", { name: /taskops\.xcom\("sql1", "scalar"\)/ }).click();
     await expect(pyCm).toContainText('taskops.xcom("sql1", "scalar")');
 
@@ -418,7 +418,7 @@ test("{x} placeholder picker works across templateable fields, 4 groups, cursor 
 
     const roDag = await json<{ id: number }>(
       await page.request.post("/api/dags", {
-        data: { name: `W9 ReadOnly Check ${suffix}`, concurrency: 1 },
+        data: { name: `E2E ReadOnly Check ${suffix}`, concurrency: 1 },
       }),
     );
     const roDagId = roDag.id;

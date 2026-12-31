@@ -4,7 +4,7 @@
 
 Repo: https://github.com/Lucas999chim/taskops · `main` · public
 Status: release verification for the current platform, aligned with `main@446d907` on 2026-12-31. Every step below is executable against the running stack from section A.
-Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm."
+Decisions (agreed by Lucas): roles are the four system roles `Viewer`, `Runner`, `Operator`, and `Editor` plus the local emergency admin; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm."
 API and UI copy is English; commands assume the stack from section A is running and `$TOKEN` is a bearer token from a Global Admin login (see README Exercise).
 
 ---
@@ -78,8 +78,9 @@ cd backend && source .venv/bin/activate
 python - <<'PY'
 from app.models import (
     CLEAR_CONFIRM_TEXT, OPERATORS, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM,
-    LOG_PATH_TEMPLATE, RoleName, RunStatus,
+    LOG_PATH_TEMPLATE, RunStatus,
 )
+from app.services.access import ATOMIC_PERMISSIONS, SYSTEM_ROLES
 from app.config import get_settings
 s = get_settings()
 assert CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."
@@ -93,15 +94,37 @@ assert OPERATORS == (
 assert len(OPERATORS) == 23
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
-assert {r.value for r in RoleName} == {"admin", "developer", "operator", "viewer"}
+assert ATOMIC_PERMISSIONS == (
+    "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
+    "task.view_logs", "task.trigger", "task.select_version", "task.cancel",
+    "task.clear", "task.mark_success", "task.edit", "task.publish",
+    "task.delete", "task.manage_access",
+)
+assert len(ATOMIC_PERMISSIONS) == 14
+assert "task.view_dag" in ATOMIC_PERMISSIONS
+assert SYSTEM_ROLES == {
+    "Viewer": frozenset({"task.view", "task.download_artifacts"}),
+    "Runner": frozenset({"task.view", "task.download_artifacts", "task.trigger"}),
+    "Operator": frozenset({
+        "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
+        "task.view_logs", "task.trigger", "task.cancel", "task.clear",
+        "task.mark_success",
+    }),
+    "Editor": frozenset({
+        "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
+        "task.view_logs", "task.trigger", "task.select_version", "task.cancel",
+        "task.clear", "task.mark_success", "task.edit", "task.publish",
+    }),
+}
+assert len(SYSTEM_ROLES) == 4
 assert {r.value for r in RunStatus} == {"queued", "running", "success", "failed", "cancelled"}
 assert s.local_admin_username == "admin"
 assert s.api_port == 8765
-print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), s.local_admin_username)
+print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), len(ATOMIC_PERMISSIONS), len(SYSTEM_ROLES), s.local_admin_username)
 PY
 ```
 
-Expected: it prints `OK I understand there is no automatic rollback, and I confirm. 23 admin` with no AssertionError.
+Expected: it prints `OK I understand there is no automatic rollback, and I confirm. 23 14 4 admin` with no AssertionError.
 
 ---
 
@@ -161,10 +184,10 @@ Precondition: signed in with task edit/publish permission.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Run the B4 constant self-check | `RoleName` has exactly four values `admin` `developer` `operator` `viewer`; no `editor` |
+| 1 | Run the B4 constant self-check | `ATOMIC_PERMISSIONS` has exactly 14 entries including `task.view_dag`; `SYSTEM_ROLES` has exactly four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) matching the role matrix |
 | 2 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin` and `LOCAL_ADMIN_PASSWORD`; the password hashes the single local emergency admin (`user_identities.is_global_admin = true`) on first boot |
 | 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) are protected in Roles; 14 atomic permissions exist (Tasks 7 / Runs 7, including `task.view_dag`); API Clients bind to roles and default to `Runner` |
-| 4 | Sign in as viewer / operator / developer / admin in turn | Capabilities match the role matrix: viewer cannot trigger a Run; non-admin cannot change `/admin` settings (403); only Global Admin can manage Global variables |
+| 4 | Sign in as Viewer / Runner / Operator / Editor in turn | Capabilities match the system role matrix: Viewer cannot trigger a Run; Runner can trigger but cannot cancel, clear, or mark success; Operator can also view the DAG, logs, and XCom; Editor can also edit and publish; non-admin users cannot change `/admin` settings (403); only Global Admin can manage Global variables |
 | 5 | Try to create a second local emergency admin through the UI or API | No such entry exists; the local emergency admin stays single |
 
 ---
@@ -752,7 +775,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 
 | Point | Case rule (agreed by Lucas) | Repo-status note |
 |---|---|---|
-| Roles | `viewer` / `operator` / `developer` / `admin` + the local emergency admin | Enforced by the unified model: `user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs (`role_mappings` dropped in Alembic `0009`) |
+| Roles | The four system roles `Viewer` / `Runner` / `Operator` / `Editor` plus the local emergency admin (14 atomic permissions, including `task.view_dag`) | Enforced by the unified model: `user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs (`role_mappings` dropped in Alembic `0009`) |
 | Clear allowed when | **Not** `running` **and not** `queued` | Enforced by `clear_policy.py` |
 | Clear cascade | The dialog **defaults to cascading downstream, switchable off** | Default checked, can be unchecked in the UI |
 | Clear confirmation text | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` matches |
