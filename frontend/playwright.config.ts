@@ -7,6 +7,10 @@ const SERIAL_SPECS = [
   // Run it after the fully parallel chromium tests so specs asserting exact
   // visible-variable counts never observe its in-flight fixtures.
   "**/table-actions-menu.spec.ts",
+  // Toggles the global `show_builtin_examples` setting on the shared Postgres
+  // database, so it must run serially in `maintenance-serial` instead of racing
+  // parallel `chromium` shards.
+  "**/builtin-examples.spec.ts",
 ];
 
 export default defineConfig({

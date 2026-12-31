@@ -63,9 +63,9 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
   await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
 
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const dagName = `E2E W10-PR1 RBAC ${suffix}`;
-  const runnerUser = `e2e_w10_runner_${suffix}`;
-  const strictUser = `e2e_w10_strict_${suffix}`;
+  const dagName = `E2E RBAC ${suffix}`;
+  const runnerUser = `e2e_rbac_runner_${suffix}`;
+  const strictUser = `e2e_rbac_strict_${suffix}`;
   const userPass = "Pass12345!";
 
   // Seed a task with stdout + stderr/traceback so technical log visibility is
@@ -90,7 +90,7 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
         display_name: "Python Fail",
         operator: "python",
         config: {
-          code: "print('W10_USER_OUTPUT_OK')\nraise RuntimeError('W10_TECH_SECRET_999')",
+          code: "print('RBAC_USER_OUTPUT_OK')\nraise RuntimeError('RBAC_TECH_SECRET_999')",
         },
         position: { x: 260, y: 120 },
       },
@@ -98,7 +98,7 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
         id: "emit_xcom",
         display_name: "Emit XCom",
         operator: "bash",
-        config: { command: "echo 'XCOM {\"marker\": \"W10_XCOM_OK\"}'" },
+        config: { command: "echo 'XCOM {\"marker\": \"RBAC_XCOM_OK\"}'" },
         pass_output_to_downstream: true,
         position: { x: 260, y: 280 },
       },
@@ -132,7 +132,7 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
   // Versioned task for task.select_version: v1 is active, v2 is published but non-active.
   const versionDag = await json(
     await page.request.post("/api/dags", {
-      data: { name: `E2E W10-PR1 versions ${suffix}`, concurrency: 2 },
+      data: { name: `E2E RBAC versions ${suffix}`, concurrency: 2 },
     }),
   );
   const versionDagId = versionDag.id as number;
@@ -173,7 +173,7 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
   // the second proves the permission is gone after reset.
   const markDag = await json(
     await page.request.post("/api/dags", {
-      data: { name: `E2E W10-PR1 mark-success ${suffix}`, concurrency: 2 },
+      data: { name: `E2E RBAC mark-success ${suffix}`, concurrency: 2 },
     }),
   );
   const markDagId = markDag.id as number;
@@ -348,20 +348,20 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
     await signIn(runnerPage, runnerUser, userPass);
     await runnerPage.goto(`/runs/${runId}?node=py_fail&attempt=${pyFailAttemptId}`);
     await expect(runnerPage.getByTestId("log-view-all")).toBeVisible();
-    await expect(runnerPage.locator(".run-console__log")).toContainText("W10_TECH_SECRET_999");
+    await expect(runnerPage.locator(".run-console__log")).toContainText("RBAC_TECH_SECRET_999");
 
     // task.view_xcom: XCom tab renders the node's published value.
     await runnerPage.locator('[data-testid="snapshot-node-emit_xcom"]').click();
     const xcomTab = runnerPage.getByRole("tab", { name: "XCom Output" });
     await expect(xcomTab).toBeVisible();
     await xcomTab.click();
-    await expect(runnerPage.locator(".run-console__xcom")).toContainText("W10_XCOM_OK", {
+    await expect(runnerPage.locator(".run-console__xcom")).toContainText("RBAC_XCOM_OK", {
       timeout: 20_000,
     });
     const runnerXcom = await json(
       await runnerPage.request.get(`/api/runs/${runId}/xcom`),
     );
-    expect(JSON.stringify(runnerXcom)).toContain("W10_XCOM_OK");
+    expect(JSON.stringify(runnerXcom)).toContain("RBAC_XCOM_OK");
 
     // task.mark_success: Runner overrides a failed run through the controlled modal.
     await runnerPage.goto(`/runs/${markRun1}`);
@@ -380,7 +380,7 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
 
     // task.select_version: Runner picks non-active v2 and triggers that exact version.
     await runnerPage.goto(`/tasks/${versionDagId}`);
-    await expect(runnerPage.getByRole("heading", { name: `E2E W10-PR1 versions ${suffix}` })).toBeVisible({
+    await expect(runnerPage.getByRole("heading", { name: `E2E RBAC versions ${suffix}` })).toBeVisible({
       timeout: 20_000,
     });
     const versionSelect = runnerPage.getByRole("combobox", { name: "Version", exact: true });
@@ -429,15 +429,15 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
     await expect(runnerAfterPage.locator(".run-detail-canvas")).toHaveCount(0);
     await expect(runnerAfterPage.getByRole("button", { name: "Retry from node" })).toHaveCount(0);
     const resetConsole = runnerAfterPage.getByRole("region", { name: "Run log console" });
-    await expect(resetConsole).toContainText("W10_USER_OUTPUT_OK");
-    await expect(resetConsole).not.toContainText("W10_TECH_SECRET_999");
+    await expect(resetConsole).toContainText("RBAC_USER_OUTPUT_OK");
+    await expect(resetConsole).not.toContainText("RBAC_TECH_SECRET_999");
 
     const xcomDeniedLogs = waitForRunLogs(runnerAfterPage, runId);
     await runnerAfterPage.goto(`/runs/${runId}?console=xcom`);
     await xcomDeniedLogs;
     await expect(runnerAfterPage.getByRole("tab", { name: "Attempt Logs" })).toBeVisible();
     await expect(runnerAfterPage.getByRole("tab", { name: "XCom Output" })).toHaveCount(0);
-    await expect(runnerAfterPage.locator("body")).not.toContainText("W10_XCOM_OK");
+    await expect(runnerAfterPage.locator("body")).not.toContainText("RBAC_XCOM_OK");
     expect((await runnerAfterPage.request.get(`/api/runs/${runId}/xcom`)).status()).toBe(403);
 
     await runnerAfterPage.goto(`/runs/${markRun2}`);

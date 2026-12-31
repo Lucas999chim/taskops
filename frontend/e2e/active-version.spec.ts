@@ -58,6 +58,19 @@ async function createTask(page: Page, suffix: string, concurrency = 10) {
   return { id: created.id as number, name };
 }
 
+async function selectWriteNode(page: Page, expectedLabel: string) {
+  const node = page.locator('.react-flow__node[data-id="write"]');
+  await node.click();
+  await expect(node).toHaveClass(/\bselected\b/);
+  const labelField = page
+    .locator("#design-inspector .inspector-field")
+    .filter({ hasText: "Node label" })
+    .locator("input");
+  await expect(labelField).toBeVisible();
+  await expect(labelField).toHaveValue(expectedLabel);
+  return labelField;
+}
+
 async function publishVersion(
   page: Page,
   dagId: number,
@@ -166,11 +179,7 @@ test("publish modal chooses active, keeps it on uncheck, and banner can promote"
   expect(rows[0]).toMatchObject({ version: 1, is_active: true, archived: false });
 
   // Publishing v2 with the checkbox unchecked leaves v1 active.
-  await page.locator('.react-flow__node[data-id="write"]').click();
-  const labelField = page
-    .locator("#design-inspector .inspector-field")
-    .filter({ hasText: "Node label" })
-    .locator("input");
+  const labelField = await selectWriteNode(page, "Write");
   await labelField.fill("Write v2");
   await expect(page.getByText("Unsaved").first()).toBeVisible();
   await page.getByRole("button", { name: "Publish version" }).click();
@@ -403,11 +412,7 @@ test("Publish & leave publishes the active version and immediately syncs the Run
 
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
-  await page.locator('.react-flow__node[data-id="write"]').click();
-  let labelField = page
-    .locator("#design-inspector .inspector-field")
-    .filter({ hasText: "Node label" })
-    .locator("input");
+  let labelField = await selectWriteNode(page, "Write");
   await labelField.fill("Write edited");
   await expect(page.getByText("Unsaved").first()).toBeVisible();
 
@@ -429,11 +434,7 @@ test("Publish & leave publishes the active version and immediately syncs the Run
   // Edit again and publish v2 while the same Run panel stays mounted.
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
-  await page.locator('.react-flow__node[data-id="write"]').click();
-  labelField = page
-    .locator("#design-inspector .inspector-field")
-    .filter({ hasText: "Node label" })
-    .locator("input");
+  labelField = await selectWriteNode(page, "Write edited");
   await labelField.fill("Write edited v2");
   await expect(page.getByText("Unsaved").first()).toBeVisible();
 

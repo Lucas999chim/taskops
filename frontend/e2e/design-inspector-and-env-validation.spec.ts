@@ -14,7 +14,7 @@ async function login(page: Page) {
 
 async function createTask(page: Page, name: string, definition?: unknown): Promise<number> {
   const resp = await page.request.post(`${BASE}/api/dags`, {
-    data: { name, description: "P2R5-PR2 verify" },
+    data: { name, description: "Design inspector env validation verify" },
   });
   expect(resp.ok()).toBeTruthy();
   const body = (await resp.json()) as { id: number };
@@ -55,7 +55,7 @@ test("design inspector and environment validation in Light & Dark modes", async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
 
-  const taskName = `E2E P2R5-PR2 ${Date.now()}`;
+  const taskName = `E2E design inspector ${Date.now()}`;
   const dagId = await createTask(page, taskName, {
     nodes: [
       {
@@ -233,7 +233,7 @@ test("EnvVarsEditor duplicate keys and orphan rows block Save draft and Publish 
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
 
-  const dagId = await createTask(page, `E2E P2R5-PR2 env guard ${Date.now()}`, {
+  const dagId = await createTask(page, `E2E design inspector env guard ${Date.now()}`, {
     nodes: [
       {
         id: "start",
