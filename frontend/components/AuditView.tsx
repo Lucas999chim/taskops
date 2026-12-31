@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
+import { TimeRangeField } from "@/components/RunFilterControls";
 import { useSession } from "@/components/SessionGate";
 import {
   Alert,
@@ -26,6 +27,15 @@ import {
   type FacetOption,
 } from "@/components/ui/FacetedFilterBar";
 import { apiFetch } from "@/lib/api";
+import {
+  AUDIT_TIME_RANGE_OPTIONS,
+  DEFAULT_AUDIT_TIME_RANGE,
+  auditRangeError,
+  auditTimeWindow,
+  defaultAuditTimeSelection,
+  useAuditTimeSelection,
+  type AuditTimeRange,
+} from "@/lib/auditFilters";
 import { copyText } from "@/lib/clipboard";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
@@ -35,7 +45,6 @@ import {
   setQueryCache,
 } from "@/lib/queryCache";
 import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
-import { localInputToIso } from "@/lib/runFilters";
 import { isGlobalAdmin } from "@/lib/session";
 
 type AuditRow = {
@@ -63,18 +72,18 @@ type AuditFilterState = {
   actors: string[];
   actions: string[];
   resourceTypes: string[];
+  range: AuditTimeRange;
   from: string;
   to: string;
   q: string;
 };
 
-function auditQueryParams(filters: AuditFilterState): URLSearchParams {
+function auditQueryParams(filters: AuditFilterState, now: number): URLSearchParams {
   const params = new URLSearchParams();
   for (const actor of filters.actors) params.append("actor", actor);
   for (const action of filters.actions) params.append("action", action);
   for (const type of filters.resourceTypes) params.append("resource_type", type);
-  const from = localInputToIso(filters.from);
-  const to = localInputToIso(filters.to);
+  const { from, to } = auditTimeWindow(filters, now);
   if (from) params.set("from", from);
   if (to) params.set("to", to);
   if (filters.q.trim()) params.set("q", filters.q.trim());
@@ -82,7 +91,18 @@ function auditQueryParams(filters: AuditFilterState): URLSearchParams {
 }
 
 function auditCacheKey(filters: AuditFilterState, page: number): string {
-  return `audits:p=${page}&${auditQueryParams(filters).toString()}`;
+  const stable = new URLSearchParams();
+  for (const actor of filters.actors) stable.append("actor", actor);
+  for (const action of filters.actions) stable.append("action", action);
+  for (const type of filters.resourceTypes) stable.append("resource_type", type);
+  if (filters.q.trim()) stable.set("q", filters.q.trim());
+  if (filters.range === "custom") {
+    stable.set("from", filters.from);
+    stable.set("to", filters.to);
+  } else {
+    stable.set("range", filters.range);
+  }
+  return `audits:p=${page}&${stable.toString()}`;
 }
 
 function readAuditFacets(body: unknown): AuditFacets | null {
@@ -138,8 +158,9 @@ export function AuditView({
   const [actorFilters, setActorFilters] = useState<string[]>([]);
   const [actionFilters, setActionFilters] = useState<string[]>([]);
   const [resourceFilters, setResourceFilters] = useState<string[]>([]);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [timeSelection, setTimeSelection] = useAuditTimeSelection();
+  const { range, from: dateFrom, to: dateTo } = timeSelection;
+  const rangeError = auditRangeError(timeSelection);
   const [keyword, setKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
   const [facets, setFacets] = useState<AuditFacets>(EMPTY_FACETS);
@@ -148,6 +169,7 @@ export function AuditView({
     actors: actorFilters,
     actions: actionFilters,
     resourceTypes: resourceFilters,
+    range,
     from: dateFrom,
     to: dateTo,
     q: appliedKeyword,
@@ -181,15 +203,23 @@ export function AuditView({
       actors: actorFilters,
       actions: actionFilters,
       resourceTypes: resourceFilters,
+      range,
       from: dateFrom,
       to: dateTo,
       q: appliedKeyword,
     };
     const cacheKey = auditCacheKey(current, page);
+    if (rangeError) {
+      setRows([]);
+      setTotal(0);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
-      const query = auditQueryParams(current).toString();
+      const query = auditQueryParams(current, Date.now()).toString();
       const response = await apiFetch(pagePath(`/audits${query ? `?${query}` : ""}`, page), {
         signal: controller.signal,
       });
@@ -219,8 +249,7 @@ export function AuditView({
         actorFilters.length ||
         actionFilters.length ||
         resourceFilters.length ||
-        dateFrom ||
-        dateTo ||
+        range !== DEFAULT_AUDIT_TIME_RANGE ||
         appliedKeyword.trim()
       );
       if (unfiltered) setBaselineTotal(parsed.meta.total);
@@ -242,6 +271,8 @@ export function AuditView({
     dateFrom,
     dateTo,
     page,
+    range,
+    rangeError,
     resourceFilters,
   ]);
 
@@ -340,8 +371,7 @@ export function AuditView({
     actorFilters.length ||
       actionFilters.length ||
       resourceFilters.length ||
-      dateFrom ||
-      dateTo ||
+      range !== DEFAULT_AUDIT_TIME_RANGE ||
       keyword.trim(),
   );
 
@@ -349,8 +379,7 @@ export function AuditView({
     setActorFilters([]);
     setActionFilters([]);
     setResourceFilters([]);
-    setDateFrom("");
-    setDateTo("");
+    setTimeSelection(defaultAuditTimeSelection());
     setKeyword("");
     setAppliedKeyword("");
     setPage(1);
@@ -561,17 +590,31 @@ export function AuditView({
           label: "Search audit entries",
           placeholder: "Search actor, action, resource, or detail",
         }}
-        dateRange={{
-          from: dateFrom,
-          to: dateTo,
-          label: "Date range",
-          ariaLabel: "Date range",
-          onChange: (next) => {
-            setDateFrom(next.from);
-            setDateTo(next.to);
-            setPage(1);
-          },
-        }}
+        controls={
+          <TimeRangeField<AuditTimeRange>
+            value={range}
+            options={AUDIT_TIME_RANGE_OPTIONS}
+            from={dateFrom}
+            to={dateTo}
+            error={rangeError}
+            onChange={(nextRange) => {
+              setTimeSelection(
+                nextRange === "custom"
+                  ? { range: "custom", from: dateFrom, to: dateTo }
+                  : { range: nextRange, from: "", to: "" },
+              );
+              setPage(1);
+            }}
+            onFromChange={(from) => {
+              setTimeSelection({ range: "custom", from, to: dateTo });
+              setPage(1);
+            }}
+            onToChange={(to) => {
+              setTimeSelection({ range: "custom", from: dateFrom, to });
+              setPage(1);
+            }}
+          />
+        }
         shown={total}
         total={baselineTotal ?? total}
         onReset={clearFilters}

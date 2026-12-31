@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -79,13 +79,14 @@ def _seed_run(
         return run.id
 
 
-def _seed_audits() -> None:
+def _seed_audits() -> datetime:
+    base = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(days=2)
     with get_session_factory()() as session:
         rows = [
-            ("alice", "trigger", "run", datetime(2025, 1, 10, 12, 0, 0)),
-            ("alice", "cancel", "run", datetime(2025, 2, 10, 12, 0, 0)),
-            ("bob", "trigger", "dag", datetime(2025, 3, 10, 12, 0, 0)),
-            ("carol", "publish", "dag_version", datetime(2025, 4, 10, 12, 0, 0)),
+            ("alice", "trigger", "run", base),
+            ("alice", "cancel", "run", base + timedelta(minutes=1)),
+            ("bob", "trigger", "dag", base + timedelta(minutes=2)),
+            ("carol", "publish", "dag_version", base + timedelta(minutes=3)),
         ]
         for actor, action, resource_type, created_at in rows:
             session.add(
@@ -99,10 +100,11 @@ def _seed_audits() -> None:
                 )
             )
         session.commit()
+    return base
 
 
 def test_audit_multi_value_filters_and_date_range(client):
-    _seed_audits()
+    base = _seed_audits()
 
     # Repeated parameters and comma-separated parameters are equivalent.
     repeated = client.get("/audits?actor=alice&actor=bob&resource_type=run")
@@ -129,8 +131,8 @@ def test_audit_multi_value_filters_and_date_range(client):
     ranged = client.get(
         "/audits",
         params={
-            "from": "2025-02-01T00:00:00Z",
-            "to": "2025-03-31T23:59:59Z",
+            "from": (base + timedelta(minutes=1, seconds=1)).isoformat() + "Z",
+            "to": (base + timedelta(minutes=2, seconds=1)).isoformat() + "Z",
             "q": "trigger",
         },
     )

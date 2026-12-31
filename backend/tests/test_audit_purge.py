@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, text
@@ -30,7 +30,10 @@ def _headers(client, username: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {response.json()['token']}"}
 
 
-def _seed(client) -> None:
+def _seed(client) -> tuple[datetime, datetime]:
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    old = now - timedelta(days=2)
+    new = now - timedelta(days=1)
     with get_session_factory()() as session:
         session.add(
             Audit(
@@ -38,7 +41,7 @@ def _seed(client) -> None:
                 action="old",
                 resource_type="run",
                 resource_id="1",
-                created_at=datetime(2020, 1, 1, 0, 0, 0),
+                created_at=old,
             )
         )
         session.add(
@@ -47,10 +50,11 @@ def _seed(client) -> None:
                 action="new",
                 resource_type="run",
                 resource_id="2",
-                created_at=datetime(2024, 6, 1, 0, 0, 0),
+                created_at=new,
             )
         )
         session.commit()
+    return old, new
 
 
 def test_admin_deletes_one_row_and_plain_delete_stays_blocked(client):
@@ -82,8 +86,11 @@ def test_admin_deletes_one_row_and_plain_delete_stays_blocked(client):
 
 
 def test_admin_purges_rows_older_than_cutoff(client):
-    _seed(client)
-    purged = client.post("/audits/purge", json={"before": "2021-01-01T00:00:00"})
+    old, _new = _seed(client)
+    purged = client.post(
+        "/audits/purge",
+        json={"before": (old + timedelta(hours=12)).isoformat()},
+    )
     assert purged.status_code == 200, purged.text
     assert purged.json() == {"deleted": 1}
     actions = [row["action"] for row in client.get("/audits").json()["items"]]
@@ -91,7 +98,10 @@ def test_admin_purges_rows_older_than_cutoff(client):
     assert "new" in actions
     assert actions.count("audit_purged") == 1
 
-    empty = client.post("/audits/purge", json={"before": "2019-01-01T00:00:00"})
+    empty = client.post(
+        "/audits/purge",
+        json={"before": (old - timedelta(days=1)).isoformat()},
+    )
     assert empty.status_code == 200, empty.text
     assert empty.json() == {"deleted": 0}
     assert [row["action"] for row in client.get("/audits").json()["items"]].count("audit_purged") == 1
@@ -127,6 +137,7 @@ def test_non_admin_cannot_delete_or_purge_audits(client):
 
 
 def test_audit_filters_and_totals_are_server_side(client):
+    base = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(hours=1)
     with get_session_factory()() as session:
         for index in range(12):
             session.add(
@@ -136,7 +147,7 @@ def test_audit_filters_and_totals_are_server_side(client):
                     resource_type="run",
                     resource_id=str(index),
                     detail={"needle": f"value-{index}"} if index == 0 else {},
-                    created_at=datetime(2025, 1, 1, 0, 0, index),
+                    created_at=base + timedelta(seconds=index),
                 )
             )
         session.commit()
