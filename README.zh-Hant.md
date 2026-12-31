@@ -412,7 +412,7 @@ TaskOps 採用 14 項原子權限進行任務層級存取控制，於 **Admin �
 - **Tasks（7）**：`task.view`（View tasks & runs）、`task.trigger`（Run task）、`task.select_version`（Choose run version）、`task.edit`（Edit design & settings）、`task.publish`（Publish & manage versions）、`task.delete`（Delete task）、`task.manage_access`（Manage task access）
 - **Runs（7）**：`task.view_dag`（View run DAG）、`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
 
-`task.view_dag` 控制 run 圖形結構的可見性。未持有此權限的人類呼叫者所取得的 run payload 會移除 DAG definition 與節點層 attempts，無法看見或開啟 **Node Runs**（分頁與其任務篩選均隱藏），日誌會合併為中性的 run-output 輸出，artifact 列表亦不顯示節點歸屬。此權限在 `Viewer` 與 `Runner` 預設關閉，在 `Operator` 與 `Editor` 預設開啟。
+`task.view_dag` 控制 run 圖形結構的可見性。未持有此權限的人類呼叫者所取得的 run payload 會移除 DAG definition 與節點層 attempts，日誌會合併為中性的 run-output 輸出，artifact 列表亦不顯示節點歸屬。Runs 頁面的 **Node Runs** 分頁與其任務篩選仍會顯示：未持有 `task.view_dag` 時，開啟該分頁會顯示 `No node runs visible with your current role permissions.` 權限空狀態，任務篩選僅列出呼叫者具備檢視權限的任務，`GET /node-runs` 會回傳 `200` 且僅包含可見的 node runs（無任何授權時為空清單），僅於指定未授權的 `dag_id` 時回傳 `403`。此權限在 `Viewer` 與 `Runner` 預設關閉，在 `Operator` 與 `Editor` 預設開啟。
 
 4 個內建系統 Role 及其預設權限：
 
