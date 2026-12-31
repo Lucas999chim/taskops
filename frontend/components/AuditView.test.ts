@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ACTION_LABEL, actionLabel } from "./AuditView";
+import { ACTION_LABEL, actionLabel, auditFacetsPath } from "./AuditView";
 
 const BACKEND_ACTIONS = [
   "trigger",
@@ -138,5 +138,40 @@ describe("audit action labels", () => {
     expect(actionLabel("future_version_action")).toBe("Future version action");
     expect(actionLabel("api_key_rotated")).toBe("API key rotated");
     expect(actionLabel("plain")).toBe("Plain");
+  });
+});
+
+describe("audit facets request window", () => {
+  const NOW = Date.parse("2026-12-31T00:00:00.000Z");
+
+  it("sends the active preset window as from/to bounds", () => {
+    for (const [range, days] of [
+      ["24h", 1],
+      ["7d", 7],
+      ["30d", 30],
+    ] as const) {
+      const path = auditFacetsPath({ range, from: "", to: "" }, NOW);
+      expect(path).toBe(
+        `/audits/facets?from=${encodeURIComponent(new Date(NOW - days * 86_400_000).toISOString())}`,
+      );
+    }
+  });
+
+  it("sends both custom bounds when the custom range is valid", () => {
+    const path = auditFacetsPath(
+      { range: "custom", from: "2026-12-30T09:30", to: "2026-12-31T09:30" },
+      NOW,
+    );
+    const url = new URL(path ?? "", "https://taskops.test");
+    expect(url.pathname).toBe("/audits/facets");
+    expect(url.searchParams.get("from")).toBe(new Date("2026-12-30T09:30").toISOString());
+    expect(url.searchParams.get("to")).toBe(new Date("2026-12-31T09:30").toISOString());
+  });
+
+  it("returns null for invalid custom ranges so no request is issued", () => {
+    expect(auditFacetsPath({ range: "custom", from: "", to: "" }, NOW)).toBeNull();
+    expect(
+      auditFacetsPath({ range: "custom", from: "2026-01-01T00:00", to: "2026-04-03T00:00" }, NOW),
+    ).toBeNull();
   });
 });

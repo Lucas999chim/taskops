@@ -52,6 +52,11 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
 }) => {
   test.setTimeout(90_000);
   await signIn(page);
+  const facetRequests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/audits/facets") facetRequests.push(url);
+  });
   const suffix = Date.now();
   const key = `E2E_AUDIT_DATE_${suffix}`;
   const created = await page.request.post("/api/variables", {
@@ -75,6 +80,14 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
     await expect(range.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
     await expect(page.getByText(/default Last 7 days|max 90-day range/i)).toHaveCount(0);
 
+    // Facet counts follow the default Last 7 days window instead of an unbounded request.
+    await expect.poll(() => facetRequests.length).toBeGreaterThan(0);
+    const initialFacets = facetRequests.at(-1)!;
+    expect(initialFacets.searchParams.get("to")).toBeNull();
+    expect(
+      Math.abs(Date.parse(initialFacets.searchParams.get("from") ?? "") - (Date.now() - 7 * 86_400_000)),
+    ).toBeLessThan(120_000);
+
     const search = bar.getByLabel("Search audit entries");
     await search.fill(key);
     const matchingRow = page.getByRole("row").filter({ hasText: key });
@@ -88,6 +101,14 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
     );
     await expect(matchingRow).toBeVisible();
     await expect(page).toHaveURL(/audit_range=24h/);
+    await expect
+      .poll(() => {
+        const last = facetRequests.at(-1);
+        return Math.abs(
+          Date.parse(last?.searchParams.get("from") ?? "") - (Date.now() - 86_400_000),
+        );
+      })
+      .toBeLessThan(120_000);
 
     // Switching another filter keeps the chosen time preset.
     await bar.getByLabel("Filter by action").click();
@@ -115,25 +136,53 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
       "true",
     );
     await expect(page).toHaveURL(/audit_range=30d/);
+    await expect
+      .poll(() => {
+        const last = facetRequests.at(-1);
+        return Math.abs(
+          Date.parse(last?.searchParams.get("from") ?? "") - (Date.now() - 30 * 86_400_000),
+        );
+      })
+      .toBeLessThan(120_000);
     await search.fill(key);
     await expect(matchingRow).toBeVisible();
 
-    // Custom validates order and the 90-day cap inline without issuing a query.
+    // Custom validates order and the 90-day cap inline without issuing a query
+    // or an invalid facets request, and explains why the table is empty.
+    const facetsBeforeInvalid = facetRequests.length;
     await range.getByRole("button", { name: "Custom", exact: true }).click();
-    await pickDateTime(page, "Started from", "2020-01-01", "00", "00");
-    await pickDateTime(page, "Started to", ymdOffset(0), "23", "59");
+    await pickDateTime(page, "Recorded from", "2020-01-01", "00", "00");
+    await pickDateTime(page, "Recorded to", ymdOffset(0), "23", "59");
     await expect(
       bar.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" }),
     ).toBeVisible();
     await expect(page).toHaveURL(/audit_range=custom/);
+    await expect(
+      page.getByText("Adjust the date range above to load audit entries."),
+    ).toBeVisible();
+    await expect(page.getByText("No audit entries match these filters")).toHaveCount(0);
+    expect(facetRequests).toHaveLength(facetsBeforeInvalid);
+    expect(
+      facetRequests.every((url) => !(url.searchParams.get("from") ?? "").startsWith("2020-01-01")),
+    ).toBe(true);
 
-    await pickDateTime(page, "Started from", ymdOffset(-1), "00", "00");
-    await pickDateTime(page, "Started to", ymdOffset(1), "23", "59");
+    await pickDateTime(page, "Recorded from", ymdOffset(-1), "00", "00");
+    await pickDateTime(page, "Recorded to", ymdOffset(1), "23", "59");
     await expect(bar.getByRole("alert")).toHaveCount(0);
     await expect(range.getByRole("button", { name: "Custom", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    await expect
+      .poll(() => {
+        const last = facetRequests.at(-1);
+        return (
+          facetRequests.length > facetsBeforeInvalid &&
+          Boolean(last?.searchParams.get("from")) &&
+          Boolean(last?.searchParams.get("to"))
+        );
+      })
+      .toBe(true);
     await search.fill(key);
     await expect(matchingRow).toBeVisible();
 

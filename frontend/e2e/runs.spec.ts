@@ -606,6 +606,110 @@ test("Task Runs fits all nine columns at 1280px without horizontal scrolling", a
   await checkNoOverflow();
 });
 
+test("Task Runs keeps skipped node counts on one compact line at 1440px", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const name = `E2E task table 1440 ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: chainDefinition() },
+  });
+  expect(version.status()).toBe(201);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/runs?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const first = Array.isArray(body.items)
+      ? body.items.find((item: { id: number }) => item.id === runId)
+      : null;
+    if (first) {
+      first.nodes_total = 3;
+      first.nodes_succeeded = 2;
+      first.nodes_skipped = 1;
+      first.nodes_failed = 0;
+      first.nodes_running = 0;
+    }
+    await route.fulfill({ response, json: body });
+  });
+
+  await page.goto(`/runs?tab=task-runs&dag_id=${dagId}`);
+  const panel = page.getByRole("tabpanel", { name: "Task Runs" });
+  const runRow = panel
+    .getByRole("link", { name: String(runId), exact: true })
+    .locator("xpath=ancestor::tr");
+  await expect(runRow).toBeVisible({ timeout: 20_000 });
+  const nodesCell = runRow.getByRole("cell").nth(3);
+  await expect(nodesCell).toContainText("2/3");
+  await expect(nodesCell.getByText("· 1 skipped", { exact: true })).toBeVisible();
+
+  const metrics = await nodesCell.evaluate((cell) => {
+    const spans = Array.from(cell.querySelectorAll("span"));
+    const skippedSpan = spans.find((item) => item.textContent?.trim() === "· 1 skipped");
+    const baseSpan = spans.find((item) => item.textContent?.trim() === "2/3");
+    const container = cell.querySelector("span.inline-flex");
+    if (!skippedSpan || !baseSpan || !container) return null;
+    const cellBox = cell.getBoundingClientRect();
+    const skippedBox = skippedSpan.getBoundingClientRect();
+    const baseBox = baseSpan.getBoundingClientRect();
+    const containerBox = container.getBoundingClientRect();
+    return {
+      skippedWhiteSpace: getComputedStyle(skippedSpan).whiteSpace,
+      baseWhiteSpace: getComputedStyle(baseSpan).whiteSpace,
+      skippedRects: skippedSpan.getClientRects().length,
+      baseRects: baseSpan.getClientRects().length,
+      sameLine: Math.abs(baseBox.top - skippedBox.top) <= 2,
+      insideCell: skippedBox.right <= cellBox.right + 1,
+      containerHeight: containerBox.height,
+      lineHeight: parseFloat(getComputedStyle(skippedSpan).lineHeight) || 16,
+      scrollWidth: cell.scrollWidth,
+      clientWidth: cell.clientWidth,
+    };
+  });
+  expect(metrics).not.toBeNull();
+  expect(metrics!.skippedWhiteSpace).toBe("nowrap");
+  expect(metrics!.baseWhiteSpace).toBe("nowrap");
+  expect(metrics!.skippedRects).toBe(1);
+  expect(metrics!.baseRects).toBe(1);
+  expect(metrics!.sameLine, "skipped count shares a line with the node total").toBe(true);
+  expect(metrics!.insideCell, "skipped count stays inside the Nodes cell").toBe(true);
+  expect(metrics!.containerHeight).toBeLessThan(metrics!.lineHeight * 2);
+  expect(metrics!.scrollWidth).toBeLessThanOrEqual(metrics!.clientWidth + 1);
+
+  const tableSizes = await panel.locator('[data-slot="table-container"]').evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(
+    tableSizes.scrollWidth,
+    "Task Runs table horizontal overflow at 1440px",
+  ).toBeLessThanOrEqual(tableSizes.clientWidth + 1);
+  const pageOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(pageOverflow).toBeLessThanOrEqual(1);
+});
+
 test("Node Runs shows failure error summaries with terminal timestamps", async ({
   page,
 }) => {

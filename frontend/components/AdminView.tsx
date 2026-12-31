@@ -103,7 +103,7 @@ export function AdminView() {
     return (
       <div className="flex flex-col gap-4">
         <header>
-          <Typography.Title level={4} className="m-0 text-xl">
+          <Typography.Title level={1} className="m-0 text-xl font-semibold">
             Team administration
           </Typography.Title>
         </header>
@@ -117,7 +117,7 @@ export function AdminView() {
   return (
     <div className="flex flex-col gap-4">
       <header>
-        <Typography.Title level={4} className="m-0 text-xl">
+        <Typography.Title level={1} className="m-0 text-xl font-semibold">
           Admin
         </Typography.Title>
       </header>
@@ -189,7 +189,7 @@ export function AdminView() {
               >
                 <SchedulerMaintenanceCard embedded />
                 <section className="border-t border-border p-4">
-                  <Typography.Title level={5} className="m-0 text-base">
+                  <Typography.Title level={3} className="m-0 text-base">
                     API health
                   </Typography.Title>
                   <div className="mt-3 flex flex-col gap-3">
@@ -1144,7 +1144,7 @@ function Section({
   return (
     <section className="flex flex-col gap-2">
       <div>
-        <Typography.Title level={5} className="m-0 text-base">
+        <Typography.Title level={2} className="m-0 text-base">
           {title}
         </Typography.Title>
         {description ? (

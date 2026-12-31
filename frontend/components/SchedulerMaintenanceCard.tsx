@@ -179,7 +179,7 @@ export function SchedulerMaintenanceCard({ embedded = false }: { embedded?: bool
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Typography.Title level={5} className="m-0 text-base">
+            <Typography.Title level={3} className="m-0 text-base">
               Pause scheduled runs
             </Typography.Title>
             <span
