@@ -1,4 +1,4 @@
-"""W10-PR1: atomic permissions, one-time backfill, and editable/resettable system roles."""
+"""Atomic permissions, one-time backfill, and editable/resettable system roles."""
 
 from __future__ import annotations
 

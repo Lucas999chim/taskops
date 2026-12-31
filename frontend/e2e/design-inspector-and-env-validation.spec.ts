@@ -51,7 +51,7 @@ function contrastRatio(a: string, b: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-test("P2R5-PR2 full AC verification in Light & Dark modes", async ({ page }) => {
+test("design inspector and environment validation in Light & Dark modes", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
 

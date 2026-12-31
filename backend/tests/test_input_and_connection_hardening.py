@@ -1,4 +1,4 @@
-"""Targeted PG16 regression tests for P2R5-PR1 backend hardening items."""
+"""Targeted PG16 regression tests for input and connection hardening items."""
 
 from __future__ import annotations
 

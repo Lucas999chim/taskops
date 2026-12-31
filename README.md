@@ -39,7 +39,7 @@ Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser and sign in a
 
 ## Production PostgreSQL
 
-The app database is PostgreSQL 16, set by `DATABASE_URL`, for example `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`. On startup `init_db` creates the schema and applies idempotent column and index migrations in place, so an existing database is upgraded without a reset. A transaction-scoped advisory lock serialises the critical sections (claim, trigger, heartbeat, clear, design lock, retention, schedule). The pool uses `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT` (30 seconds), and `DB_POOL_RECYCLE_SECONDS` (1800).
+The app database is PostgreSQL 16, set by `DATABASE_URL`, for example `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`. On startup `init_db` creates the schema and applies idempotent column and index migrations in place, so an existing database is upgraded without a reset. Alembic owns the schema; the revision chain runs from `0001_baseline` through `0011_mark_success_metadata` (`0010_service_account_role_id` binds API clients to RBAC roles, and `0011_mark_success_metadata` records manual Mark Success actors and times). Every API and Next.js response carries the baseline HTTP security headers `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`, including unhandled 500 responses; integer path parameters and id fields are bounded to PostgreSQL INT4 and reject out-of-range values with 422; the scheduled session-retention sweep also deletes expired service tokens and stale login-failure counters. A transaction-scoped advisory lock serialises the critical sections (claim, trigger, heartbeat, clear, design lock, retention, schedule). The pool uses `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT` (30 seconds), and `DB_POOL_RECYCLE_SECONDS` (1800).
 
 Stop and keep the database and logs:
 
@@ -257,20 +257,25 @@ cp .env.example .env.local
 npm run dev
 ```
 
-The dev server listens on [http://127.0.0.1:43123](http://127.0.0.1:43123). `/` redirects to `/tasks`.
+The dev server listens on [http://127.0.0.1:43123](http://127.0.0.1:43123). `/` renders the Dashboard; `/api-docs` is public, while other console routes require a session.
 
 `frontend/next.config.ts` allows the `127.0.0.1` dev origin. Without that, Next.js blocks hot reload for that host and the page stays on the server-rendered shell. Add any other hostname in use to `allowedDevOrigins`.
 
 | Path | Page |
 | --- | --- |
-| `/login` | Local admin or LDAP login |
-| `/tasks` | Task list stub |
-| `/tasks/[id]/design` | Empty React Flow canvas |
-| `/runs` | Run list stub |
-| `/runs/[id]` | Run detail stub |
-| `/connections` | Data sources and hosts |
-| `/audit` | Append-only audit stub |
-| `/admin` | Role notes and API health probe |
+| `/login` | Local admin, local user, or LDAP login |
+| `/` | Dashboard with range filters, KPIs, charts, and task summaries |
+| `/tasks` | Task workspace with the collapsible Tasks explorer and task detail |
+| `/tasks/[id]` | Task workspace for one task |
+| `/tasks/[id]/design` | Standalone React Flow designer |
+| `/runs` | Runs and Node Runs lists with bounded time filters |
+| `/runs/[id]` | Run detail with attempts, DAG snapshot, logs, XCom, and artifacts |
+| `/connections` | Data sources, hosts, HTTP connections, and SMTP connections |
+| `/variables` | Centralized task, team, and global variables |
+| `/operator-guide` | In-app Operator Guide for all 23 built-in operators plus `start` |
+| `/api-docs` | Public Integration API reference and Global Admin full schema |
+| `/audit` | Audit Log view; Global Admins are redirected to Admin → Audit Log |
+| `/admin` | Admin tabs: Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, Audit Log, System Health |
 
 ## Run slice
 
@@ -282,6 +287,12 @@ queued → cancelled
 ```
 
 Success and failure are only reachable from `running`. Cancel is allowed only from `queued` or `running`, and that request sets the run to `cancelled`. The run status set is `queued`, `running`, `success`, `failed`, and `cancelled`; attempts add `rescheduled` and node-level `skipped`. A run whose nodes are all `success` or `skipped` settles `success`, and a real Cancel still marks nodes `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. Cancel from `queued` releases a concurrency slot the worker has not claimed. Cancel from `running` is the same direct transition. `CancelWatch` notices the run is no longer `running` and stops in-flight work on a best-effort basis: SIGTERM to the operator process group for bash, python, ssh, and timedelta, and `cancel()` on the SQL connection for `sql_execute` when the driver provides it. The run-detail Cancel button is shown only while the status is `queued` or `running`. Its loading spinner tracks that HTTP request.
+
+### Mark Success and skipped attempts
+
+`POST /runs/{id}/mark-success` (`Mark Run Success`) is run-only: it marks only the top-level run row as `success` and records `marked_success_by` / `marked_success_at`. Every node attempt keeps its real status, timing, and mark metadata; no operator runs and no downstream node is queued. `POST /runs/{id}/nodes/{node_id}/mark-success` (`Mark Node Success`) marks one node attempt and re-evaluates the run only when every node is now `success` or `skipped`; it never dispatches downstream nodes either. Both endpoints require `task.mark_success`, accept only finished formal runs (`queued` or `running` returns 409; debug, try-run, and dry-run are refused), and write one `mark_success` audit row. Manually marked success is shown across the console with an amber `Manual` badge (run detail, run lists, task history, Node Runs, DAG canvas, and dashboard). Dashboard responses expose `marked_succeeded`, the Total runs KPI hint reads `X succeeded · Y marked` when any succeeded run was manually marked, and task summaries add `· N marked`.
+
+Node-level `skipped` is an attempt-only status (runs never take it): branch exclusions, trigger-rule skips, `soft_fail` sensor timeouts, and `TaskSkipException` settle as `skipped`, and a skipped node is not a failure or an alert. Python, Python Branch, and Python Sensor scripts can `from taskops import TaskSkipException` and raise it to skip the node with 0 retries; the attempt log records `skipped: <reason>`, and a `None` or blank reason logs the default `skipped: skipped by operator` (never `skipped: None`).
 
 `concurrency` on a task is the maximum number of simultaneous formal runs. New tasks default to `1`. `POST /dags/{id}/trigger` takes a transaction-scoped PostgreSQL advisory lock. When queued or running formal runs already reach that limit, the handler commits an append-only audit row `trigger_rejected` (`reason` is `concurrency`) and responds `409`:
 
@@ -296,9 +307,9 @@ Success and failure are only reachable from `running`. Cancel is allowed only fr
 
 Debug, try-run, and dry-run do not count toward `concurrency`. `PATCH /dags/{id}` with `{"concurrency": N}` changes the limit (`N >= 1`). Databases that still have `single_run` migrate both `true` and `false` to `concurrency = 1`.
 
-Access follows the unified model: LDAP users must be permitted by the LDAP allowlist (denied otherwise), global admins are identified by `user_identities.is_global_admin`, and all non-admin resource access is granted through Teams plus Folder and Task ACLs (default deny when no ACL grants access). `LOCAL_ADMIN_USERNAME` is the single local emergency admin. Task permissions are managed through 13 atomic capabilities and 5 built-in system roles; LDAP group role mappings are no longer used.
+Access follows the unified model: LDAP users must be permitted by the LDAP allowlist (denied otherwise), global admins are identified by `user_identities.is_global_admin`, and all non-admin resource access is granted through Teams plus Folder and Task ACLs (default deny when no ACL grants access). `LOCAL_ADMIN_USERNAME` is the single local emergency admin. Task permissions are managed through 14 atomic capabilities and 4 built-in system roles (`Viewer`, `Runner`, `Operator`, `Editor`); API clients bind to any role row (`Runner` by default) and only act on tasks explicitly granted to them. LDAP group role mappings are no longer used.
 
-Business audit writes stay insert-only. ORM events and PostgreSQL triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
+Business audit writes stay insert-only. ORM events and PostgreSQL triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403. The Audit Log defaults to `Last 7 days`, offers `Last 24 hours`, `Last 7 days`, `Last 30 days`, and `Custom` (no `All`), and enforces a 90-day cap in both the UI and the API; `GET /audits/facets` is admin-only and uses the same bounded time window as `GET /audits`.
 
 ## List pages
 
@@ -314,6 +325,8 @@ The body is `items`, `total`, `limit`, `offset`, and `has_more`. `items` keeps t
 Runs are newest first (`id` descending). Audits are newest first (`id` descending). A non-admin audit page contains only that user's rows, and `total` counts those rows. List payloads do not include `worker_id`, `heartbeat_at`, or `requeue_count`.
 
 On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_id}/log` still uses `offset` as a byte index into one log file.
+
+`GET /audits` and `GET /audits/facets` accept `from` and `to` time bounds. Omitting both defaults to the last 7 days instead of scanning the whole table; a `from`-only preset is accepted when its lookback is at most 90 days, explicit windows allow an exact 90-day span, and `to`-only, reversed, or over-90-day windows return 422. The Audit Log UI keeps the selected preset or custom range in the URL and blocks custom ranges over 90 days.
 
 `pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. A successful node's XCom values are written to the `attempt_xcom` table for that run. Clear keeps the rows of nodes it does not re-plan, so a downstream-only retry still reads `{{ xcom.<upstream>.<key> }}` from the upstream attempt that succeeded. Rows of a re-planned node are deleted before it runs again, so a new publish replaces the old values and a dropped key does not linger.
 
@@ -375,7 +388,7 @@ curl -s http://127.0.0.1:8765/audits \
   -H "authorization: Bearer $TOKEN"
 ```
 
-The worker runs the bash node and moves run 1 to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. There is no update or delete route for audits.
+The worker runs the bash node and moves run 1 to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. Ordinary audit writes remain append-only and have no update or delete route; only a Global Admin can delete a row by id or purge by cutoff through the controlled admin paths.
 
 `POST /dags/{id}/debug` with a definition queues a debug run and does not publish that definition. Debug runs are omitted from `GET /runs` and `GET /dags/{id}/runs`. `GET /dags/{id}/debug-runs` lists them.
 
@@ -394,22 +407,27 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 The response keeps run id 1 and moves it back to `queued`. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
 
-## Capability-Based RBAC (13 Atomic Permissions)
+## Capability-Based RBAC (14 Atomic Permissions)
 
-TaskOps enforces task-level access using 13 atomic permissions grouped into two tabs in **Admin → Roles**:
+TaskOps enforces task-level access using 14 atomic permissions grouped into two tabs in **Admin → Roles**:
 
 - **Tasks (7)**: `task.view` (View tasks & runs), `task.trigger` (Run task), `task.select_version` (Choose run version), `task.edit` (Edit design & settings), `task.publish` (Publish & manage versions), `task.delete` (Delete task), `task.manage_access` (Manage task access)
-- **Runs (6)**: `task.view_logs` (View technical logs), `task.view_xcom` (View XCom outputs), `task.download_artifacts` (Download artifacts), `task.cancel` (Cancel runs), `task.clear` (Clear & rerun nodes), `task.mark_success` (Mark runs / nodes success)
+- **Runs (7)**: `task.view_dag` (View run DAG), `task.view_logs` (View technical logs), `task.view_xcom` (View XCom outputs), `task.download_artifacts` (Download artifacts), `task.cancel` (Cancel runs), `task.clear` (Clear & rerun nodes), `task.mark_success` (Mark runs / nodes success)
 
-Built-in system roles (5) and their default permissions:
+`task.view_dag` controls run graph visibility. Human callers without it receive run payloads with the DAG definition stripped and node-level attempts removed, and get merged neutral run-output logs and artifact listings without node attribution. On the Runs page the **Node Runs** tab and its task filter still render: without `task.view_dag` the tab opens to a permission empty state (`No node runs visible with your current role permissions.`), the task filter lists only tasks the caller may view the DAG for, `GET /node-runs` returns `200` with only visible node runs (an empty list when none are permitted), and only a request naming an unauthorized `dag_id` returns `403`. It is off by default for `Viewer` and `Runner` and on by default for `Operator` and `Editor`.
+
+Built-in system roles (4) and their default permissions:
 
 - **Viewer**: `task.view`, `task.download_artifacts`
 - **Runner**: `task.view`, `task.download_artifacts`, `task.trigger`
-- **Operator**: `task.view`, `task.download_artifacts`, `task.view_xcom`, `task.view_logs`, `task.trigger`, `task.cancel`, `task.clear`, `task.mark_success`
-- **Editor**: all permissions above plus `task.select_version`, `task.edit`, `task.publish`
-- **Service Account**: `task.view`, `task.trigger`; API clients evaluate this live role on tasks explicitly granted to them
+- **Operator**: `task.view`, `task.view_dag`, `task.download_artifacts`, `task.view_xcom`, `task.view_logs`, `task.trigger`, `task.cancel`, `task.clear`, `task.mark_success`
+- **Editor**: all Operator permissions plus `task.select_version`, `task.edit`, `task.publish`
 
-Global Admins can edit the permission checkboxes on the 5 built-in system roles via `PATCH /roles/{id}` (renaming returns `409` `system role name cannot be changed`; deletion remains `409` `system role is protected`). When a system role differs from its default set, `GET /roles` reports `is_customized: true` alongside `default_permissions`, and the UI displays a **Customized** badge and a **Reset** action calling `POST /roles/{id}/reset` (audited as `role_reset`). Upgrading from the legacy 8-permission model and adding the Service Account role each run once idempotently via `system_settings` markers (`rbac_atomic_permissions_version = 2`, `rbac_service_account_role_version = 1`) with no database migration; subsequent restarts and `GET /roles` calls never overwrite admin customizations.
+API clients (Admin → API Clients) bind each client to an independent role row through `role_id`; `Runner` is the default when `role_id` is omitted. A client inherits that role's live permissions only on tasks explicitly granted to it, and changing the role takes effect on the next request. `GET /roles` includes `in_use` and `usage_counts` (`tasks`, `folders`, `service_accounts`). In Admin → Roles, the `In use` count opens a read-only `Role usage` dialog and each row's action menu offers `View usage`; `GET /roles/{id}/usage` returns the bound tasks, folders, and API clients, and deleting a role still in use returns `409` naming the bound API clients.
+
+Global Admins can edit the permission checkboxes on the 4 built-in system roles via `PATCH /roles/{id}` (renaming returns `409` `system role name cannot be changed`; deletion remains `409` `system role is protected`). When a system role differs from its default set, `GET /roles` reports `is_customized: true` alongside `default_permissions`, and the UI displays a **Customized** badge and a **Reset** action calling `POST /roles/{id}/reset` (audited as `role_reset`). `ensure_system_roles` runs one-time idempotent upgrades gated by `system_settings` key `rbac_atomic_permissions_version` (current value `3`): v1→v2 backfills the legacy 8-permission roles and custom roles, and v2→v3 adds `task.view_dag` to `Operator` and `Editor` and backfills custom roles that already hold `task.clear`, `task.mark_success`, `task.edit`, or `task.view_logs`. After the marker reaches v3, restarts and `GET /roles` calls never overwrite admin customizations. Alembic `0010_service_account_role_id` migrates the legacy `Service Account` system role: accounts move to `Runner` when the role was pristine, a customized `Service Account` role becomes a normal custom role, and fresh databases seed only the four human system roles.
+
+Admin uses one unified single-layer tab layout (Users, Teams, Roles, Folders, Appearance, API Clients, API Docs, Plugins, Audit Log, System Health), and `+ Add user` opens one modal with an LDAP / Local switch. The task workspace's Tasks explorer provides searchable, collapsible folder and task navigation with refresh and the New menu.
 
 ## Operators
 
@@ -438,7 +456,7 @@ A node looks like this:
 
 `python` config is inline by default: `{"mode": "inline", "code": "print(1)"}`. Set `{"mode": "file", "script": "etl/daily_sync.py", "args": ["--date", "{{ var.run_date }}"]}` to run a mounted script instead. The script path must stay relative to `PYTHON_SCRIPTS_DIR` (default `/scripts`); absolute paths, `..`, non-`.py` files, missing files, and symlinks that resolve outside the root are refused before the interpreter starts. The Docker stack mounts `PYTHON_SCRIPTS_HOST_DIR` (default `./python-scripts`) read-only there. Inline source runs in a separate isolated interpreter (`python -I`) from stdin; a script runs as its own process with the script directory importable. Both receive direct-parent XCom JSON as `TASKOPS_XCOM_JSON` and direct downstream ids as `TASKOPS_DOWNSTREAM_IDS`. Optional `env`, `timeout_seconds`, and `keep_working_directory` apply as for bash. Cancel kills the process group.
 
-`python_branch` is an executable Python node that selects direct downstream nodes instead of following `true`/`false` labels. It accepts the same `mode`, `script`, `args`, `env`, `timeout_seconds`, and `keep_working_directory` fields. Its code prints one `BRANCH` marker: `BRANCH "load_users"` selects one child, `BRANCH ["load_a", "load_b"]` selects several in parallel, and `BRANCH []` skips every child. Each id must be a direct downstream node; an unknown or non-direct id, invalid JSON, or a missing marker fails the node. The decision is stored on the attempt as `selected_nodes`; unselected downstream nodes become `skipped`, while a normal `XCOM` line still publishes values to the selected children. Python, Python Branch, and Python Sensor scripts may also `from taskops import TaskSkipException` and raise it to skip the node without retry, logging the reason as `skipped: <reason>`.
+`python_branch` is an executable Python node that selects direct downstream nodes instead of following `true`/`false` labels. It accepts the same `mode`, `script`, `args`, `env`, `timeout_seconds`, and `keep_working_directory` fields. Its code prints one `BRANCH` marker: `BRANCH "load_users"` selects one child, `BRANCH ["load_a", "load_b"]` selects several in parallel, and `BRANCH []` skips every child. Each id must be a direct downstream node; an unknown or non-direct id, invalid JSON, or a missing marker fails the node. The decision is stored on the attempt as `selected_nodes`; unselected downstream nodes become `skipped`, while a normal `XCOM` line still publishes values to the selected children. Python, Python Branch, and Python Sensor scripts may also `from taskops import TaskSkipException` and raise it to skip the node without retry (0 retries), logging the reason as `skipped: <reason>`; a `None` or blank reason logs the default `skipped: skipped by operator` (never `skipped: None`).
 
 `ssh` config is `{"host": "edge", "command": "echo hi"}`. `host` is a host name or id from `POST /hosts`. The password and private key are encrypted with `CREDENTIAL_KEY` before they are stored. The API never returns them. Only the backend decrypts them, and only while starting ssh. When both are stored, the private key is used. The ssh operator does not read the host row or the plaintext. Optional `timeout_seconds` applies. Cancel kills the ssh process group.
 

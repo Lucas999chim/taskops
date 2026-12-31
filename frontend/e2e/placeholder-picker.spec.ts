@@ -136,7 +136,7 @@ async function cleanupById(request: APIRequestContext, url: string) {
   }
 }
 
-test("W9-PR5 {x} placeholder picker works across templateable fields, 4 groups, cursor insertion, Python SDK hints, Light/Dark themes, and read-only mode", async ({
+test("{x} placeholder picker works across templateable fields, 4 groups, cursor insertion, Python SDK hints, Light/Dark themes, and read-only mode", async ({
   page,
 }) => {
   test.setTimeout(120_000);

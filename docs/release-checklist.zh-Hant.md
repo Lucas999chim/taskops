@@ -3,7 +3,7 @@
 [English](release-checklist.md) | **繁體中文**
 
 倉：https://github.com/Lucas999chim/taskops · `main` · public
-狀態：現行平台嘅發佈驗證清單，已按 `main@9721398`（2026-12-24）對齊。以下每一步都可以直接對住 A 節起好嘅 stack 執行。
+狀態：現行平台的發佈驗證清單，已按 `main@446d907`（2026-12-31）對齊。以下每一步均可直接對 A 節已啟動的 stack 執行。
 口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。
 API 與介面文案為英文；指令假設 A 節嘅 stack 已啟動，`$TOKEN` 為 Global Admin 登入取得嘅 bearer token（見 README Exercise）。
 
@@ -137,8 +137,8 @@ PY
 | 6 | `/variables` | 有 variable 讀取權限嘅用戶可載入頁面；冇權限時側欄唔顯示入口 |
 | 7 | `/operator-guide` | 應用內指南打開，覆蓋全部內建算子加 `start` |
 | 8 | `/api-docs`（未登入亦可） | Scalar API Reference 渲染公開 Integration 子集；Global Admin 可切換 Full API |
-| 9 | `/audit` | Admin 見到 Delete / Purge earlier records；非 admin 無刪改入口（見 UC-12） |
-| 10 | `/admin` | Global Admin 見到分頁 Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、System Health；非 admin 導航隱藏 Admin，直接打 admin API 回 403 |
+| 9 | `/audit` | Admin 會被重新導向 Admin → Audit Log，並可見 Delete / Purge earlier records；Audit Log 預設為 Last 7 days，沒有 All 選項，且上限為 90 日；非 admin 看不到刪除或清理入口（見 UC-12） |
+| 10 | `/admin` | Global Admin 見單一統一的單層分頁佈局：Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、Audit Log、System Health；`+ Add user` 開啟單一對話框並提供 LDAP / Local 切換；非 admin 導覽隱藏 Admin，直接呼叫 admin API 回 403 |
 | 11 | 依次點側欄項目 | URL 同高亮一致（`AppShell.tsx`）；頁頭有 Operator Guide 連結、環境徽章，本地密碼帳號有 `Change password` |
 
 ---
@@ -163,8 +163,8 @@ PY
 |---|---|---|
 | 1 | 跑 B4 常量自檢 | `RoleName` 恰好四值 `admin` `developer` `operator` `viewer`；無 `editor` |
 | 2 | 讀 `backend/.env.example` | 含 `LOCAL_ADMIN_USERNAME=admin` 同 `LOCAL_ADMIN_PASSWORD`；密碼於首次啟動 hash 成唯一本地應急 admin（`user_identities.is_global_admin = true`） |
-| 3 | 以 Global Admin 打開 `/admin` | 全部 Admin 分頁存在；Roles 入面四個系統角色受保護，另有八個原子權限 |
-| 4 | 分別以 viewer / operator / developer / admin 登入 | 能力符合角色矩陣：viewer 不可觸發 Run；非 admin 不可改 `/admin` 設定（403）；只有 Global Admin 可管理 Global variables |
+| 3 | 以 Global Admin 開啟 `/admin` | 所有 Admin 分頁均存在；Roles 內四個系統角色（`Viewer`、`Runner`、`Operator`、`Editor`）受保護；共有 14 項原子權限（Tasks 7 / Runs 7，包含 `task.view_dag`）；API Client 各自綁定 Role，預設為 `Runner` |
+| 4 | 分別以 viewer / operator / developer / admin 登入 | 能力符合角色矩陣：viewer 無法觸發 Run；非 admin 無法變更 `/admin` 設定（403）；只有 Global Admin 可管理 Global variables |
 | 5 | 嘗試經 UI 或 API 再建本地應急 admin | 無此入口；本地應急 admin 維持單一 |
 
 ---
@@ -319,7 +319,8 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 | 6 | admin 刪除不存在的 id | 404 |
 | 7 | 未登錄調用上述刪除或清理 | 401 |
 | 8 | 普通 SQL `UPDATE audits` / `DELETE FROM audits`，或 ORM 更新/刪除 | 仍拒絕（PostgreSQL 觸發器或 `AuditAppendOnlyError`）。`audit_purge_guard.flag` 在語句結束後爲 0 |
-| 9 | 讀 `backend/app/models/audit.py` 註釋 | 業務寫入禁止 UPDATE/DELETE；管理員清理走 `app.services.audit_purge` |
+| 9 | 閱讀 `backend/app/models/audit.py` 註釋 | 業務寫入禁止 UPDATE/DELETE；管理員清理走 `app.services.audit_purge` |
+| 10 | 以 Global Admin 開啟 Admin → Audit Log，並在無時間界線下呼叫 `GET /audits`、以超過 90 日範圍呼叫 `GET /audits`，再以非 admin 呼叫 `GET /audits/facets` | Time range 控制項預設為 `Last 7 days`，提供 `Last 24 hours` / `Last 7 days` / `Last 30 days` / `Custom`，沒有 `All`，並阻擋超過 90 日的自訂範圍；無界線的 `GET /audits` 只回傳最近 7 日，超過 90 日或僅提供 `to` 的範圍回傳 422，`/audits/facets` 使用相同有界時間窗，非 admin 回傳 403 |
 
 ---
 
@@ -327,9 +328,9 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | Global Admin 打開 `/admin` | Admin 分頁：Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、System Health（Scheduler Maintenance Mode + API health probe） |
-| 2 | 非 admin 打開控制台 | 導航隱藏 Admin 入口；非 admin 直接打 `/admin/settings/*` 回 403 |
-| 3 | Global Admin 改角色/團隊/資料夾/API Docs 設定 | 儲存成功並寫審計；Team Admin 只可管理自己團隊成員 |
+| 1 | Global Admin 開啟 `/admin` | Admin 為單一統一的單層分頁佈局：Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、Audit Log、System Health；`+ Add user` 開啟單一對話框並提供 LDAP / Local 切換 |
+| 2 | 非 admin 開啟控制台 | 導覽隱藏 Admin 入口；非 admin 直接呼叫 `/admin/settings/*` 回 403 |
+| 3 | Global Admin 修改角色／團隊／資料夾／API Docs 設定 | 儲存成功並寫入審計；Team Admin 僅可管理自己團隊的成員；Roles 顯示 `In use` 與 `View usage`，可查看綁定的任務、資料夾與 API Client 明細 |
 | 4 | 嘗試再建本地應急 admin | 不可行；本地帳號維持單一 `LOCAL_ADMIN_USERNAME` 身份 |
 | 5 | 預設圖示下打開 Admin → Branding；未登入請求 `GET /system/env` 與 `GET`／`HEAD /system/brand-icon` | Branding 分頁顯示 `Brand Icon`、`Default TO mark active`，`Reset to default` 停用；`/system/env` 含 `"brand_icon_version": null`；`/system/brand-icon` 回 404 |
 | 6 | 在 Admin → Branding 選有效 PNG／WebP／JPEG／ICO（最多 512 KB）並按 `Upload` | `PUT /admin/settings/brand-icon` 回 200，含 `has_custom_icon: true`、12 位 hex `version`、`content_type`、`updated_at`；UI 顯示 `Custom icon active`；側欄、`/login` 與版本化 favicon 使用自訂圖示；`GET /system/env` 回相同 `brand_icon_version`；公開 `GET`／`HEAD /system/brand-icon?v=<version>` 回傳位元組，附 `X-Content-Type-Options: nosniff` 與 `Cache-Control: public, max-age=300`；審計 `brand_icon_updated` 只記 metadata |
@@ -562,16 +563,16 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ---
 
-### UC-25 PostgreSQL 16 上 Alembic 0001 → 0008 升級
+### UC-25 PostgreSQL 16 上 Alembic 0001 → 0011 升級
 
-Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch`；`init_db` 在 API/worker 啟動時跑 `alembic upgrade head`。
+Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch` → `0009_users_admin_drop_mappings` → `0010_service_account_role_id` → `0011_mark_success_metadata`；`init_db` 在 API/worker 啟動時執行 `alembic upgrade head`。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，跑 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再跑 `alembic upgrade head` 與 `alembic current` | 按序升級 `0002`–`0008` 無錯；`alembic current` 印 `0008_dag_enabled_switch (head)`；先前插入嘅 row 仍在 |
-| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check，以及 `is_enabled` boolean not null default true 與索引 `ix_dags_is_enabled`；`runs` 有 `sla_alerted_at`、`parent_run_id`、`trigger_depth`；`alembic_version.version_num` 為 `0008_dag_enabled_switch` |
-| 3 | 對升級後資料庫跑 `alembic check` | 退出碼 0（`No new upgrade operations detected`） |
-| 4 | 對全新資料庫手動唔跑 `alembic`，直接起 API 與 worker | 啟動建立 schema 至 `0008_dag_enabled_switch`；第二次啟動無副作用並保留既有 row |
+| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，執行 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再執行 `alembic upgrade head` 與 `alembic current` | 依序套用 `0002`–`0011` 且無錯誤；`alembic current` 印出 `0011_mark_success_metadata (head)`；先前插入的 row 仍然存在 |
+| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check，以及 `is_enabled` boolean not null default true 與索引 `ix_dags_is_enabled`；`service_accounts` 有 `role_id`；`runs` 有 `sla_alerted_at`、`parent_run_id`、`trigger_depth`、`marked_success_by` 與 `marked_success_at`；`attempts` 有 `marked_success_by` 與 `marked_success_at`；`alembic_version.version_num` 為 `0011_mark_success_metadata` |
+| 3 | 對升級後資料庫執行 `alembic check` | 退出碼 0（`No new upgrade operations detected`） |
+| 4 | 對全新資料庫不手動執行 `alembic`，直接啟動 API 與 worker | 啟動建立 schema 至 `0011_mark_success_metadata`；第二次啟動無副作用並保留既有 row |
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -743,7 +744,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 2. B4 常量自檢
 3. UC-01、UC-02 全表、UC-03、UC-04、UC-05、UC-06、UC-11、UC-12、UC-13、UC-15
 4. 記錄結果：日期 / commit SHA / 機器 / 是否全綠 / 失敗項編號
-5. 上 Production/UAT 前，跑平台檢查：UC-09（23 個內建算子，包括 Wave 4 算子）、UC-13（Admin Branding 分頁 + 自訂品牌圖示上傳／重置）、UC-25（Alembic 0001 → 0008）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge + `brand_icon_version`）、UC-34（Task Master Enable/Disable Switch）
+5. 上 Production/UAT 前，執行平台檢查：UC-09（23 個內建算子）、UC-13（Admin Branding 分頁 + 自訂品牌圖示上傳／重置）、UC-25（Alembic 0001 → 0011）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge + `brand_icon_version`）、UC-34（Task Master Enable/Disable Switch）
 
 ---
 
@@ -763,7 +764,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | 刪除連接 | 任意 `data_source` / `host` 鍵（含嵌套、任意算子）。未發佈 debug 快照仍阻止；已歸檔版本不阻止 | 見 UC-16 |
 | Cancel | 僅 `queued`\|`running`，該請求直接 `cancelled`。`CancelWatch` best-effort 停進程組或打斷 SQL | 見 UC-17 |
 | API | 登入後帶 session Bearer；`/health`、`/system/env` 與 `/api-docs` 公開子集保持公開；`/metrics` 永不公開 | 見 UC-27；README Exercise |
-| 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
+| 審計 | 業務寫入維持 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間清理。`GET /audits` 與 `/audits/facets` 預設為最近 7 日並有 90 日上限；介面沒有 `All` 預設選項 | 非 admin 403。審計頁提供對應入口。見 UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 | Variables | `{{ var.<key> }}` 與 `taskops.variable()` 按 Task-local → Team → Global 解析；secret 用 Fernet 加密並由 `LogMasker` 遮蔽（少於 4 字元：只在整條 trimmed line 吻合時） | 見 UC-28 |
 | 算子文件 | 任何算子新增或參數/行為改動，同一 PR 內更新 `frontend/lib/operatorGuide.ts`（`/operator-guide`）及其測試 | 23 個內建算子；見 UC-09 與 ARCHITECTURE-LOCK Operators |
@@ -772,4 +773,4 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | 任務總開關 | `PATCH /dags/{id}` 接受 `is_enabled`；停用任務對非編輯者隱藏，正式 trigger 回 409 `Task is disabled.`；持有 `task.view` 者仍可讀歷史 run | 見 UC-34 |
 | 品牌圖示 | Global Admin 在 Admin → Branding 上傳 PNG／WebP／JPEG／ICO（最多 512 KB）或重置；`/system/env` 暴露 12 位 hex `brand_icon_version` | 見 UC-13 |
 
-*品質驗證 · 可執行檢查清單版 · 已按 `main@9721398`（2026-12-24）對齊*
+*品質驗證 · 可執行檢查清單 · 已按 `main@446d907`（2026-12-31）對齊*

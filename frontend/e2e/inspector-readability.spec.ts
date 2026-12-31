@@ -84,7 +84,7 @@ async function readInspectorContrast(page: Page): Promise<Record<string, Contras
   });
 }
 
-test("W5-PR2: Example 12 inspector is readable in light and dark themes and v1 is read-only", async ({
+test("Example 12 inspector is readable in light and dark themes and v1 is read-only", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -183,7 +183,7 @@ test("W5-PR2: Example 12 inspector is readable in light and dark themes and v1 i
   await expect(page).toHaveURL(/\/tasks$/);
 });
 
-test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, and Example 12 node card", async ({
+test("Select anti-truncation, collapsible sections, Env KV round-trip, and Example 12 node card", async ({
   page,
 }) => {
   test.setTimeout(120_000);
