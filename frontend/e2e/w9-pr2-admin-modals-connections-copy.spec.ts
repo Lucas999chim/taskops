@@ -18,7 +18,9 @@ async function setTheme(page: Page, theme: "light" | "dark") {
     document.documentElement.classList.toggle("dark", next === "dark");
     document.documentElement.style.colorScheme = next;
   }, theme);
-  await page.waitForTimeout(250);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+    .toBe(theme === "dark");
 }
 
 async function maybeShot(page: Page, name: string) {
@@ -100,15 +102,17 @@ test("W9-PR2: admin modals, blocking secret dialog, unified connections, and cle
   await expect(page.getByRole("heading", { name: "Variables" })).toBeVisible();
   await expect(page.getByText(/Centralized Variables shared by every operator/i)).toHaveCount(0);
 
-  // 3. LDAP allowlist lives inside Users and uses the + Allow LDAP user modal.
+  // 3. LDAP allowlist lives inside the unified + Add user modal.
   await page.goto("/admin?tab=users");
   await expect(page.getByRole("tab")).toHaveCount(10);
   await expect(page.getByText(/Strict allow-list/i)).toHaveCount(0);
   await expect(page.getByLabel("LDAP username")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toHaveCount(0);
-  await page.getByRole("button", { name: "+ Allow LDAP user" }).click();
+  await page.getByRole("button", { name: "+ Add user" }).click();
   const allowlistDialog = page.getByRole("dialog");
-  await expect(allowlistDialog.getByRole("heading", { name: "Allow LDAP user" })).toBeVisible();
+  await expect(allowlistDialog.getByRole("heading", { name: "Add user" })).toBeVisible();
+  await expect(allowlistDialog.getByRole("button", { name: "LDAP user", exact: true })).toBeVisible();
+  await expect(allowlistDialog.getByRole("button", { name: "Local user", exact: true })).toBeVisible();
   const ldapUser = `w9-ldap-${suffix}`;
   await allowlistDialog.getByLabel("LDAP username").fill(ldapUser);
   await setTheme(page, "light");

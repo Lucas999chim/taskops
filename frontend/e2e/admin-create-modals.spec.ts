@@ -57,5 +57,7 @@ test("admin create forms open in modals, reset on escape, and add rows", async (
   await expect(page.getByRole("tab", { name: "LDAP Mapping" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Users directory" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "LDAP Allowlist" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "+ Allow LDAP user" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "+ Add user" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "+ Allow LDAP user" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "+ Create local user" })).toHaveCount(0);
 });

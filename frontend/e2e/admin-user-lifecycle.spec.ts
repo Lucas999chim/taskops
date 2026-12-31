@@ -113,9 +113,12 @@ test("create local user modal assigns the selected teams", async ({ page }) => {
   );
 
   await page.goto("/admin?tab=users");
-  await page.getByRole("button", { name: "+ Create local user" }).click();
+  await expect(page.getByRole("button", { name: "+ Add user" })).toBeVisible();
+  await page.getByRole("button", { name: "+ Add user" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Create local user");
+  await expect(dialog.getByRole("heading", { name: "Add user" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Local user", exact: true }).click();
+  await expect(dialog.getByLabel("LDAP username")).toHaveCount(0);
   await dialog.getByLabel("Local username").fill(username);
   await dialog.getByLabel("Local password").fill("secret123");
   await chooseSelect(dialog.getByLabel("Teams"), teamName);

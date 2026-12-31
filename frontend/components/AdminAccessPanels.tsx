@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { AdminTabLayout } from "@/components/admin/AdminTabLayout";
+import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
 import { ListPager } from "@/components/ListPager";
 import { UserPicker } from "@/components/UserPicker";
 import { ListSearch } from "@/components/ListSearch";
@@ -14,6 +16,7 @@ import {
   Modal,
   Popconfirm,
   RowActionsMenu,
+  Segmented,
   Select,
   Switch,
   Table,
@@ -166,8 +169,9 @@ export function UsersPanel() {
   const [teams, setTeams] = useState<TeamRow[]>(
     () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
   );
-  const [createOpen, setCreateOpen] = useState(false);
-  const [allowOpen, setAllowOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addMode, setAddMode] = useState<"ldap" | "local">("ldap");
+  const [addError, setAddError] = useState<string | null>(null);
   const [ldapUsername, setLdapUsername] = useState("");
   const [allowSaving, setAllowSaving] = useState(false);
   const [username, setUsername] = useState("");
@@ -223,11 +227,47 @@ export function UsersPanel() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  function clearAddUserError() {
+    setAddError(null);
+    message.clear("add-user-error");
+  }
+
+  function resetAddUserForm() {
+    message.clear("add-user-error");
+    setAddMode("ldap");
+    setAddError(null);
+    setLdapUsername("");
+    setUsername("");
+    setPassword("");
+    setAccountLevel("standard");
+    setTeamIds([]);
+  }
+
+  function openAddUser() {
+    resetAddUserForm();
+    setAddOpen(true);
+  }
+
+  function closeAddUser() {
+    if (saving || allowSaving) return;
+    setAddOpen(false);
+    resetAddUserForm();
+  }
+
+  function switchAddMode(next: "ldap" | "local") {
+    if (saving || allowSaving) return;
+    setAddMode(next);
+    clearAddUserError();
+  }
+
   async function create() {
     if (!username.trim() || password.length < 6) {
-      message.error("Username and a password of at least 6 characters are required");
+      const detail = "Username and a password of at least 6 characters are required";
+      setAddError(detail);
+      message.error({ content: detail, key: "add-user-error" });
       return;
     }
+    clearAddUserError();
     setSaving(true);
     try {
       const response = await apiFetch("/local-users", {
@@ -242,15 +282,14 @@ export function UsersPanel() {
       });
       const body = await readJson(response);
       if (!response.ok) {
-        message.error(explain(body, response.status));
+        const detail = explain(body, response.status);
+        setAddError(detail);
+        message.error({ content: detail, key: "add-user-error" });
         return;
       }
       message.success("Local user created");
-      setUsername("");
-      setPassword("");
-      setAccountLevel("standard");
-      setTeamIds([]);
-      setCreateOpen(false);
+      resetAddUserForm();
+      setAddOpen(false);
       await load();
     } finally {
       setSaving(false);
@@ -260,9 +299,12 @@ export function UsersPanel() {
   async function allowLdapUser() {
     const value = ldapUsername.trim();
     if (!value) {
-      message.error("Enter an LDAP username");
+      const detail = "Enter an LDAP username";
+      setAddError(detail);
+      message.error({ content: detail, key: "add-user-error" });
       return;
     }
+    clearAddUserError();
     setAllowSaving(true);
     try {
       const response = await apiFetch("/login-whitelist", {
@@ -271,16 +313,26 @@ export function UsersPanel() {
         body: JSON.stringify({ username: value }),
       });
       if (!response.ok) {
-        message.error(explain(await readJson(response), response.status));
+        const detail = explain(await readJson(response), response.status);
+        setAddError(detail);
+        message.error({ content: detail, key: "add-user-error" });
         return;
       }
       message.success("LDAP user allowed");
-      setLdapUsername("");
-      setAllowOpen(false);
+      resetAddUserForm();
+      setAddOpen(false);
       await load();
     } finally {
       setAllowSaving(false);
     }
+  }
+
+  function submitAddUser() {
+    if (addMode === "ldap") {
+      void allowLdapUser();
+      return;
+    }
+    void create();
   }
 
   async function removeAllowlist(row: UserRow) {
@@ -580,9 +632,22 @@ export function UsersPanel() {
   const visible = pageSlice(filtered, safePage, LIST_PAGE_SIZE);
 
   return (
-    <div className="p-4">
-      {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
+    <AdminTabLayout
+      title="Users directory"
+      description="Local accounts, LDAP identities, and pending LDAP allowlist entries. Login timestamps are shown in Macau time."
+      actions={
+        <Button type="primary" onClick={openAddUser}>
+          + Add user
+        </Button>
+      }
+    >
+      {error ? (
+        <div className="px-4 pt-4">
+          <Alert type="error" showIcon title={error} />
+        </div>
+      ) : null}
       <FacetedFilterBar
+        embedded
         testId="users-filter-bar"
         fields={fields}
         search={{
@@ -600,18 +665,8 @@ export function UsersPanel() {
         total={rows.length}
         onReset={resetFilters}
         resetDisabled={!filtersActive}
-        actions={
-          <>
-            <Button onClick={() => { setLdapUsername(""); setAllowOpen(true); }}>
-              + Allow LDAP user
-            </Button>
-            <Button type="primary" onClick={() => setCreateOpen(true)}>
-              + Create local user
-            </Button>
-          </>
-        }
       />
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden">
         <Table<UserRow>
           rowKey="username"
           size="middle"
@@ -640,104 +695,122 @@ export function UsersPanel() {
         />
       </div>
       <Modal
-        title="Create local user"
-        open={createOpen}
-        okText="Create user"
+        title="Add user"
+        open={addOpen}
+        okText={addMode === "ldap" ? "Allow user" : "Create user"}
         cancelText="Cancel"
-        confirmLoading={saving}
-        onCancel={() => {
-          if (!saving) setCreateOpen(false);
-        }}
-        onOk={() => void create()}
+        confirmLoading={saving || allowSaving}
+        onCancel={closeAddUser}
+        onOk={submitAddUser}
         destroyOnHidden
       >
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void create();
-          }}
-        >
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            Username
-            <Input
-              aria-label="Local username"
-              placeholder="Username"
-              value={username}
-              autoFocus
-              onChange={(event) => setUsername(event.target.value)}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            Password
-            <Input
-              aria-label="Local password"
-              placeholder="At least 6 characters"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            Account level
-            <Select<"standard" | "admin">
-              aria-label="Account level"
-              value={accountLevel}
-              options={[
-                { value: "standard", label: "Standard user" },
-                { value: "admin", label: "Global Admin" },
-              ]}
-              onChange={(value) => setAccountLevel(value ?? "standard")}
-              style={{ width: "100%" }}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            Teams
-            <Select<number>
-              aria-label="Teams"
-              loading={loading}
-              mode="multiple"
-              showSearch
-              placeholder="Select teams"
-              value={teamIds}
-              options={teams.map((team) => ({ value: team.id, label: team.name }))}
-              onChange={(value) => setTeamIds(Array.isArray(value) ? value : [])}
-              style={{ width: "100%" }}
-            />
-          </label>
-        </form>
-      </Modal>
-      <Modal
-        title="Allow LDAP user"
-        open={allowOpen}
-        okText="Allow user"
-        cancelText="Cancel"
-        confirmLoading={allowSaving}
-        onCancel={() => {
-          if (!allowSaving) setAllowOpen(false);
-        }}
-        onOk={() => void allowLdapUser()}
-        destroyOnHidden
-      >
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void allowLdapUser();
-          }}
-        >
-          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
-            LDAP username
-            <Input
-              aria-label="LDAP username"
-              placeholder="LDAP username"
-              maxLength={255}
-              autoFocus
-              value={ldapUsername}
-              onChange={(event) => setLdapUsername(event.target.value)}
-            />
-          </label>
-        </form>
+        <div className="flex flex-col gap-4">
+          <Segmented<"ldap" | "local">
+            aria-label="User type"
+            value={addMode}
+            onChange={switchAddMode}
+            options={[
+              { label: "LDAP user", value: "ldap" },
+              { label: "Local user", value: "local" },
+            ]}
+            disabled={saving || allowSaving}
+            className="flex w-full [&>button]:flex-1"
+          />
+          {addError ? (
+            <div data-testid="add-user-error">
+              <Alert type="error" showIcon title={addError} />
+            </div>
+          ) : null}
+          {addMode === "ldap" ? (
+            <form
+              className="flex flex-col gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void allowLdapUser();
+              }}
+            >
+              <p className="m-0 text-sm leading-5 text-fg-muted">
+                Allow an LDAP identity to sign in. The account is created on first login.
+              </p>
+              <label className="flex flex-col gap-1.5 text-xs text-fg-secondary">
+                LDAP username
+                <Input
+                  aria-label="LDAP username"
+                  placeholder="LDAP username"
+                  maxLength={255}
+                  autoFocus
+                  value={ldapUsername}
+                  onChange={(event) => {
+                    setLdapUsername(event.target.value);
+                    clearAddUserError();
+                  }}
+                />
+              </label>
+            </form>
+          ) : (
+            <form
+              className="flex flex-col gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void create();
+              }}
+            >
+              <label className="flex flex-col gap-1.5 text-xs text-fg-secondary">
+                Username
+                <Input
+                  aria-label="Local username"
+                  placeholder="Username"
+                  value={username}
+                  autoFocus
+                  onChange={(event) => {
+                    setUsername(event.target.value);
+                    clearAddUserError();
+                  }}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs text-fg-secondary">
+                Password
+                <Input
+                  aria-label="Local password"
+                  placeholder="At least 6 characters"
+                  type="password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    clearAddUserError();
+                  }}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs text-fg-secondary">
+                Account level
+                <Select<"standard" | "admin">
+                  aria-label="Account level"
+                  value={accountLevel}
+                  options={[
+                    { value: "standard", label: "Standard user" },
+                    { value: "admin", label: "Global Admin" },
+                  ]}
+                  onChange={(value) => setAccountLevel(value ?? "standard")}
+                  style={{ width: "100%" }}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs text-fg-secondary">
+                Teams
+                <Select<number>
+                  aria-label="Teams"
+                  loading={loading}
+                  mode="multiple"
+                  showSearch
+                  placeholder="Select teams"
+                  value={teamIds}
+                  options={teams.map((team) => ({ value: team.id, label: team.name }))}
+                  onChange={(value) => setTeamIds(Array.isArray(value) ? value : [])}
+                  style={{ width: "100%" }}
+                />
+              </label>
+            </form>
+          )}
+        </div>
       </Modal>
       <Modal
         title={resetUser ? `Reset password for ${resetUser.username}` : "Reset password"}
@@ -770,11 +843,17 @@ export function UsersPanel() {
           </label>
         </form>
       </Modal>
-    </div>
+    </AdminTabLayout>
   );
 }
 
-export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
+export function TeamsPanel({
+  canCreate,
+  adminLayout = false,
+}: {
+  canCreate: boolean;
+  adminLayout?: boolean;
+}) {
   const { message } = App.useApp();
   const [teams, setTeams] = useState<TeamRow[]>(
     () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
@@ -1015,21 +1094,33 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
       row.members.some((member) => included(member.username, needle)),
   );
 
-  return (
-    <div className="p-4">
-      {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+  const createButton = canCreate ? (
+    <Button type="primary" onClick={openCreateTeam}>
+      + Create team
+    </Button>
+  ) : null;
+
+  const content = (
+    <>
+      {error ? (
+        <div className={adminLayout ? "px-4 pt-4" : "mb-3"}>
+          <Alert type="error" showIcon title={error} />
+        </div>
+      ) : null}
+      <div
+        className={
+          adminLayout
+            ? "flex flex-wrap items-center gap-2 border-b border-border px-4 py-3"
+            : "mb-3 flex flex-wrap items-center gap-2"
+        }
+      >
         <ListSearch label="Search teams" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {teams.length}
         </span>
-        {canCreate ? (
-          <Button type="primary" className="ml-auto" onClick={openCreateTeam}>
-            + Create team
-          </Button>
-        ) : null}
+        {!adminLayout && canCreate ? <span className="ml-auto">{createButton}</span> : null}
       </div>
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden">
         <Table<TeamRow>
           rowKey="id"
           size="middle"
@@ -1211,8 +1302,22 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
           />
         </form>
       </Modal>
-    </div>
+    </>
   );
+
+  if (adminLayout) {
+    return (
+      <AdminTabLayout
+        title="Teams"
+        description="Organize users into teams for shared access and administration."
+        actions={createButton}
+      >
+        {content}
+      </AdminTabLayout>
+    );
+  }
+
+  return <div className="p-4">{content}</div>;
 }
 
 export function RolesPanel({ canManage }: { canManage: boolean }) {
@@ -1514,56 +1619,67 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     : [];
 
   return (
-    <div className="p-4">
-      {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
+    <AdminTabLayout
+      title="System and custom roles"
+      description="Four built-in system roles (Viewer, Runner, Operator, and Editor) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted."
+      actions={
+        canManage ? (
+          <Button type="primary" onClick={openCreateRole}>
+            + Create role
+          </Button>
+        ) : undefined
+      }
+    >
+      {error ? (
+        <div className="px-4 pt-4">
+          <Alert type="error" showIcon title={error} />
+        </div>
+      ) : null}
       {actionError ? (
-        <div data-testid="role-action-error" className="mb-3">
+        <div data-testid="role-action-error" className="px-4 pt-4">
           <Alert type="error" showIcon title={actionError} />
         </div>
       ) : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
         <ListSearch label="Search roles" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {roles.length}
         </span>
-        {canManage ? (
-          <Button type="primary" className="ml-auto" onClick={openCreateRole}>
-            + Create role
-          </Button>
-        ) : null}
       </div>
-      <Tabs
-        activeKey={permissionTab}
-        onChange={(key) => setPermissionTab(key as PermissionGroupKey)}
-        className="mb-3"
-        items={PERMISSION_GROUPS.map((group) => ({
-          key: group.key,
-          label: (
-            <span>
-              {group.label}
-              <span aria-hidden="true" className="ml-1 text-xs text-fg-muted">
-                ({group.permissions.length})
+      <div className="p-4">
+        <Tabs
+          activeKey={permissionTab}
+          onChange={(key) => setPermissionTab(key as PermissionGroupKey)}
+          className="mb-3"
+          items={PERMISSION_GROUPS.map((group) => ({
+            key: group.key,
+            label: (
+              <span>
+                {group.label}
+                <span aria-hidden="true" className="ml-1 text-xs text-fg-muted">
+                  ({group.permissions.length})
+                </span>
               </span>
-            </span>
-          ),
-        }))}
-      />
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <Table<RoleRow>
-          rowKey="id"
-          size="middle"
-          columns={columns}
-          dataSource={visible}
-          pagination={false}
-          locale={{ emptyText: query.trim() ? "No roles match this search" : undefined }}
+            ),
+          }))}
         />
-        <ListPager
-          page={page}
-          total={filtered.length}
-          pageSize={LIST_PAGE_SIZE}
-          disabled={false}
-          onChange={setPage}
-        />
+        <div className="overflow-x-auto">
+          <Table<RoleRow>
+            rowKey="id"
+            size="middle"
+            columns={columns}
+            dataSource={visible}
+            pagination={false}
+            locale={{ emptyText: query.trim() ? "No roles match this search" : undefined }}
+          />
+          <ListPager
+            page={page}
+            total={filtered.length}
+            pageSize={LIST_PAGE_SIZE}
+            disabled={false}
+            onChange={setPage}
+          />
+        </div>
       </div>
       <Modal
         title="Create role"
@@ -1757,7 +1873,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           ) : null}
         </div>
       </Modal>
-    </div>
+    </AdminTabLayout>
   );
 }
 
@@ -2005,20 +2121,30 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   );
 
   return (
-    <div className="p-4">
-      {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+    <AdminTabLayout
+      title="Folders"
+      description="Organize tasks into folders and control built-in example visibility."
+      actions={
+        canManage ? (
+          <Button type="primary" onClick={openCreateFolder}>
+            + Create folder
+          </Button>
+        ) : undefined
+      }
+    >
+      <BuiltinExamplesCard embedded />
+      {error ? (
+        <div className="px-4 pt-4">
+          <Alert type="error" showIcon title={error} />
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
         <ListSearch label="Search folders" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {folders.length}
         </span>
-        {canManage ? (
-          <Button type="primary" className="ml-auto" onClick={openCreateFolder}>
-            + Create folder
-          </Button>
-        ) : null}
       </div>
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden">
         <Table<FolderRow>
           rowKey="id"
           size="middle"
@@ -2217,6 +2343,6 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
           />
         </form>
       </Modal>
-    </div>
+    </AdminTabLayout>
   );
 }

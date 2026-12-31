@@ -6,6 +6,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { App, Button, Typography } from "@/components/ui/kit";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { resolveWorkspaceName } from "@/lib/appearance";
 import {
   announceBrandIconVersion,
@@ -25,7 +26,7 @@ function explain(body: unknown, status: number): string {
   return `Request failed (${status})`;
 }
 
-export function BrandIconCard() {
+export function BrandIconCard({ embedded = false }: { embedded?: boolean } = {}) {
   const { message } = App.useApp();
   const env = useSystemEnv();
   const currentVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
@@ -142,7 +143,12 @@ export function BrandIconCard() {
   return (
     <section
       data-testid="brand-icon-card"
-      className="rounded-lg border border-border bg-card p-4"
+      className={cn(
+        "p-4",
+        embedded
+          ? "border-t border-border first:border-t-0"
+          : "rounded-lg border border-border bg-card",
+      )}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 max-w-2xl">

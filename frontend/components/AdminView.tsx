@@ -3,12 +3,12 @@
 import { Check, Copy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { AdminTabLayout } from "@/components/admin/AdminTabLayout";
 import { FoldersPanel, RolesPanel, TeamsPanel, UsersPanel } from "@/components/AdminAccessPanels";
 import { AdminPluginsPanel } from "@/components/AdminPluginsPanel";
 import { ApiDocsVisibilityCard } from "@/components/ApiDocsVisibilityCard";
 import { AuditView } from "@/components/AuditView";
 import { BrandIconCard } from "@/components/BrandIconCard";
-import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
 import { WorkspaceIdentityCard } from "@/components/WorkspaceIdentityCard";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe, OracleDriverStatus } from "@/components/HealthProbe";
@@ -17,6 +17,7 @@ import { ListSearch } from "@/components/ListSearch";
 import { SchedulerMaintenanceCard } from "@/components/SchedulerMaintenanceCard";
 import { useSession } from "@/components/SessionGate";
 import {
+  Alert,
   App,
   Button,
   Checkbox,
@@ -128,66 +129,40 @@ export function AdminView() {
           {
             key: "users",
             label: "Users",
-            children: (
-              <Section
-                title="Users directory"
-                description="Local accounts, LDAP identities, and pending LDAP allowlist entries. Login timestamps are shown in Macau time."
-              >
-                <UsersPanel />
-              </Section>
-            ),
+            children: <UsersPanel />,
           },
           {
             key: "teams",
             label: "Teams",
-            children: (
-              <Section title="Teams">
-                <TeamsPanel canCreate />
-              </Section>
-            ),
+            children: <TeamsPanel canCreate adminLayout />,
           },
           {
             key: "roles",
             label: "Roles",
-            children: (
-              <Section
-                title="System and custom roles"
-                description="Four built-in system roles (Viewer, Runner, Operator, and Editor) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted."
-              >
-                <RolesPanel canManage />
-              </Section>
-            ),
+            children: <RolesPanel canManage />,
           },
           {
             key: "folders",
             label: "Folders",
-            children: (
-              <div className="flex flex-col gap-4">
-                <BuiltinExamplesCard />
-                <Section title="Task folders">
-                  <FoldersPanel canManage />
-                </Section>
-              </div>
-            ),
+            children: <FoldersPanel canManage />,
           },
           {
             key: "appearance",
             label: "Appearance",
             children: (
-              <div className="flex flex-col gap-4">
-                <BrandIconCard />
-                <WorkspaceIdentityCard />
-              </div>
+              <AdminTabLayout
+                title="Appearance"
+                description="Customize the workspace identity and brand icon across every surface."
+              >
+                <BrandIconCard embedded />
+                <WorkspaceIdentityCard embedded />
+              </AdminTabLayout>
             ),
           },
           {
             key: "api",
             label: "API Clients",
-            children: (
-              <Section title="API clients">
-                <ServiceAccounts />
-              </Section>
-            ),
+            children: <ServiceAccounts />,
           },
           {
             key: "api-docs",
@@ -197,11 +172,7 @@ export function AdminView() {
           {
             key: "plugins",
             label: "Plugins",
-            children: (
-              <Section title="Custom operator plugins">
-                <AdminPluginsPanel />
-              </Section>
-            ),
+            children: <AdminPluginsPanel />,
           },
           {
             key: "audit",
@@ -212,15 +183,21 @@ export function AdminView() {
             key: "health",
             label: "System Health",
             children: (
-              <div className="flex flex-col gap-4">
-                <SchedulerMaintenanceCard />
-                <Section title="API health">
-                  <div className="flex flex-col gap-3 p-4">
+              <AdminTabLayout
+                title="System Health"
+                description="Monitor dependencies and control scheduler maintenance."
+              >
+                <SchedulerMaintenanceCard embedded />
+                <section className="border-t border-border p-4">
+                  <Typography.Title level={5} className="m-0 text-base">
+                    API health
+                  </Typography.Title>
+                  <div className="mt-3 flex flex-col gap-3">
                     <HealthProbe />
                     <OracleDriverStatus />
                   </div>
-                </Section>
-              </div>
+                </section>
+              </AdminTabLayout>
             ),
           },
         ]}
@@ -808,20 +785,12 @@ export function ServiceAccounts() {
     : [];
 
   return (
-    <div className="p-4">
-      {error ? (
-        <Typography.Paragraph type="danger" className="mb-3">
-          {error}
-        </Typography.Paragraph>
-      ) : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <ListSearch label="Search service accounts" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {filtered.length} of {rows.length}
-        </span>
+    <AdminTabLayout
+      title="API clients"
+      description="Manage service accounts, their bound tasks, roles, and client secrets."
+      actions={
         <Button
           type="primary"
-          className="ml-auto"
           onClick={() => {
             setName("");
             setDagIds([]);
@@ -831,6 +800,18 @@ export function ServiceAccounts() {
         >
           + Create service account
         </Button>
+      }
+    >
+      {error ? (
+        <div className="px-4 pt-4">
+          <Alert type="error" showIcon title={error} />
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <ListSearch label="Search service accounts" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {rows.length}
+        </span>
       </div>
       <Modal
         title="Create service account"
@@ -874,7 +855,7 @@ export function ServiceAccounts() {
           </div>
         </form>
       </Modal>
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden">
         <Table<ServiceAccountRow>
           size="middle"
           rowKey="id"
@@ -1019,7 +1000,7 @@ export function ServiceAccounts() {
         ) : null}
       </Modal>
       {revealed ? <SecretModal secret={revealed} onClose={() => setRevealed(null)} /> : null}
-    </div>
+    </AdminTabLayout>
   );
 }
 

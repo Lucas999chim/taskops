@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
+import { AdminTabLayout } from "@/components/admin/AdminTabLayout";
 import { Alert, App, Button, Switch, Tag, Typography } from "@/components/ui/kit";
 import { ListSearch } from "@/components/ListSearch";
 import { apiFetch } from "@/lib/api";
@@ -170,37 +171,25 @@ export function ApiDocsVisibilityCard() {
   }
 
   return (
-    <section
-      data-testid="api-docs-visibility-card"
-      className="rounded-lg border border-border bg-card p-4"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <Typography.Title level={5} className="m-0 text-base">
-            API Docs Public Visibility
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-sm">
-            Choose which operations the unauthenticated <code>/api-docs</code>{" "}
-            reference shows and its Try-it-out bridge accepts. Saving applies
-            immediately, without a restart. This only changes documentation
-            visibility: every operation keeps its normal backend session and
-            role checks.
-          </Typography.Paragraph>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+    <AdminTabLayout
+      testId="api-docs-visibility-card"
+      title="API Docs Public Visibility"
+      description="Control which operations the public API reference exposes."
+      actions={
+        <>
           <Link
             href={apiDocsHref("/admin?tab=api-docs")}
-            className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            className="inline-flex h-8 items-center whitespace-nowrap rounded-md border border-border bg-surface px-3 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             Open API Reference
           </Link>
-          <span className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs text-fg-secondary">
+          <span className="inline-flex h-8 items-center whitespace-nowrap rounded-full border border-border bg-surface-2 px-2.5 text-xs text-fg-secondary">
             {customised ? "Custom selection" : "Using defaults"}
           </span>
-        </div>
-      </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
         <ListSearch
           label="Search API operations"
           value={query}
@@ -233,22 +222,25 @@ export function ApiDocsVisibilityCard() {
       </div>
 
       {error ? (
-        <Alert type="error" showIcon className="mt-3" description={error} />
+        <div className="border-b border-border px-4 py-3">
+          <Alert type="error" showIcon description={error} />
+        </div>
       ) : null}
 
       {internalSelected > 0 ? (
-        <Alert
-          type="warning"
-          showIcon
-          className="mt-3"
-          title={`${internalSelected} internal/admin ${
-            internalSelected === 1 ? "operation is" : "operations are"
-          } published`}
-          description="Publishing an internal operation does not relax authentication. Anonymous calls still receive 401 and a non-admin session still receives 403 from the backend."
-        />
+        <div className="border-b border-border px-4 py-3">
+          <Alert
+            type="warning"
+            showIcon
+            title={`${internalSelected} internal/admin ${
+              internalSelected === 1 ? "operation is" : "operations are"
+            } published`}
+            description="Publishing an internal operation does not relax authentication. Anonymous calls still receive 401 and a non-admin session still receives 403 from the backend."
+          />
+        </div>
       ) : null}
 
-      <div className="mt-3 max-h-[36rem] overflow-y-auto rounded-lg border border-border">
+      <div className="max-h-[36rem] overflow-y-auto">
         {loading ? (
           <div className="px-4 py-10 text-center text-sm text-fg-muted" role="status">
             Loading API operations…
@@ -326,6 +318,6 @@ export function ApiDocsVisibilityCard() {
           ))
         )}
       </div>
-    </section>
+    </AdminTabLayout>
   );
 }
