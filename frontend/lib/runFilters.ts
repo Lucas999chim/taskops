@@ -57,6 +57,7 @@ export const NODE_STATUS_OPTIONS = [
   { label: "Succeeded", value: "success" },
   { label: "Failed", value: "failed" },
   { label: "Cancelled", value: "cancelled" },
+  { label: "Skipped", value: "skipped" },
 ];
 
 export const TRIGGER_OPTIONS: { label: string; value: TriggerFilter }[] = [

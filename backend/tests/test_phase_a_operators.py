@@ -331,7 +331,7 @@ def test_sql_branch_boolean_follows_the_labeled_edge(client, pg_target, monkeypa
     body = _run(client, dag_id)
     assert body["status"] == "success", body
     assert _attempt(body, "yes")["status"] == "success"
-    assert _attempt(body, "no")["status"] == "cancelled"
+    assert _attempt(body, "no")["status"] == "skipped"
     messages = _messages(client, body["id"], _attempt(body, "route")["id"])
     assert "sql_branch selected true" in messages
 
@@ -481,7 +481,7 @@ def test_sql_branch_node_id_mode_selects_and_skips_children(client, pg_target, m
     assert body["status"] == "success", body
     assert _attempt(body, "a")["status"] == "success"
     assert _attempt(body, "b")["status"] == "success"
-    assert _attempt(body, "c")["status"] == "cancelled"
+    assert _attempt(body, "c")["status"] == "skipped"
     messages = _messages(client, body["id"], _attempt(body, "route")["id"])
     assert 'sql_branch selected ["a", "b"]' in messages
 
@@ -529,7 +529,7 @@ def test_sql_branch_node_id_mode_rejects_unknown_id_and_skips_empty(client, pg_t
     )
     body = _run(client, empty_dag)
     assert body["status"] == "success", body
-    assert _attempt(body, "a")["status"] == "cancelled"
+    assert _attempt(body, "a")["status"] == "skipped"
 
 
 def test_sql_execute_multi_statement_and_rollback(client, pg_target):

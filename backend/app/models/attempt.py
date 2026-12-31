@@ -2,7 +2,8 @@
 
 Locked constraints:
 - An attempt that Clear has not replaced keeps its status in sync with its run, using the same lifecycle:
-  queued → running → success | failed | cancelled.
+  queued → running → success | failed | cancelled, while a skipped node may end
+  queued/running → skipped.
   A reschedule-aware operator may instead move running → rescheduled and later
   rescheduled → queued for one more poke. Run.status keeps its five values.
   Sync happens in app.services.lifecycle.transition_run and updates only rows whose read_only is false.
@@ -39,10 +40,18 @@ class AttemptStatus(str, enum.Enum):
     CANCELLED = "cancelled"
     # Waiting for a future wake. No process, lease, or executable slot is held.
     RESCHEDULED = "rescheduled"
+    # The node was deliberately skipped (branch exclusion, trigger rule, soft_fail
+    # timeout, or TaskSkipException). Runs never take this status.
+    SKIPPED = "skipped"
 
 
 TERMINAL_ATTEMPT_STATUSES = frozenset(
-    {AttemptStatus.SUCCESS, AttemptStatus.FAILED, AttemptStatus.CANCELLED}
+    {
+        AttemptStatus.SUCCESS,
+        AttemptStatus.FAILED,
+        AttemptStatus.CANCELLED,
+        AttemptStatus.SKIPPED,
+    }
 )
 ACTIVE_ATTEMPT_STATUSES = frozenset(
     {AttemptStatus.QUEUED, AttemptStatus.RUNNING, AttemptStatus.RESCHEDULED}
@@ -54,7 +63,8 @@ class AttemptStatusType(TypeDecorator):
 
     Reading a queued/running/success/failed/cancelled row returns the exact
     ``RunStatus`` member, so existing callers and tests keep identity
-    comparisons. Only the new ``rescheduled`` value returns ``AttemptStatus``.
+    comparisons. Only the attempt-only ``rescheduled`` and ``skipped`` values
+    return ``AttemptStatus``.
     """
 
     impl = String(32)
@@ -72,6 +82,8 @@ class AttemptStatusType(TypeDecorator):
             return None
         if value == AttemptStatus.RESCHEDULED.value:
             return AttemptStatus.RESCHEDULED
+        if value == AttemptStatus.SKIPPED.value:
+            return AttemptStatus.SKIPPED
         return RunStatus(value)
 
 

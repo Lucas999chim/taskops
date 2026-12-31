@@ -7,6 +7,14 @@ class TaskOpsError(Exception):
     """Base class for every SDK error."""
 
 
+class TaskSkipException(Exception):
+    """Raise inside a Python node to skip it without failing the run.
+
+    The optional message becomes the skip reason in the attempt log. A skipped
+    node is never retried; ``trigger_rule`` decides what happens downstream.
+    """
+
+
 class BrokerUnavailable(TaskOpsError):
     """The SDK was imported outside a TaskOps python node."""
 

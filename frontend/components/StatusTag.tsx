@@ -1,6 +1,6 @@
 "use client";
 
-import { Hand } from "lucide-react";
+import { Hand, SkipForward } from "lucide-react";
 import {
   useCallback,
   useRef,
@@ -22,6 +22,7 @@ type Tone =
   | "succeeded"
   | "failed"
   | "cancelled"
+  | "skipped"
   | "neutral";
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -34,6 +35,7 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   failed: { label: "Failed", tone: "failed" },
   cancelled: { label: "Cancelled", tone: "cancelled" },
   canceled: { label: "Cancelled", tone: "cancelled" },
+  skipped: { label: "Skipped", tone: "skipped" },
 };
 
 function describe(status: string): { label: string; tone: Tone } {
@@ -187,15 +189,24 @@ export function StatusTag({
         style={style}
         className="inline-flex items-center gap-1.5 rounded-full border px-2 py-px text-xs font-medium whitespace-nowrap align-middle"
       >
-        <span
-          aria-hidden="true"
-          style={{ backgroundColor: `var(--tone-${colorTone}-dot)` }}
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            (tone === "running" || tone === "rescheduled") &&
-              "animate-pulse motion-reduce:animate-none",
-          )}
-        />
+        {tone === "skipped" ? (
+          <SkipForward
+            data-skip-icon
+            aria-hidden="true"
+            style={{ color: "var(--tone-skipped-dot)" }}
+            className="size-3 shrink-0"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            style={{ backgroundColor: `var(--tone-${colorTone}-dot)` }}
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              (tone === "running" || tone === "rescheduled") &&
+                "animate-pulse motion-reduce:animate-none",
+            )}
+          />
+        )}
         {label}
       </span>
       {marked ? <ManualBadge manual={manual} /> : null}

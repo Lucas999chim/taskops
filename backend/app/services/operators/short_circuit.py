@@ -14,7 +14,7 @@ Three condition modes are supported:
 
 When the condition is true every direct downstream node stays selected. When it
 is false the node still succeeds and publishes ``selected_nodes = []``; the
-existing branch-skip propagation marks downstream nodes skipped (cancelled,
+branch-skip propagation marks downstream nodes ``skipped`` (not cancelled and
 not failed) and downstream trigger rules decide joins and ``all_done`` tails.
 On success the node writes an XCom line ``{"proceed": true | false}``; it is
 stored when Share output is on.

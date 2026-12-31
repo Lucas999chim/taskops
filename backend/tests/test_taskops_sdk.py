@@ -707,7 +707,7 @@ def test_python_branch_can_use_the_sdk(client):
         statuses = {row["node_id"]: row["status"] for row in body["attempts"]}
         assert body["status"] == "success", body
         assert statuses["left"] == "success"
-        assert statuses["right"] == "cancelled"
+        assert statuses["right"] == "skipped"
         gate = next(row for row in body["attempts"] if row["node_id"] == "gate")
         log = client.get(f"/runs/{run_id}/attempts/{gate['id']}/log").json()["content"]
         assert "taskops connection http_connection 'billing'" in log

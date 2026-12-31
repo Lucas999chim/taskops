@@ -58,6 +58,10 @@
   --tone-rescheduled-border: #ddd6fe;
   --tone-rescheduled-text: #6d28d9;
   --tone-rescheduled-dot: #8b5cf6;
+  --tone-skipped-bg: #eef2f7;
+  --tone-skipped-border: #bfcedd;
+  --tone-skipped-text: #334155;
+  --tone-skipped-dot: #64748b;
 
   /* CodeMirror editor, autocomplete tooltip & syntax highlight tokens */
   --cm-caret: #09090b;
@@ -152,6 +156,10 @@
   --tone-rescheduled-border: rgba(139, 92, 246, 0.42);
   --tone-rescheduled-text: #c4b5fd;
   --tone-rescheduled-dot: #a78bfa;
+  --tone-skipped-bg: rgba(148, 163, 184, 0.16);
+  --tone-skipped-border: rgba(148, 163, 184, 0.45);
+  --tone-skipped-text: #cbd5e1;
+  --tone-skipped-dot: #94a3b8;
 
   /* CodeMirror editor, autocomplete tooltip & syntax highlight tokens */
   --cm-caret: #fafafa;
@@ -573,6 +581,12 @@
   border-color: var(--tone-cancelled-border);
 }
 
+.react-flow__node .operator-node.is-run-skipped,
+.react-flow__node:hover .operator-node.is-run-skipped {
+  border-color: var(--tone-skipped-border);
+  background: var(--tone-skipped-bg);
+}
+
 .react-flow__node .operator-node.is-run-checked,
 .react-flow__node:hover .operator-node.is-run-checked,
 .react-flow__node .operator-node.is-start.is-run-checked {
@@ -621,6 +635,12 @@
   border-color: var(--tone-cancelled-border);
   background: var(--tone-cancelled-bg);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-cancelled-dot) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-skipped {
+  border-color: var(--tone-skipped-border);
+  background: var(--tone-skipped-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-skipped-dot) 18%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-checked,
@@ -677,6 +697,18 @@
 
 .operator-node__status.is-run-cancelled {
   color: var(--tone-cancelled-text);
+}
+
+.operator-node__status.is-run-skipped {
+  color: var(--tone-skipped-text);
+}
+
+.operator-node__status-icon {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -2px;
 }
 
 .design-page-header {
@@ -1858,6 +1890,10 @@
 
 .operator-node__dot.is-run-cancelled {
   background: var(--tone-cancelled-dot);
+}
+
+.operator-node__dot.is-run-skipped {
+  background: var(--tone-skipped-dot);
 }
 
 .operator-node.is-breathing::after {

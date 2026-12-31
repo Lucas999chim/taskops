@@ -57,6 +57,8 @@ candidate AS (
            AS success_count,
          count(d.id) FILTER (WHERE p.id IS NOT NULL AND p.status = 'failed')
            AS failed_count,
+         count(d.id) FILTER (WHERE p.id IS NOT NULL AND p.status = 'cancelled')
+           AS cancelled_count,
          count(d.id) FILTER (
            WHERE p.id IS NOT NULL
              AND p.status IN ('queued', 'running', 'pending', 'rescheduled')
@@ -88,7 +90,7 @@ WHERE open_count = 0
     parent_count = 0
     OR (trigger_rule = 'all_done')
     OR (trigger_rule = 'none_failed_min_one_success'
-        AND failed_count = 0 AND success_count >= 1)
+        AND failed_count = 0 AND cancelled_count = 0 AND success_count >= 1)
     OR (trigger_rule = 'all_success' AND success_count = parent_count)
   )
 ORDER BY id
@@ -224,9 +226,10 @@ def ready_attempt_ids(
     """Return ready current attempt ids, oldest first.
 
     A node is ready when its run is running in node mode, its current attempt
-    is queued and writable, every parent that has a current attempt succeeded,
-    and a branch parent's ``selected_edge`` matches the dependency label. A
-    parent with no current attempt is ignored, which is the Clear-subset case.
+    is queued and writable, its trigger rule accepts the parents' terminal
+    statuses (``skipped`` is terminal), and a branch parent's ``selected_edge``
+    matches the dependency label. A parent with no current attempt is ignored,
+    which is the Clear-subset case.
     """
     # A run-scoped call (the finalizer, the claim lane, and the run-detail
     # payload) filters inside the CTE as well as on the run, so the current
@@ -306,7 +309,8 @@ def run_node_progress_counts(
                count(*) FILTER (WHERE status = 'success') AS nodes_succeeded,
                count(*) FILTER (WHERE status = 'failed') AS nodes_failed,
                count(*) FILTER (WHERE status = 'running') AS nodes_running,
-               count(*) FILTER (WHERE status = 'rescheduled') AS nodes_rescheduled
+               count(*) FILTER (WHERE status = 'rescheduled') AS nodes_rescheduled,
+               count(*) FILTER (WHERE status = 'skipped') AS nodes_skipped
         FROM current_attempt
         WHERE rn = 1
         GROUP BY run_id
@@ -320,6 +324,7 @@ def run_node_progress_counts(
             "nodes_failed": int(row["nodes_failed"]),
             "nodes_running": int(row["nodes_running"]),
             "nodes_rescheduled": int(row["nodes_rescheduled"]),
+            "nodes_skipped": int(row["nodes_skipped"]),
         }
         for row in rows
     }

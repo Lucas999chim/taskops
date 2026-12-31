@@ -175,7 +175,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
       bullets: [
         "Leave untouched to use the workspace default; enter 0 or click Clear to force no deadline.",
         "The timer starts when the step first begins and keeps running across sensor waits and retries.",
-        "Timeouts are never retried. On Wait and sensors, Soft fail on timeout marks the step cancelled instead of failed.",
+        "Timeouts are never retried. On Wait and sensors, Soft fail on timeout marks the step skipped instead of failed.",
       ],
       example: {
         title: "Cap a sensor wait at 30 minutes",
@@ -311,7 +311,7 @@ const TRIGGER_RULE_ROWS: readonly TriggerRuleGuideRow[] = [
     behavior: triggerRuleDescription("all_success"),
     whenToUse: "Normal sequential steps where every parent must succeed.",
     whenItRuns: "Every direct upstream succeeded.",
-    whenItSkips: "Any direct upstream failed or was cancelled (including skipped branches).",
+    whenItSkips: "A failed or cancelled upstream cancels it; a skipped upstream skips it.",
   },
   {
     rule: "none_failed_min_one_success",
@@ -319,14 +319,14 @@ const TRIGGER_RULE_ROWS: readonly TriggerRuleGuideRow[] = [
     behavior: triggerRuleDescription("none_failed_min_one_success"),
     whenToUse: "Join nodes after a Branch, Short Circuit, or Soft fail sensor.",
     whenItRuns: "Zero direct upstreams failed and at least one succeeded.",
-    whenItSkips: "Any direct upstream failed, or every direct upstream was cancelled.",
+    whenItSkips: "Any direct upstream failed or was cancelled, or every direct upstream was skipped.",
   },
   {
     rule: "all_done",
     label: "All upstream finished",
     behavior: triggerRuleDescription("all_done"),
     whenToUse: "Cleanup steps or failure-alert emails that must always run.",
-    whenItRuns: "Every direct upstream has finished (success, failed, or cancelled).",
+    whenItRuns: "Every direct upstream has finished (success, failed, cancelled, or skipped).",
     whenItSkips: "Never skipped for upstream failures; waits for all direct parents.",
   },
 ];
@@ -345,7 +345,7 @@ export const TRIGGER_RULES_GUIDE: TriggerRulesGuideSection = {
   topics: [
     {
       title: "Branch joins & Soft fail on timeout",
-      body: "Use none_failed_min_one_success on the join node after Branch, SQL Branch, Python Branch, or a sensor with Soft fail on timeout (soft_fail). A timed-out soft-fail sensor becomes cancelled so the run still succeeds if another path finished.",
+      body: "Use none_failed_min_one_success on the join node after Branch, SQL Branch, Python Branch, or a sensor with Soft fail on timeout (soft_fail). A timed-out soft-fail sensor becomes skipped so the run still succeeds if another path finished.",
       bullets: [
         "If any node fails, the overall run is marked failed — even when an all_done cleanup node succeeds.",
         "Nodes with no upstream always run.",
@@ -457,7 +457,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     rules: [
       {
         title: "Edge labels & type safety",
-        body: "Connect one outgoing edge labeled true and one labeled false. The unselected path is cancelled.",
+        body: "Connect one outgoing edge labeled true and one labeled false. The unselected path is skipped.",
         bullets: [
           "Enable Share output (XCom) on the left node, or Branch fails with missing XCom.",
           "Type mismatches fail cleanly (e.g. comparing text with > or a non-numeric string as number).",
@@ -634,12 +634,18 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         language: "python",
         code: 'import taskops\nctx = taskops.get_context()\nroot = taskops.variable("REPORT_ROOT", default=ctx["run_dir"])\ntaskops.push_xcom(date=ctx["ds"], root=root)',
       },
+      {
+        title: "Skip the node without failing the run",
+        language: "python",
+        code: 'from taskops import TaskSkipException\n\nif no_new_files():\n    raise TaskSkipException("no data")',
+      },
     ],
     rules: [
       {
         title: "Built-in taskops SDK & environment",
         body: "Use taskops.get_context(), taskops.get_xcom(), taskops.push_xcom(), and taskops.variable() inside inline or file scripts.",
         bullets: [
+          "Raise TaskSkipException(\"reason\") to skip this node with no retry; trigger rules decide downstream.",
           "TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden.",
           "Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS.",
           "TASKOPS_RUN_DIR (also ctx['run_dir']) points to the shared run folder shown in Artifacts.",
@@ -680,6 +686,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         language: "python",
         code: 'import json, os\nrows = json.loads(os.environ["TASKOPS_XCOM_JSON"])["load"]["rows"]\nprint("BRANCH load_big" if rows > 1000 else "BRANCH load_small")',
       },
+      {
+        title: "Skip the whole branch step",
+        language: "python",
+        code: 'from taskops import TaskSkipException\n\nif no_new_files():\n    raise TaskSkipException("no new files")\nprint("BRANCH load_small")',
+      },
     ],
     rules: [
       {
@@ -688,7 +699,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         bullets: [
           "TASKOPS_DOWNSTREAM_IDS lists valid direct children; unknown or non-direct IDs fail the step.",
           "TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden.",
-          "Unselected direct children are cancelled; join them with Trigger rule none_failed_min_one_success.",
+          "Unselected direct children are skipped; join them with Trigger rule none_failed_min_one_success.",
         ],
       },
     ],
@@ -1148,7 +1159,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("offset_seconds", "Offset seconds", "number", "relative_schedule mode: seconds before (negative) or after (positive) the scheduled time."),
       param("target_time", "Target time", "string", "target_time mode: ISO timestamp or HH:MM time to wait until."),
       param("timezone", "Timezone", "string", "IANA timezone for target_time (defaults to UTC, e.g. Asia/Macau)."),
-      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark skipped instead of failing the run."),
     ],
     templateFields: ["target_time", "timezone"],
     examples: [
@@ -1164,13 +1175,13 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         body: "Releases its worker slot while waiting so other steps keep running.",
         bullets: [
           "Timezone defaults to UTC when left blank.",
-          "Timeout bounds the total wait; Soft fail on timeout turns timeout into cancelled.",
+          "Timeout bounds the total wait; Soft fail on timeout turns timeout into skipped.",
           "Test this node previews the resolved wake time without actually waiting.",
         ],
       },
     ],
     advancedNotes: [
-      "Timeout bounds the total wait time; Soft fail on timeout marks the step cancelled instead of failed.",
+      "Timeout bounds the total wait time; Soft fail on timeout marks the step skipped instead of failed.",
       "Wait shows the Share output (XCom) switch but publishes no keys of its own.",
     ],
     xcom: { supported: true, note: "Wait publishes no XCom keys of its own.", keys: [] },
@@ -1245,7 +1256,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("match_pattern", "Match pattern", "string", "Glob pattern to match filenames (e.g. orders-{{ ds }}-*.csv).", true),
       param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between directory checks (5–86,400, default 30)."),
       param("require_stable", "Require stable", "boolean", "Wait until matched file size stays unchanged between two checks (avoids partial uploads)."),
-      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark skipped instead of failing the run."),
     ],
     templateFields: ["remote_path", "match_pattern"],
     examples: [
@@ -1260,13 +1271,13 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         title: "Timeout & preview behavior",
         body: "Releases its worker slot between polls; Timeout bounds the entire wait.",
         bullets: [
-          "Soft fail on timeout marks the attempt cancelled so branch joins can continue.",
+          "Soft fail on timeout marks the attempt skipped so branch joins can continue.",
           "Test this node performs a single check and reports what matched.",
         ],
       },
     ],
     advancedNotes: [
-      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into cancelled.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into skipped.",
       "Publishes matched_path (JSON array text) and host when Share output (XCom) is on.",
     ],
     xcom: {
@@ -1293,7 +1304,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("success_condition", "Success condition", "select", "truthy (row 1 col 1 is truthy, default) or row_exists (at least one row)."),
       param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between checks (5–86,400, default 30)."),
       param("fail_on_empty", "Fail on empty", "boolean", "Fail immediately if the query returns zero rows instead of waiting."),
-      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark skipped instead of failing the run."),
     ],
     templateFields: ["sql"],
     examples: [
@@ -1314,7 +1325,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into cancelled.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into skipped.",
       "Publishes first_row and success_condition when Share output (XCom) is on.",
     ],
     xcom: {
@@ -1346,7 +1357,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("allowed_states", "Allowed states", "string[]", 'States that succeed the sensor (default ["success"]).'),
       param("failed_states", "Failed states", "string[]", 'States that fail the sensor immediately (default ["failed", "cancelled"]).'),
       param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between checks (5–86,400, default 30)."),
-      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark skipped instead of failing the run."),
     ],
     templateFields: ["external_run_id"],
     examples: [
@@ -1362,13 +1373,13 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         body: "Negative offset_seconds looks in the past; positive values look in the future.",
         bullets: [
           "Releases its worker slot between checks. In single-worker mode, run at least two workers so waiting does not block the target task.",
-          "Timeout bounds the total wait; Soft fail on timeout turns timeout into cancelled.",
+          "Timeout bounds the total wait; Soft fail on timeout turns timeout into skipped.",
           "Test this node performs one lookup without waiting.",
         ],
       },
     ],
     advancedNotes: [
-      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into cancelled.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into skipped.",
       "Publishes external_run_id, external_status, and external_node_id when Share output (XCom) is on.",
     ],
     xcom: {
@@ -1393,7 +1404,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     params: [
       param("code", "Code", "text", "Python code returning truthy when ready or falsy to wait and check again.", true),
       param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between checks (5–86,400, default 30)."),
-      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark skipped instead of failing the run."),
     ],
     templateFields: ["code"],
     examples: [
@@ -1402,6 +1413,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         language: "python",
         code: 'import os, taskops\npath = os.path.join(taskops.get_context()["run_dir"], "ready.flag")\nresult = os.path.exists(path)',
       },
+      {
+        title: "Skip the sensor when no check is needed",
+        language: "python",
+        code: 'from taskops import TaskSkipException\n\nif paused():\n    raise TaskSkipException("checks paused")\nresult = ready()',
+      },
     ],
     rules: [
       {
@@ -1409,14 +1425,14 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         body: "Runs in a fresh process each check with TASKOPS_CONTEXT_JSON, TASKOPS_XCOM_JSON, and TASKOPS_RUN_DIR.",
         bullets: [
           "Only scalar results are stored in XCom (strings, numbers, booleans).",
-          "Timeout bounds the total wait; Soft fail on timeout turns timeout into cancelled.",
+          "Timeout bounds the total wait; Soft fail on timeout turns timeout into skipped.",
           "Test this node runs one check immediately.",
         ],
       },
     ],
     advancedNotes: [
       "Supports Timeout, Retries (runtime errors), Environment, Keep working directory, and Share output (XCom).",
-      "Soft fail on timeout turns timeout into cancelled instead of failed.",
+      "Soft fail on timeout turns timeout into skipped instead of failed.",
     ],
     xcom: {
       supported: true,

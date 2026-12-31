@@ -17,9 +17,11 @@ from app.services.graph import (
     is_inline_operator,
     node_map,
     reachable_node_ids,
+    skip_reason,
 )
 from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import as_attempt_status, as_status
+from app.services.logs import append_log, attempt_log_file
 from app.services.node_runs import ready_attempt_ids
 
 from ._lookup import facade
@@ -86,13 +88,12 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
         if version is None:
             tx.commit()
             return None
-        reachable = reachable_node_ids(
-            version.definition, facade("_decisions")(session, run.id, version.definition)
-        )
+        decisions = facade("_decisions")(session, run.id, version.definition)
+        reachable = reachable_node_ids(version.definition, decisions)
         if reachable is not None and attempt.node_id not in reachable:
-            # A Python Branch decision can land while this claim waits on the
-            # run lock. Cancel the excluded child instead of starting it.
-            session.execute(
+            # A branch decision can land while this claim waits on the run
+            # lock. Skip the excluded child instead of starting it.
+            result = session.execute(
                 update(Attempt)
                 .where(
                     Attempt.id == attempt.id,
@@ -100,10 +101,17 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
                     Attempt.status == RunStatus.QUEUED,
                 )
                 .values(
-                    status=RunStatus.CANCELLED,
+                    status=AttemptStatus.SKIPPED,
                     finished_at=func.now(),
+                    error_summary=None,
                 )
             )
+            if result.rowcount == 1:
+                append_log(
+                    attempt_log_file(run.dag_id, run.id, attempt.id),
+                    f"skipped: {skip_reason(version.definition, decisions, attempt.node_id)}",
+                    level="INFO",
+                )
             tx.commit()
             return None
         if not facade("_take_global_slot")(session):

@@ -648,6 +648,8 @@ function statusLabel(status: string): string {
       return "Failed";
     case "cancelled":
       return "Cancelled";
+    case "skipped":
+      return "Skipped";
     default:
       return status;
   }

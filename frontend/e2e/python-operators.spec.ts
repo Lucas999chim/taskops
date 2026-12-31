@@ -111,7 +111,7 @@ test("python Script file and Python Branch run, prune, and render in both themes
     selected_nodes: ["left"],
   });
   expect(rows.get("left")).toMatchObject({ status: "success" });
-  expect(rows.get("right")).toMatchObject({ status: "cancelled" });
+  expect(rows.get("right")).toMatchObject({ status: "skipped" });
 
   const xcom = await (await page.request.get(`/api/runs/${runId}/xcom`)).json();
   const py = (xcom.attempts as Array<Record<string, unknown>>).find(
@@ -124,7 +124,6 @@ test("python Script file and Python Branch run, prune, and render in both themes
   await page.goto(`/tasks/${dagId}/design`);
   await expect(page.getByTestId("operator-palette")).toBeVisible();
   await page.getByRole("button", { name: "Auto-layout" }).click();
-  await page.waitForTimeout(700);
   await page.locator(".react-flow__node").filter({ hasText: "py_file" }).click();
   await expect(page.getByText("Execution mode")).toBeVisible();
   await expect(page.getByRole("textbox", { name: /Script file/ })).toHaveValue(
@@ -141,7 +140,8 @@ test("python Script file and Python Branch run, prune, and render in both themes
   // Run detail: the skipped child and the branch decision are visible.
   await page.goto(`/runs/${runId}`);
   await expect(page.getByText("Python Branch").first()).toBeVisible();
-  await expect(page.getByText("Cancelled").first()).toBeVisible();
+  await expect(page.getByText("Skipped").first()).toBeVisible();
+  await expect(page.locator('[data-testid="snapshot-node-right"] [data-skip-icon]')).toBeVisible();
   await page.locator(".react-flow__node").filter({ hasText: "gate" }).click();
   await expect(page.getByText(/branch selected \["left"\]/)).toBeVisible();
 
@@ -155,4 +155,104 @@ test("python Script file and Python Branch run, prune, and render in both themes
 
   expect(httpErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test("TaskSkipException skips nodes, propagates trigger rules, and filters in Node Runs", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const name = `E2E python skip ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 4 },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const node = (
+    id: string,
+    operator: string,
+    config: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id,
+    display_name: id,
+    operator,
+    config,
+    inputs: [],
+    ...extra,
+  });
+  const published = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: {
+      definition: {
+        nodes: [
+          node("start", "start", {}),
+          node(
+            "skip",
+            "python",
+            {
+              code: "from taskops import TaskSkipException\nraise TaskSkipException('no data')\n",
+              max_retries: 3,
+            },
+            { pass_output_to_downstream: false },
+          ),
+          node("downstream", "bash", { command: "true" }),
+          node("cleanup", "bash", { command: "true" }, { trigger_rule: "all_done" }),
+        ],
+        edges: [
+          { source: "start", target: "skip" },
+          { source: "skip", target: "downstream" },
+          { source: "skip", target: "cleanup" },
+        ],
+      },
+    },
+  });
+  expect(published.status(), await published.text()).toBe(201);
+
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status(), await triggered.text()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await expect
+    .poll(
+      async () => (await (await page.request.get(`/api/runs/${runId}`)).json()).status,
+      { timeout: 45_000 },
+    )
+    .toBe("success");
+
+  const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+  const rows = new Map(
+    (body.attempts as Array<Record<string, unknown>>).map((row) => [row.node_id, row]),
+  );
+  expect(rows.get("skip")).toMatchObject({ status: "skipped" });
+  expect(rows.get("downstream")).toMatchObject({ status: "skipped" });
+  expect(rows.get("cleanup")).toMatchObject({ status: "success" });
+  expect((body.attempts as Array<{ node_id: string | null }>).filter((row) => row.node_id === "skip")).toHaveLength(1);
+
+  await page.goto(`/runs/${runId}`);
+  const skippedNode = page.locator('[data-testid="snapshot-node-skip"]');
+  await expect(skippedNode).toContainText(/Skipped/);
+  await expect(skippedNode).toHaveClass(/is-run-skipped/);
+  await expect(skippedNode.locator("[data-skip-icon]")).toBeVisible();
+  await expect(page.locator('[data-testid="snapshot-node-downstream"]')).toContainText(/Skipped/);
+  await expect(page.locator('[data-testid="snapshot-node-cleanup"]')).toContainText(/Succeeded/);
+
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(skippedNode).toContainText(/Skipped/);
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+
+  await page.goto(`/runs?tab=node-runs&dag_id=${dagId}`);
+  const nodePanel = page.getByRole("tabpanel", { name: "Node Runs" });
+  await nodePanel.getByLabel("Status filter").click();
+  await page.locator('[role="option"][data-value="skipped"]').click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(nodePanel.locator('[data-testid="node-runs-table-card"] tbody tr')).toHaveCount(2);
+  await expect(nodePanel.getByTestId("node-runs-table-card")).toContainText("skip");
+  await expect(nodePanel.getByTestId("node-runs-table-card")).toContainText("downstream");
+  await expect(nodePanel.getByTestId("node-runs-table-card")).not.toContainText("cleanup");
+
+  await page.goto("/operator-guide?operator=python");
+  await expect(page.getByText("from taskops import TaskSkipException").first()).toBeVisible();
 });

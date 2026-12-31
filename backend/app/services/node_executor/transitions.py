@@ -37,7 +37,7 @@ logger = logging.getLogger("task_orchestrator.worker")
 def _terminal_attempt(
     attempt_id: int,
     identity: str,
-    target: RunStatus,
+    target: RunStatus | AttemptStatus,
     cause: str | None,
     *,
     selected_edge: object = None,
@@ -47,14 +47,16 @@ def _terminal_attempt(
 ) -> bool:
     """Lease-guarded terminal transition.
 
-    ``guard_cancel=True`` makes a failure lose the race to a cancel that landed
-    while the node was finishing. ``allow_cancelled_run=True`` is the success
-    path: a node that already finished execution may settle ``success`` while
-    the run is cancelled, but a failed run still cannot receive a success.
+    ``guard_cancel=True`` makes a failure or skip lose the race to a cancel
+    that landed while the node was finishing. ``allow_cancelled_run=True`` is
+    the success path: a node that already finished execution may settle
+    ``success`` while the run is cancelled, but a failed run still cannot
+    receive a success.
     """
+    target_value = target.value
     now = utcnow()
     values: dict[str, object] = {
-        "status": AttemptStatus(target.value),
+        "status": AttemptStatus(target_value),
         "failure_cause": cause,
         "lease_owner": None,
         "lease_expires_at": None,
@@ -63,11 +65,11 @@ def _terminal_attempt(
         "finished_at": now,
         "started_at": func.coalesce(Attempt.started_at, now),
     }
-    if target in {RunStatus.FAILED, RunStatus.CANCELLED}:
-        values["error_summary"] = bounded_error_summary(cause or target.value)
-    elif target is RunStatus.SUCCESS:
+    if target_value in {"failed", "cancelled"}:
+        values["error_summary"] = bounded_error_summary(cause or target_value)
+    elif target_value in {"success", "skipped"}:
         values["error_summary"] = None
-    if target is RunStatus.CANCELLED:
+    if target_value in {"cancelled", "skipped"}:
         values["sensor_state"] = None
     if isinstance(selected_edge, str) and selected_edge in {"true", "false"}:
         values["selected_edge"] = selected_edge
@@ -97,7 +99,7 @@ def _terminal_attempt(
             )
         )
     with get_session_factory()() as session:
-        if target in {RunStatus.FAILED, RunStatus.CANCELLED}:
+        if target_value in {"failed", "cancelled"}:
             # The operator writes its own failure line before calling this, so
             # the log tail is the best summary; the engine cause is the floor.
             attempt_row = session.execute(
@@ -110,7 +112,7 @@ def _terminal_attempt(
                         run.dag_id,
                         run.id,
                         attempt_id,
-                        fallback=cause or target.value,
+                        fallback=cause or target_value,
                     )
         result = session.execute(statement.values(**values))
         if result.rowcount == 1:
@@ -298,6 +300,22 @@ def _apply_failure(
         guard_cancel=True,
     ):
         return "failed"
+    if facade("_cancel_pending")(attempt_id, identity):
+        facade("_terminal_attempt")(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
+        return "cancelled"
+    return "lost_lease"
+
+
+def _apply_skip(attempt_id: int, identity: str, cause: str | None = None) -> str:
+    """Finish a skipped node, letting a concurrent cancel win the race."""
+    if facade("_terminal_attempt")(
+        attempt_id,
+        identity,
+        AttemptStatus.SKIPPED,
+        cause,
+        guard_cancel=True,
+    ):
+        return "skipped"
     if facade("_cancel_pending")(attempt_id, identity):
         facade("_terminal_attempt")(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
         return "cancelled"

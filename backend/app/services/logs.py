@@ -271,7 +271,7 @@ _TECH_LIFECYCLE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^operator\s+\S+\s+node(?:\s|$)", re.I),
     re.compile(r"^running\s", re.I),
     re.compile(r"^started\s", re.I),
-    re.compile(r"^cancelled\s+\S+\s*$", re.I),
+    re.compile(r"^(?:cancelled|skipped)(?:\s|:|$)", re.I),
     re.compile(r"^[\w.-]+\s+failed\s*:", re.I),
     re.compile(r"^[\w.-]+\s+exited with code\b", re.I),
     re.compile(r"^connecting\s+\S+\s*:", re.I),

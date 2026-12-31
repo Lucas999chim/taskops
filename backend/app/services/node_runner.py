@@ -409,7 +409,11 @@ def _write_result(fd: int, outcome: OperatorOutcome) -> None:
             if outcome.selected_downstream is not None
             else None
         ),
-        "failure_cause": None if outcome.status == "success" else "operator_failed",
+        "failure_cause": (
+            None
+            if outcome.status in {"success", "skipped"}
+            else "operator_failed"
+        ),
         "retryable": bool(outcome.retryable),
         "wake_at": outcome.wake_at.isoformat() if outcome.wake_at is not None else None,
         "sensor_state": outcome.sensor_state,

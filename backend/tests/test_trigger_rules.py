@@ -132,7 +132,7 @@ def test_python_branch_join_runs_when_one_side_succeeds(client, tmp_path, monkey
         "start": "success",
         "gate": "success",
         "left": "success",
-        "right": "cancelled",
+        "right": "skipped",
         "join": "success",
     }
     assert (tmp_path / "left").exists()
@@ -152,13 +152,13 @@ def test_comparison_branch_join_runs_when_one_side_succeeds(client, tmp_path, mo
     statuses = _statuses(body)
     assert statuses["gate"] == "success"
     assert statuses["left"] == "success"
-    assert statuses["right"] == "cancelled"
+    assert statuses["right"] == "skipped"
     assert statuses["join"] == "success"
     assert (tmp_path / "b_join").exists()
 
 
 @pytest.mark.parametrize("node_mode", [False, True])
-def test_empty_python_branch_join_cancels_without_stalling(client, tmp_path, monkeypatch, node_mode):
+def test_empty_python_branch_join_skips_without_stalling(client, tmp_path, monkeypatch, node_mode):
     _engine(monkeypatch, node_mode)
     definition = _python_branch_diamond("none_failed_min_one_success", "[]", tmp_path)
     dag_id = _publish(client, f"trigger-empty-join-{node_mode}", definition)
@@ -170,9 +170,9 @@ def test_empty_python_branch_join_cancels_without_stalling(client, tmp_path, mon
     assert _statuses(body) == {
         "start": "success",
         "gate": "success",
-        "left": "cancelled",
-        "right": "cancelled",
-        "join": "cancelled",
+        "left": "skipped",
+        "right": "skipped",
+        "join": "skipped",
     }
     # The 5 s stall guard must never be the reason the run ends.
     assert time.monotonic() - started < 5
@@ -180,7 +180,7 @@ def test_empty_python_branch_join_cancels_without_stalling(client, tmp_path, mon
 
 
 @pytest.mark.parametrize("node_mode", [False, True])
-def test_all_success_join_still_cancels_an_unselected_side(client, tmp_path, monkeypatch, node_mode):
+def test_all_success_join_skips_with_an_unselected_side(client, tmp_path, monkeypatch, node_mode):
     _engine(monkeypatch, node_mode)
     definition = _python_branch_diamond("all_success", '"left"', tmp_path)
     dag_id = _publish(client, f"trigger-all-success-{node_mode}", definition)
@@ -190,8 +190,8 @@ def test_all_success_join_still_cancels_an_unselected_side(client, tmp_path, mon
     assert body["status"] == "success", body
     statuses = _statuses(body)
     assert statuses["left"] == "success"
-    assert statuses["right"] == "cancelled"
-    assert statuses["join"] == "cancelled"
+    assert statuses["right"] == "skipped"
+    assert statuses["join"] == "skipped"
     assert not (tmp_path / "join").exists()
 
 

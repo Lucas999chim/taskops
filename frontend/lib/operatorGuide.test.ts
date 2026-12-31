@@ -203,7 +203,7 @@ describe("operator guide factual accuracy", () => {
     expect(advanced).toContain("Exp. backoff");
     expect(advanced).toContain("Keep working directory");
     expect(advanced).toContain("Soft fail on timeout");
-    expect(advanced).toContain("cancelled");
+    expect(advanced).toContain("skipped");
   });
 
   it("keeps timeout, soft_fail, and preview semantics on all sensors and Wait", () => {
@@ -219,6 +219,14 @@ describe("operator guide factual accuracy", () => {
       expect(text, id).toContain("Timeout");
       expect(text, id).toContain("Soft fail on timeout");
       expect(text, id).toContain("Test this node");
+    }
+  });
+
+  it("documents TaskSkipException on Python, Python Branch, and Python Sensor", () => {
+    for (const id of ["python", "python_branch", "python_sensor"] as const) {
+      const text = entryText(OPERATOR_GUIDE[id]);
+      expect(text, id).toContain("from taskops import TaskSkipException");
+      expect(text, id).toContain("TaskSkipException");
     }
   });
 

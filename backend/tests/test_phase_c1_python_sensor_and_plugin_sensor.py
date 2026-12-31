@@ -260,7 +260,7 @@ def test_python_sensor_exception_fails_without_logging_the_snippet(client, node_
     assert "raise RuntimeError" not in log
 
 
-def test_python_sensor_soft_fail_timeout_is_cancelled(client, node_mode):
+def test_python_sensor_soft_fail_timeout_is_skipped(client, node_mode):
     dag_id = _publish(
         client,
         "c1-python-sensor-timeout",
@@ -282,7 +282,7 @@ def test_python_sensor_soft_fail_timeout_is_cancelled(client, node_mode):
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success", body
     watch = _attempt(body, "watch")
-    assert watch["status"] == "cancelled"
+    assert watch["status"] == "skipped"
     assert watch["failure_cause"] == "timeout"
 
 
@@ -429,7 +429,7 @@ def test_plugin_sensor_exception_fails(client, plugins, node_mode):
     assert any("sensor poke raised an exception" in line for line in messages)
 
 
-def test_plugin_sensor_soft_fail_timeout_is_cancelled(client, plugins, node_mode):
+def test_plugin_sensor_soft_fail_timeout_is_skipped(client, plugins, node_mode):
     _write(plugins, "slow_sensor.py", SLOW_SENSOR)
     dag_id = _publish(
         client,
@@ -451,7 +451,7 @@ def test_plugin_sensor_soft_fail_timeout_is_cancelled(client, plugins, node_mode
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success", body
     watch = _attempt(body, "watch")
-    assert watch["status"] == "cancelled"
+    assert watch["status"] == "skipped"
     assert watch["failure_cause"] == "timeout"
 
 

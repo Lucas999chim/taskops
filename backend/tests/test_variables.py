@@ -1013,4 +1013,4 @@ def test_taskops_variable_prefers_task_local_over_team_and_global(client):
     assert branch_body["status"] == "success", branch_body
     assert statuses["gate"] == "success"
     assert statuses["left"] == "success"
-    assert statuses["right"] == "cancelled"
+    assert statuses["right"] == "skipped"

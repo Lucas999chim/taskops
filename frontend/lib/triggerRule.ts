@@ -33,11 +33,11 @@ export function triggerRuleOf(raw: unknown): TriggerRule {
 export function triggerRuleDescription(rule: TriggerRule): string {
   switch (rule) {
     case "none_failed_min_one_success":
-      return "No direct upstream may fail and at least one must succeed. Unselected branch paths are ignored.";
+      return "No direct upstream may fail or be cancelled and at least one must succeed. Skipped branch paths are ignored; if every upstream is skipped, the node is skipped too.";
     case "all_done":
-      return "Run once every direct upstream finishes, even when one failed. Useful for cleanup and notifications.";
+      return "Run once every direct upstream finishes, even when one failed or was skipped. Useful for cleanup and notifications.";
     default:
-      return "Run only when every direct upstream succeeded.";
+      return "Run only when every direct upstream succeeded. A skipped upstream skips this node; a failed or cancelled upstream cancels it.";
   }
 }
 

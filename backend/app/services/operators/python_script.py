@@ -21,13 +21,18 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log, log_message, logged_streams
+from app.services.logs import append_log, log_message, logged_streams, using_masker
 from app.services.operators.identity import (
     OperatorIdentityError,
     operator_identity,
     operator_popen_kwargs,
 )
 from app.services.operators.log_text import failed_message, running_message, started_message
+from app.services.operators.python_skip import (
+    ChildSignal,
+    read_child_signal,
+    skip_outcome,
+)
 from app.services.operators.process_group import (
     Budget,
     Exited,
@@ -50,6 +55,39 @@ MODE_INLINE = "inline"
 MODE_FILE = "file"
 MODES = (MODE_INLINE, MODE_FILE)
 DEFAULT_SCRIPTS_DIR = "/scripts"
+
+# File-mode scripts run through the same private skip pipe as inline scripts.
+# The wrapper keeps argv, __file__, and sys.path[0] identical to running the
+# script directly, and turns TaskSkipException into a skip signal + exit 0.
+_FILE_BOOTSTRAP = """\
+def _taskops_report_skip(fd, message):
+    import os
+    text = str(message or "").strip()
+    if text:
+        text = text.splitlines()[0].strip()
+    if not text:
+        text = "skipped by operator"
+    try:
+        os.write(fd, b"S" + text.encode("utf-8", "replace")[:4000])
+    except OSError:
+        pass
+
+
+def _taskops_main():
+    import os, runpy, sys
+    flag = int(sys.argv[1])
+    script = sys.argv[2]
+    sys.argv = [script, *sys.argv[3:]]
+    sys.path[0] = os.path.dirname(os.path.abspath(script))
+    from taskops import TaskSkipException
+    try:
+        runpy.run_path(script, run_name="__main__")
+    except TaskSkipException as skip:
+        _taskops_report_skip(flag, skip)
+
+
+_taskops_main()
+"""
 
 _ARGS_MAX = 64
 _ARG_MAX_CHARS = 4096
@@ -354,6 +392,8 @@ def run_file(
         allowed_connection_team_ids=allowed_connection_team_ids,
         local_variables=local_variables,
     )
+    flag_read, flag_write = os.pipe()
+    signal = ChildSignal("none")
     broker.start()
     try:
         with logged_streams(
@@ -363,25 +403,39 @@ def run_file(
         ) as (stdout_handle, stderr_handle):
             try:
                 process = subprocess.Popen(
-                    [sys.executable, str(launch), *args],
+                    [
+                        sys.executable,
+                        "-c",
+                        _FILE_BOOTSTRAP,
+                        str(flag_write),
+                        str(launch),
+                        *args,
+                    ],
                     stdin=subprocess.DEVNULL,
                     stdout=stdout_handle,
                     stderr=stderr_handle,
                     cwd=cwd,
                     env=_file_env(extra_env, broker),
                     start_new_session=operator_new_session(),
-                    pass_fds=(broker.child_fd(),),
+                    pass_fds=(flag_write, broker.child_fd()),
                     preexec_fn=rlimit_preexec(budget),
                     **identity,
                 )
             except OSError:
                 append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
                 return OperatorOutcome("failed", "failed to start", retryable=False)
+            finally:
+                os.close(flag_write)
             broker.child_started()
             cancel.bind_process_group(process.pid)
             end = wait_process_group(process, cancel, budget)
+            signal = read_child_signal(flag_read)
     finally:
+        os.close(flag_read)
         broker.close()
+    if signal.kind == "skipped":
+        with using_masker(broker.masker):
+            return skip_outcome(log_path, signal.message)
     return outcome_from_exit(
         log_path,
         end,

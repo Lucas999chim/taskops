@@ -30,6 +30,7 @@ from .errors import (
     ConnectionOperationError,
     LocalPathError,
     TaskOpsError,
+    TaskSkipException,
     XcomLookupError,
 )
 from .hooks import (
@@ -65,6 +66,7 @@ __all__ = [
     "SDK_HOOKS",
     "SmtpHook",
     "TaskOpsError",
+    "TaskSkipException",
     "XcomLookupError",
     "canonical_kind",
     "get_connection",

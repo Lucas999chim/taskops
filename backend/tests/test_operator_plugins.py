@@ -419,7 +419,7 @@ def test_branch_plugin_selects_a_direct_downstream_node(client, plugins, tmp_pat
     by_node = {row["node_id"]: row for row in body["attempts"]}
     assert by_node["pick"]["status"] == "success"
     assert by_node["right"]["status"] == "success"
-    assert by_node["left"]["status"] == "cancelled"
+    assert by_node["left"]["status"] == "skipped"
     assert right.exists() is True
     assert left.exists() is False
 

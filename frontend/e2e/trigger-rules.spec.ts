@@ -103,14 +103,13 @@ test("branch join trigger rule runs, renders, and survives both themes", async (
   );
   expect(rows.get("gate")).toMatchObject({ status: "success", selected_nodes: ["left"] });
   expect(rows.get("left")).toMatchObject({ status: "success" });
-  expect(rows.get("right")).toMatchObject({ status: "cancelled" });
+  expect(rows.get("right")).toMatchObject({ status: "skipped" });
   expect(rows.get("join")).toMatchObject({ status: "success" });
 
   // Design studio: the selector persists the rule and the canvas shows the badge.
   await page.goto(`/tasks/${dagId}/design`);
   await expect(page.getByTestId("operator-palette")).toBeVisible();
   await page.getByRole("button", { name: "Auto-layout" }).click();
-  await page.waitForTimeout(700);
   await page.locator(".react-flow__node").filter({ hasText: "join" }).click();
   await expect(page.getByLabel("Trigger rule", { exact: true })).toContainText("None failed, at least one succeeded (branch join)");
   await expect(page.getByTestId("trigger-rule-badge-join")).toHaveText("join");
@@ -119,7 +118,10 @@ test("branch join trigger rule runs, renders, and survives both themes", async (
   await page.goto(`/runs/${runId}`);
   await expect(page.getByTestId("run-trigger-rule-join")).toHaveText("join");
   await expect(page.getByText("Succeeded").first()).toBeVisible();
-  await expect(page.getByText("Cancelled").first()).toBeVisible();
+  await expect(page.getByText("Skipped").first()).toBeVisible();
+  await expect(page.locator('[data-testid="snapshot-node-right"]')).toContainText(/Skipped/);
+  await expect(page.locator('[data-testid="snapshot-node-right"]')).toHaveClass(/is-run-skipped/);
+  await expect(page.locator('[data-testid="snapshot-node-right"] [data-skip-icon]')).toBeVisible();
 
   await page.getByRole("button", { name: "Dark theme" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
@@ -127,6 +129,15 @@ test("branch join trigger rule runs, renders, and survives both themes", async (
   await page.getByRole("button", { name: "Light theme" }).click();
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await expect(page.getByTestId("run-trigger-rule-join")).toBeVisible();
+
+  await page.goto(`/runs?tab=node-runs&dag_id=${dagId}`);
+  const nodePanel = page.getByRole("tabpanel", { name: "Node Runs" });
+  await nodePanel.getByLabel("Status filter").click();
+  await expect(page.locator('[role="option"][data-value="skipped"]')).toContainText(/Skipped/);
+  await page.locator('[role="option"][data-value="skipped"]').click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(nodePanel.getByTestId("node-runs-table-card")).toContainText("right");
+  await expect(nodePanel.getByTestId("node-runs-table-card")).not.toContainText("left");
 
   expect(httpErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);

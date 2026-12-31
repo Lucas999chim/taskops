@@ -91,6 +91,7 @@ from .finalizer import (
 )
 from .transitions import (
     _apply_failure,
+    _apply_skip,
     _cancel_pending,
     _fail_with_retry,
     _publish_success,
@@ -144,6 +145,7 @@ __all__ = [
     "_retry_limit",
     "_fail_with_retry",
     "_apply_failure",
+    "_apply_skip",
     "_publish_success",
     # finalizer
     "recover_stale_nodes",

@@ -272,14 +272,14 @@ npm run dev
 
 ## Run slice
 
-狀態轉換一律透過 `transition_run`。一個 run 與其 attempts 永遠共用同一個狀態。
+狀態轉換一律透過 `transition_run`。除 attempt 專屬的 `rescheduled` 與 `skipped` 外，一個 run 與其 attempts 共用同一個 run 狀態。
 
 ```text
 queued → running → success | failed | cancelled
 queued → cancelled
 ```
 
-success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 或 `running` 發起，該請求會將 run 設為 `cancelled`。狀態集合只有 `queued`、`running`、`success`、`failed` 與 `cancelled`。`cancelling`、`cancel_requested`、`try_cancel` 與 `cancel_failed` 不是狀態。從 `queued` cancel 會釋放一個 worker 尚未認領的 concurrency 名額。從 `running` cancel 為相同的直接轉換。`CancelWatch` 會察覺 run 不再是 `running`，然後以 best-effort 方式停止進行中的工作：對 bash、python、ssh、timedelta 的算子 process group 發送 SIGTERM，對 `sql_execute` 的 SQL 連線在 driver 支援時呼叫 `cancel()`。Run 詳細資料的 Cancel 按鈕僅在狀態為 `queued` 或 `running` 時顯示。其 loading spinner 會跟隨該 HTTP 請求。
+success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 或 `running` 發起，該請求會將 run 設為 `cancelled`。run 狀態集合只有 `queued`、`running`、`success`、`failed` 與 `cancelled`；attempt 另有 `rescheduled` 與節點層 `skipped`。當所有節點皆為 `success` 或 `skipped` 時 run 結算為 `success`，而真正的 Cancel 仍會將節點標為 `cancelled`。`cancelling`、`cancel_requested`、`try_cancel` 與 `cancel_failed` 不是狀態。從 `queued` cancel 會釋放一個 worker 尚未認領的 concurrency 名額。從 `running` cancel 為相同的直接轉換。`CancelWatch` 會察覺 run 不再是 `running`，然後以 best-effort 方式停止進行中的工作：對 bash、python、ssh、timedelta 的算子 process group 發送 SIGTERM，對 `sql_execute` 的 SQL 連線在 driver 支援時呼叫 `cancel()`。Run 詳細資料的 Cancel 按鈕僅在狀態為 `queued` 或 `running` 時顯示。其 loading spinner 會跟隨該 HTTP 請求。
 
 任務的 `concurrency` 為同時正式 run 的上限。新任務預設為 `1`。`POST /dags/{id}/trigger` 使用 transaction-scoped PostgreSQL advisory lock。當 queued 或 running 的正式 run 已達上限時，處理器會 commit 一筆 append-only 的 `trigger_rejected` audit row（`reason` 為 `concurrency`），然後回傳 `409`：
 
@@ -428,7 +428,7 @@ Global Admin 可透過 `PATCH /roles/{id}` 直接修改 5 個內建系統 Role �
 
 `python` 的 config 預設為 inline：`{"mode": "inline", "code": "print(1)"}`。若要改為執行已掛載的腳本，請設定 `{"mode": "file", "script": "etl/daily_sync.py", "args": ["--date", "{{ var.run_date }}"]}`。腳本路徑必須相對於 `PYTHON_SCRIPTS_DIR`（預設為 `/scripts`）；絕對路徑、`..`、非 `.py` 檔案、不存在的檔案，以及解析後位於根目錄之外的符號連結，都會在直譯器啟動前被拒絕。Docker stack 會將 `PYTHON_SCRIPTS_HOST_DIR`（預設為 `./python-scripts`）以唯讀方式掛載至該處。Inline 原始碼會在獨立隔離的直譯器（`python -I`）中由 stdin 執行；腳本則以獨立程序執行，且其所在目錄會加入匯入路徑。兩者都會接收直接上游的 XCom JSON 作為 `TASKOPS_XCOM_JSON`，以及直接下游 id 作為 `TASKOPS_DOWNSTREAM_IDS`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 與 bash 相同。Cancel 會終止 process group。
 
-`python_branch` 是一個可執行的 Python 節點，會選擇直接下游節點，而不是跟隨 `true`／`false` 標籤。它接受與 `python` 相同的 `mode`、`script`、`args`、`env`、`timeout_seconds` 與 `keep_working_directory` 欄位。其程式碼會輸出一個 `BRANCH` 標記：`BRANCH "load_users"` 選擇一個子節點，`BRANCH ["load_a", "load_b"]` 選擇多個子節點並行執行，`BRANCH []` 則略過所有子節點。每個 id 都必須是直接下游節點；未知或非直接的 id、無效 JSON，或缺少標記，都會使該節點失敗。決策會儲存在 attempt 的 `selected_nodes`；未被選取的下游節點會轉為 `cancelled`，而正常的 `XCOM` 行仍會將值發佈給被選取的子節點。
+`python_branch` 是一個可執行的 Python 節點，會選擇直接下游節點，而不是跟隨 `true`／`false` 標籤。它接受與 `python` 相同的 `mode`、`script`、`args`、`env`、`timeout_seconds` 與 `keep_working_directory` 欄位。其程式碼會輸出一個 `BRANCH` 標記：`BRANCH "load_users"` 選擇一個子節點，`BRANCH ["load_a", "load_b"]` 選擇多個子節點並行執行，`BRANCH []` 則略過所有子節點。每個 id 都必須是直接下游節點；未知或非直接的 id、無效 JSON，或缺少標記，都會使該節點失敗。決策會儲存在 attempt 的 `selected_nodes`；未被選取的下游節點會轉為 `skipped`，而正常的 `XCOM` 行仍會將值發佈給被選取的子節點。Python、Python Branch 與 Python Sensor 腳本亦可 `from taskops import TaskSkipException` 並 raise 它以略過節點而不重試，原因會記錄為 `skipped: <reason>`。
 
 `ssh` 的 config 為 `{"host": "edge", "command": "echo hi"}`。`host` 為 `POST /hosts` 的 host 名稱或 id。密碼與私鑰在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它們。只有後端會解密，而且僅在啟動 ssh 時。兩者皆儲存時，會使用私鑰。ssh 算子不會讀取 host row 或明文。可選的 `timeout_seconds` 適用。Cancel 會終止 ssh process group。
 

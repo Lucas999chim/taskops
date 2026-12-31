@@ -19,7 +19,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import Attempt, AttemptReadOnlyError, AttemptStatus
+from app.models.attempt import (
+    TERMINAL_ATTEMPT_STATUSES,
+    Attempt,
+    AttemptReadOnlyError,
+    AttemptStatus,
+)
 from app.models.run import Run, RunStatus
 from app.services.logs import bounded_error_summary
 
@@ -37,10 +42,11 @@ ALLOWED_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.CANCELLED: frozenset(),
 }
 
-# Attempts add one non-terminal state, rescheduled, that never appears on a run.
+# Attempts add one non-terminal state, rescheduled, and skipped, neither of
+# which appears on a run.
 ALLOWED_ATTEMPT_TRANSITIONS: dict[AttemptStatus, frozenset[AttemptStatus]] = {
     AttemptStatus.QUEUED: frozenset(
-        {AttemptStatus.RUNNING, AttemptStatus.CANCELLED}
+        {AttemptStatus.RUNNING, AttemptStatus.CANCELLED, AttemptStatus.SKIPPED}
     ),
     AttemptStatus.RUNNING: frozenset(
         {
@@ -48,6 +54,7 @@ ALLOWED_ATTEMPT_TRANSITIONS: dict[AttemptStatus, frozenset[AttemptStatus]] = {
             AttemptStatus.FAILED,
             AttemptStatus.CANCELLED,
             AttemptStatus.RESCHEDULED,
+            AttemptStatus.SKIPPED,
         }
     ),
     # A wake puts the attempt back in the ready queue. Terminal moves are kept
@@ -58,11 +65,13 @@ ALLOWED_ATTEMPT_TRANSITIONS: dict[AttemptStatus, frozenset[AttemptStatus]] = {
             AttemptStatus.SUCCESS,
             AttemptStatus.FAILED,
             AttemptStatus.CANCELLED,
+            AttemptStatus.SKIPPED,
         }
     ),
     AttemptStatus.SUCCESS: frozenset(),
     AttemptStatus.FAILED: frozenset(),
     AttemptStatus.CANCELLED: frozenset(),
+    AttemptStatus.SKIPPED: frozenset(),
 }
 
 ACTIVE_STATUSES: frozenset[RunStatus] = frozenset(
@@ -91,7 +100,7 @@ def as_status(status: RunStatus | str) -> RunStatus:
 
 
 def as_attempt_status(status: AttemptStatus | RunStatus | str) -> AttemptStatus:
-    """Convert a stored or in-memory attempt status, including rescheduled."""
+    """Convert a stored or in-memory attempt status, including skipped."""
     if isinstance(status, AttemptStatus):
         return status
     if isinstance(status, RunStatus):
@@ -99,9 +108,7 @@ def as_attempt_status(status: AttemptStatus | RunStatus | str) -> AttemptStatus:
     return AttemptStatus(status)
 
 
-_TERMINAL_ATTEMPT_STATUSES: frozenset[AttemptStatus] = frozenset(
-    {AttemptStatus.SUCCESS, AttemptStatus.FAILED, AttemptStatus.CANCELLED}
-)
+_TERMINAL_ATTEMPT_STATUSES = TERMINAL_ATTEMPT_STATUSES
 
 
 def attempt_transition_values(

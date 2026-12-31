@@ -226,7 +226,7 @@ def test_branch_control_node_persists_edge_and_prunes_the_other_side(client, nod
     assert as_status(gate.status) is RunStatus.SUCCESS
     assert gate.selected_edge == "true"
     no = _db_attempt(_attempt(client, run_id, "no")["id"])
-    assert as_status(no.status) is RunStatus.CANCELLED
+    assert no.status is AttemptStatus.SKIPPED
     yes = _db_attempt(_attempt(client, run_id, "yes")["id"])
     assert as_status(yes.status) is RunStatus.SUCCESS
 

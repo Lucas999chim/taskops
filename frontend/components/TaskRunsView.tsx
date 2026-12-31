@@ -79,6 +79,7 @@ type RunRow = {
   nodes_succeeded: number;
   nodes_failed: number;
   nodes_running: number;
+  nodes_skipped: number;
   manual_marks: ManualMarks | null;
 };
 
@@ -598,6 +599,7 @@ function readRun(item: unknown): RunRow | null {
     nodes_succeeded: numberOrZero(row.nodes_succeeded),
     nodes_failed: numberOrZero(row.nodes_failed),
     nodes_running: numberOrZero(row.nodes_running),
+    nodes_skipped: numberOrZero(row.nodes_skipped),
     manual_marks: readManualMarks(row.manual_marks),
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
@@ -617,6 +619,11 @@ function NodeProgress({ row }: { row: RunRow }) {
     return (
       <span className="inline-flex flex-wrap items-center gap-1 font-mono text-xs tabular-nums text-destructive">
         {row.nodes_succeeded} ok · {row.nodes_failed} fail
+        {row.nodes_skipped > 0 ? (
+          <span className="text-[var(--tone-skipped-text)]">
+            · {row.nodes_skipped} skipped
+          </span>
+        ) : null}
         {row.nodes_running > 0 ? (
           <span className="text-amber-700 dark:text-amber-400">
             · {row.nodes_running} running
@@ -628,6 +635,11 @@ function NodeProgress({ row }: { row: RunRow }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1 font-mono text-xs tabular-nums text-fg-secondary">
       {row.nodes_succeeded}/{row.nodes_total}
+      {row.nodes_skipped > 0 ? (
+        <span className="text-[var(--tone-skipped-text)]">
+          · {row.nodes_skipped} skipped
+        </span>
+      ) : null}
       {row.nodes_running > 0 ? (
         <span className="text-amber-700 dark:text-amber-400">
           · {row.nodes_running} running

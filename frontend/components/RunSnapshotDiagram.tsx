@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SkipForward } from "lucide-react";
 import {
   attemptForNode,
   attemptIdForNode,
@@ -230,6 +231,13 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           </div>
           {statusLabel && tone ? (
             <div className={`operator-node__status is-run-${tone}`}>
+              {tone === "skipped" ? (
+                <SkipForward
+                  data-skip-icon
+                  aria-hidden="true"
+                  className="operator-node__status-icon"
+                />
+              ) : null}
               <span>{statusLabel}</span>
               {manualMarks ? <ManualBadge manual={manualMarks} /> : null}
               {(data.status === "running" || data.status === "rescheduled") && !data.control ? (
@@ -315,6 +323,7 @@ type SnapshotTone =
   | "success"
   | "failed"
   | "cancelled"
+  | "skipped"
   | "checked";
 
 function snapshotTone(status: string | null): SnapshotTone | null {
@@ -333,7 +342,7 @@ function snapshotTone(status: string | null): SnapshotTone | null {
     case "cancelled":
       return "cancelled";
     case "skipped":
-      return "checked";
+      return "skipped";
     default:
       return null;
   }

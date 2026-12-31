@@ -113,7 +113,7 @@ def test_zero_equals_zero_walks_the_true_edge(client, tmp_path):
         "gate": "success",
         "yes": "success",
         "after": "success",
-        "no": "cancelled",
+        "no": "skipped",
     }
     assert yes.read_text(encoding="utf-8").strip() == "yes"
     assert after.read_text(encoding="utf-8").strip() == "after"
@@ -138,8 +138,8 @@ def test_mismatch_walks_the_false_edge(client, tmp_path):
     run_id = _trigger(client, dag_id)
     assert poll_once() == run_id
     assert client.get(f"/runs/{run_id}").json()["status"] == "success"
-    assert _statuses(client, run_id)["yes"] == "cancelled"
-    assert _statuses(client, run_id)["after"] == "cancelled"
+    assert _statuses(client, run_id)["yes"] == "skipped"
+    assert _statuses(client, run_id)["after"] == "skipped"
     assert _statuses(client, run_id)["no"] == "success"
     assert _statuses(client, run_id)["other"] == "success"
     assert no.read_text(encoding="utf-8").strip() == "no"

@@ -154,10 +154,10 @@ def finalize_run_if_done(run_id: int) -> str | None:
     """Advance a node-mode run once its current attempt graph is terminal.
 
     A failed node does not stop an independent parallel branch: the run keeps
-    running until every branch is terminal, and only nodes whose trigger rule
-    can no longer be satisfied are cancelled. When the run is finally decided
-    failed, queued work becomes ``cancelled`` and any leftover running sibling
-    gets ``cancel_requested_at`` as a safety net.
+    running until every branch is terminal, and nodes whose trigger rule can no
+    longer be satisfied are skipped or cancelled by their parent statuses. When
+    the run is finally decided failed, queued work becomes ``cancelled`` and any
+    leftover running sibling gets ``cancel_requested_at`` as a safety net.
     """
     with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
@@ -350,7 +350,8 @@ def _decide(
             "node_id": failed.node_id,
         }
     if all(
-        as_attempt_status(attempt.status) is AttemptStatus.SUCCESS
+        as_attempt_status(attempt.status)
+        in (AttemptStatus.SUCCESS, AttemptStatus.SKIPPED)
         for attempt in considered
     ):
         return RunStatus.SUCCESS, {}
@@ -364,8 +365,8 @@ def _decide(
         if stalled:
             return RunStatus.FAILED, {"cause": "no_ready_nodes"}
         return None, {}
-    # Cancelled nodes from a branch or trigger rule are a normal terminal
-    # state, not a failure: the reachable graph has no work left.
+    # Skipped nodes and legacy cancelled branch paths are normal terminal
+    # states, not failures: the reachable graph has no work left.
     return RunStatus.SUCCESS, {}
 
 
