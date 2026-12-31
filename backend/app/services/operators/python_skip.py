@@ -29,7 +29,7 @@ class ChildSignal:
 
 
 def normalize_skip_message(value: object) -> str:
-    text = str(value or "").strip()
+    text = "" if value is None else str(value).strip()
     if text:
         text = text.splitlines()[0].strip()
     if not text:

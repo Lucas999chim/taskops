@@ -158,3 +158,106 @@ def test_date_window_keeps_non_admin_detail_redaction_and_q_limit(client) -> Non
     admin_search = client.get("/audits", params={"q": "secret_step"})
     assert admin_search.status_code == 200, admin_search.text
     assert any(item["action"] == "clear" for item in admin_search.json()["items"])
+
+
+def test_extreme_offset_timestamps_return_422_on_audits_and_facets(client) -> None:
+    extremes = (
+        "9999-12-31T23:59:59-14:00",
+        "0001-01-01T00:00:00+14:00",
+    )
+    for endpoint in ("/audits", "/audits/facets"):
+        for extreme in extremes:
+            as_from = client.get(endpoint, params={"from": extreme})
+            assert as_from.status_code == 422, (
+                endpoint,
+                extreme,
+                as_from.status_code,
+                as_from.text,
+            )
+            with_to = client.get(
+                endpoint,
+                params={"from": "2026-01-01T00:00:00Z", "to": extreme},
+            )
+            assert with_to.status_code == 422, (
+                endpoint,
+                extreme,
+                with_to.status_code,
+                with_to.text,
+            )
+
+
+def _facets(response) -> dict[str, dict[str, int]]:
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return {
+        key: {row["value"]: row["count"] for row in body[key]}
+        for key in ("actors", "actions", "resource_types")
+    }
+
+
+def test_audit_facets_apply_default_window_bounds_and_admin_gate(client) -> None:
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    _seed(
+        [
+            ("facets-admin", "recent-action", now, None),
+            ("facets-admin", "eight-days-ago", now - timedelta(days=8), None),
+            ("facets-admin", "hundred-days-ago", now - timedelta(days=100), None),
+        ]
+    )
+
+    default = _facets(client.get("/audits/facets"))
+    assert default["actions"] == {"recent-action": 1}
+    assert default["actors"] == {"facets-admin": 1}
+    assert default["resource_types"] == {"run": 1}
+
+    explicit = _facets(
+        client.get(
+            "/audits/facets",
+            params={
+                "from": (now - timedelta(days=30)).isoformat() + "Z",
+                "to": now.isoformat() + "Z",
+            },
+        )
+    )
+    assert explicit["actions"] == {"eight-days-ago": 1, "recent-action": 1}
+
+    wider = _facets(
+        client.get(
+            "/audits/facets",
+            params={
+                "from": (now - timedelta(days=90)).isoformat() + "Z",
+                "to": now.isoformat() + "Z",
+            },
+        )
+    )
+    assert wider["actions"] == {"eight-days-ago": 1, "recent-action": 1}
+
+    over_limit = client.get(
+        "/audits/facets",
+        params={
+            "from": "2026-01-01T00:00:00Z",
+            "to": "2026-04-01T00:00:01Z",
+        },
+    )
+    assert over_limit.status_code == 422, over_limit.text
+    assert "90" in over_limit.json()["detail"]
+    assert (
+        client.get("/audits/facets", params={"to": "2026-12-31T00:00:00Z"}).status_code
+        == 422
+    )
+    assert (
+        client.get("/audits/facets", params={"from": "2020-01-01T00:00:00Z"}).status_code
+        == 422
+    )
+
+    create_local_user(client, "facets-viewer-window")
+    headers = login(client, "facets-viewer-window")
+    assert (
+        client.get("/audits/facets", headers=headers).status_code == 403
+    )
+    assert (
+        client.get(
+            "/audits/facets", headers={"Authorization": ""}
+        ).status_code
+        == 401
+    )

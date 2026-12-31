@@ -170,21 +170,35 @@ def list_audits(
 def audit_facets(
     request: Request,
     session: Session = Depends(get_db),
+    date_from: datetime | None = Query(default=None, alias="from"),
+    date_to: datetime | None = Query(default=None, alias="to"),
 ) -> dict:
     """Distinct actors, actions and resource types with row counts.
 
     Protected with the same session gate as ``GET /audits`` plus the admin-only
     boundary: unauthenticated callers are rejected with 401 and non-admin
-    sessions with 403.
+    sessions with 403. Counts use the same bounded time window as ``GET
+    /audits``: omitting both bounds defaults to the last 7 days and explicit
+    ranges are capped at 90 days.
     """
     actor = require(request, "read_audit")
     if actor.role != "admin":
         raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        start, end = resolve_audit_range(date_from, date_to)
+    except RangeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
     def grouped(column) -> list[dict[str, object]]:
-        rows = session.execute(
-            select(column, func.count(Audit.id)).group_by(column).order_by(column.asc())
-        ).all()
+        query = (
+            select(column, func.count(Audit.id))
+            .where(Audit.created_at >= start)
+            .group_by(column)
+            .order_by(column.asc())
+        )
+        if end is not None:
+            query = query.where(Audit.created_at <= end)
+        rows = session.execute(query).all()
         return [
             {"value": str(value), "count": int(count)}
             for value, count in rows

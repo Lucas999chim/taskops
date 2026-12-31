@@ -287,7 +287,7 @@ def test_retry_settings_validation_rejects_bad_values(client):
 
 
 def test_zero_delay_keeps_immediate_retry_with_backoff_enabled(
-    client, node_env, tmp_path
+    client, node_env, tmp_path, monkeypatch
 ):
     marker = tmp_path / "zero-delay"
     definition = _definition(
@@ -309,15 +309,44 @@ def test_zero_delay_keeps_immediate_retry_with_backoff_enabled(
     dag_id = _publish(client, "w3pr2-zero-delay", definition)
     run_id = _trigger(client, dag_id)
 
-    started = time.monotonic()
-    poll_once()
-    assert time.monotonic() - started < 5
+    # Deterministic zero-delay contract: the retry policy is consulted and
+    # returns 0, no backoff sleep or reschedule is scheduled, and one
+    # poll_once() drains both attempts synchronously.
+    real_compute = compute_retry_delay_seconds
+    delay_calls: list[tuple[int, int]] = []
 
+    def spy_compute(node, failed_attempt_number):
+        value = real_compute(node, failed_attempt_number)
+        delay_calls.append((failed_attempt_number, value))
+        return value
+
+    for target in (
+        "app.services.node_executor.transitions.compute_retry_delay_seconds",
+        "app.services.execution.compute_retry_delay_seconds",
+    ):
+        monkeypatch.setattr(target, spy_compute)
+
+    waited: list[int] = []
+
+    def fail_if_backoff_waits(seconds, **kwargs):
+        waited.append(seconds)
+        raise AssertionError("zero-delay retry must not wait in-process")
+
+    monkeypatch.setattr(
+        "app.services.execution._wait_retry_delay", fail_if_backoff_waits
+    )
+
+    poll_once()
+
+    assert delay_calls == [(1, 0)]
+    assert waited == []
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success", body
     rows = _rows(body, "flaky")
     assert [row["retry_index"] for row in rows] == [0, 1]
     assert [row["status"] for row in rows] == ["failed", "success"]
+    assert all(row["status"] != "rescheduled" for row in rows)
+    assert rows[0]["reschedule_at"] is None
     log = client.get(f"/runs/{run_id}/attempts/{rows[0]['id']}/log").json()["content"]
     assert "retry 1/2 queued" in log
     assert "Waiting" not in log

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -475,9 +477,12 @@ def create_role(
     return _role_payload(row)
 
 
+RoleIdPath = Annotated[int, Path(ge=1, le=2_147_483_647)]
+
+
 @router.patch("/roles/{role_id}")
 def update_role(
-    role_id: int,
+    role_id: RoleIdPath,
     body: RoleUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -519,7 +524,7 @@ def update_role(
 
 @router.post("/roles/{role_id}/reset")
 def reset_role(
-    role_id: int, request: Request, session: Session = Depends(get_db)
+    role_id: RoleIdPath, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     actor = current_actor(request)
     require(request, "manage_roles")
@@ -554,7 +559,7 @@ def reset_role(
 
 @router.get("/roles/{role_id}/usage")
 def role_usage(
-    role_id: int, request: Request, session: Session = Depends(get_db)
+    role_id: RoleIdPath, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     """Read-only list of every task, folder, and API client bound to a role."""
     require(request, "manage_roles")
@@ -631,7 +636,7 @@ def role_usage(
 
 @router.delete("/roles/{role_id}", status_code=204)
 def delete_role(
-    role_id: int, request: Request, session: Session = Depends(get_db)
+    role_id: RoleIdPath, request: Request, session: Session = Depends(get_db)
 ) -> None:
     actor = current_actor(request)
     require(request, "manage_roles")

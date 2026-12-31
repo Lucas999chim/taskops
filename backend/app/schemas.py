@@ -579,7 +579,7 @@ class TokenExchange(BaseModel):
 class ServiceAccountCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     dag_ids: list[int] = Field(default_factory=list)
-    role_id: int | None = Field(default=None, ge=1)
+    role_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
     @field_validator("name")
     @classmethod
@@ -594,7 +594,7 @@ class ServiceAccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     enabled: bool | None = None
     dag_ids: list[int] | None = None
-    role_id: int | None = Field(default=None, ge=1)
+    role_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
     @field_validator("name")
     @classmethod
@@ -736,7 +736,7 @@ class AclEntry(BaseModel):
 
     subject_type: Literal["user", "team"]
     subject_id: str = Field(min_length=1, max_length=255)
-    role_id: int = Field(ge=1)
+    role_id: int = Field(ge=1, le=2_147_483_647)
     effect: Literal["allow", "deny"] = "allow"
 
 
