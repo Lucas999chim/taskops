@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
     require,
 )
@@ -197,7 +198,7 @@ def create_folder(
 
 @router.patch("/folders/{folder_id}")
 def update_folder(
-    folder_id: int,
+    folder_id: Int4Id,
     body: FolderUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -226,7 +227,7 @@ def update_folder(
 
 @router.delete("/folders/{folder_id}", status_code=204)
 def delete_folder(
-    folder_id: int, request: Request, session: Session = Depends(get_db)
+    folder_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> None:
     actor = current_actor(request)
     require(request, "manage_roles")
@@ -257,7 +258,7 @@ def delete_folder(
 
 @router.get("/folders/{folder_id}/acls")
 def get_folder_acls(
-    folder_id: int, request: Request, session: Session = Depends(get_db)
+    folder_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     require(request, "manage_roles")
     if session.get(TaskFolder, folder_id) is None:
@@ -268,7 +269,7 @@ def get_folder_acls(
 
 @router.put("/folders/{folder_id}/acls")
 def put_folder_acls(
-    folder_id: int,
+    folder_id: Int4Id,
     body: AclWrite,
     request: Request,
     session: Session = Depends(get_db),
@@ -292,7 +293,7 @@ def put_folder_acls(
 
 @router.get("/dags/{dag_id}/acls")
 def get_task_acls(
-    dag_id: int, request: Request, session: Session = Depends(get_db)
+    dag_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     actor = current_actor(request)
     require_task_perm(session, actor, dag_id, "task.manage_access")
@@ -302,7 +303,7 @@ def get_task_acls(
 
 @router.put("/dags/{dag_id}/acls")
 def put_task_acls(
-    dag_id: int,
+    dag_id: Int4Id,
     body: AclWrite,
     request: Request,
     session: Session = Depends(get_db),

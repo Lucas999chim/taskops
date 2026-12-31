@@ -315,3 +315,136 @@ def test_api_startup_runs_one_sweep(tmp_path, monkeypatch, pg_schema_engine):
         reset_engine()
         get_settings.cache_clear()
         _key_material.cache_clear()
+
+
+def _create_service_account(client, name: str) -> tuple[int, int]:
+    created = client.post("/service-accounts", json={"name": name, "dag_ids": []})
+    assert created.status_code == 201, created.text
+    body = created.json()
+    return body["id"], body["secrets"][0]["id"]
+
+
+def test_purge_removes_only_expired_service_tokens_and_stale_login_failures(client):
+    from app.models.login_failure import LoginFailure
+    from app.models.service_account import ServiceToken
+    from app.services.login_limits import login_failure_window
+
+    now = utcnow()
+    account_id, secret_id = _create_service_account(client, "retention-bot")
+    window = login_failure_window()
+    with get_session_factory()() as session:
+        expired_token = ServiceToken(
+            service_account_id=account_id,
+            secret_id=secret_id,
+            token_hash=secrets.token_hex(32),
+            expires_at=now - timedelta(seconds=1),
+            created_at=now - timedelta(hours=2),
+        )
+        active_token = ServiceToken(
+            service_account_id=account_id,
+            secret_id=secret_id,
+            token_hash=secrets.token_hex(32),
+            expires_at=now + timedelta(hours=1),
+            created_at=now,
+        )
+        boundary_token = ServiceToken(
+            service_account_id=account_id,
+            secret_id=secret_id,
+            token_hash=secrets.token_hex(32),
+            expires_at=now,
+            created_at=now - timedelta(hours=1),
+        )
+        stale_failure = LoginFailure(
+            scope="username",
+            key="stale-user",
+            window_start=now - window - timedelta(seconds=1),
+            count=5,
+        )
+        active_failure = LoginFailure(
+            scope="ip",
+            key="192.0.2.10",
+            window_start=now - window + timedelta(seconds=1),
+            count=5,
+        )
+        boundary_failure = LoginFailure(
+            scope="username",
+            key="boundary-user",
+            window_start=now - window,
+            count=3,
+        )
+        session.add_all(
+            [
+                expired_token,
+                active_token,
+                boundary_token,
+                stale_failure,
+                active_failure,
+                boundary_failure,
+            ]
+        )
+        session.commit()
+        expired_id = expired_token.id
+        active_id = active_token.id
+        boundary_id = boundary_token.id
+
+    reset_purge_throttle()
+    try:
+        deleted = maybe_purge_expired_sessions(now=now)
+    finally:
+        reset_purge_throttle()
+    assert deleted == 2
+
+    with get_session_factory()() as session:
+        token_ids = set(session.scalars(select(ServiceToken.id)).all())
+        assert expired_id not in token_ids
+        assert active_id in token_ids
+        assert boundary_id in token_ids
+        failures = {
+            (row.scope, row.key)
+            for row in session.scalars(select(LoginFailure)).all()
+        }
+        assert ("username", "stale-user") not in failures
+        assert ("ip", "192.0.2.10") in failures
+        assert ("username", "boundary-user") in failures
+
+    # A second sweep keeps the active rows and deletes nothing else.
+    assert purge_expired_sessions(now=now) == 0
+    with get_session_factory()() as session:
+        assert set(session.scalars(select(ServiceToken.id)).all()) == {
+            active_id,
+            boundary_id,
+        }
+
+
+def test_login_failure_retention_uses_the_live_lockout_window(client, monkeypatch):
+    from app.models.login_failure import LoginFailure
+
+    monkeypatch.setenv("LOGIN_FAILURE_WINDOW_MINUTES", "5")
+    get_settings.cache_clear()
+    now = utcnow()
+    with get_session_factory()() as session:
+        session.add_all(
+            [
+                LoginFailure(
+                    scope="username",
+                    key="outside-five-minute-window",
+                    window_start=now - timedelta(minutes=10),
+                    count=5,
+                ),
+                LoginFailure(
+                    scope="ip",
+                    key="inside-five-minute-window",
+                    window_start=now - timedelta(minutes=4),
+                    count=5,
+                ),
+            ]
+        )
+        session.commit()
+
+    try:
+        assert purge_expired_sessions(now=now) == 1
+        with get_session_factory()() as session:
+            keys = set(session.scalars(select(LoginFailure.key)).all())
+        assert keys == {"inside-five-minute-window"}
+    finally:
+        get_settings.cache_clear()

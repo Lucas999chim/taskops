@@ -9,6 +9,7 @@ from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     require,
 )
 from app.api.multi_query import split_multi
@@ -214,7 +215,7 @@ def audit_facets(
 
 @router.delete("/audits/{audit_id}", status_code=204)
 def delete_audit(
-    audit_id: int,
+    audit_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
@@ -239,7 +240,10 @@ def purge_audits(
     session: Session = Depends(get_db),
 ) -> dict:
     actor = require(request, "purge_audit")
-    deleted = delete_audit_rows(session, before=body.before)
+    try:
+        deleted = delete_audit_rows(session, before=body.before)
+    except RangeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     if deleted:
         append_audit(
             session,

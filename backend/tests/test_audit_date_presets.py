@@ -261,3 +261,23 @@ def test_audit_facets_apply_default_window_bounds_and_admin_gate(client) -> None
         ).status_code
         == 401
     )
+
+
+def test_extreme_offset_timestamps_return_422_on_audit_purge(client) -> None:
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    _seed([("local-admin", "kept-on-bad-purge", now, None)])
+
+    for extreme in (
+        "9999-12-31T23:59:59-14:00",
+        "0001-01-01T00:00:00+14:00",
+    ):
+        response = client.post("/audits/purge", json={"before": extreme})
+        assert response.status_code == 422, (
+            extreme,
+            response.status_code,
+            response.text,
+        )
+
+    actions = [row["action"] for row in client.get("/audits").json()["items"]]
+    assert "kept-on-bad-purge" in actions
+    assert "audit_purged" not in actions

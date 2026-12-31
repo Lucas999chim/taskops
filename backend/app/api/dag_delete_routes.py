@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
 )
 from app.database import get_db
@@ -22,7 +23,7 @@ router = APIRouter()
 
 
 @router.delete("/dags/{dag_id}", status_code=204)
-def delete_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -> None:
+def delete_dag(dag_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> None:
     """Delete an empty task. A task with runs is kept for history."""
     actor = current_actor(request)
     dag, _permissions = require_task_perm(session, actor, dag_id, "task.delete")

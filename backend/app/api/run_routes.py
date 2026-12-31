@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.multi_query import parse_int_list, split_multi
 from app.api.deps import (
+    Int4Id,
     current_actor,
     forbid_run_read,
     require,
@@ -411,7 +412,7 @@ def batch_clear_node_runs(
 
 
 @router.get("/runs/{run_id}", summary="Read one run")
-def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def get_run(run_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     """Run detail. A service account can read only a run it started."""
     actor = _run_reader(request)
     run = session.get(Run, run_id)
@@ -453,7 +454,7 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     summary="List output files produced by one run",
 )
 def list_run_artifacts_route(
-    run_id: int,
+    run_id: Int4Id,
     request: Request,
     node_id: str | None = Query(default=None, min_length=1, max_length=256),
     session: Session = Depends(get_db),
@@ -490,7 +491,7 @@ def list_run_artifacts_route(
     summary="Download one run artifact as an attachment",
 )
 def download_run_artifact(
-    run_id: int,
+    run_id: Int4Id,
     artifact_path: str,
     request: Request,
     session: Session = Depends(get_db),
@@ -529,7 +530,7 @@ def download_run_artifact(
     summary="Read every node segment and log for one run",
 )
 def get_run_logs(
-    run_id: int,
+    run_id: Int4Id,
     request: Request,
     view: str | None = None,
     session: Session = Depends(get_db),
@@ -574,7 +575,7 @@ def get_run_logs(
 
 
 @router.get("/runs/{run_id}/xcom")
-def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def get_run_xcom(run_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     """Each attempt's XCom as stored in ``attempt_xcom``.
 
     Requires ``task.view_xcom`` on the run's task. The attempt log is not parsed
@@ -604,7 +605,7 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
 
 
 @router.post("/runs/{run_id}/cancel", summary="Cancel one run")
-def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+def cancel_run(run_id: Int4Id, request: Request, session: Session = Depends(get_db)) -> dict:
     """Cancel a queued or running run.
 
     The status becomes ``cancelled`` in this request. In-flight work is stopped
@@ -636,7 +637,7 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
 
 
 @router.post("/runs/{run_id}/clear")
-def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: Session = Depends(get_db)) -> dict:
+def clear_run_route(run_id: Int4Id, body: ClearCreate, request: Request, session: Session = Depends(get_db)) -> dict:
     actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
@@ -681,7 +682,7 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
 
 @router.post("/runs/{run_id}/complete")
 def complete_run(
-    run_id: int,
+    run_id: Int4Id,
     body: CompleteCreate,
     request: Request,
     session: Session = Depends(get_db),
@@ -695,7 +696,7 @@ def complete_run(
     summary="Mark the run succeeded while preserving node states",
 )
 def mark_run_success_route(
-    run_id: int,
+    run_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -735,7 +736,7 @@ def mark_run_success_route(
     summary="Mark one node succeeded without dispatching downstream",
 )
 def mark_success(
-    run_id: int,
+    run_id: Int4Id,
     node_id: str,
     request: Request,
     session: Session = Depends(get_db),
@@ -796,8 +797,8 @@ def _resolve_log_view(requested: str | None, can_tech: bool) -> str:
     summary="Read or download an attempt log",
 )
 def read_attempt_log(
-    run_id: int,
-    attempt_id: int,
+    run_id: Int4Id,
+    attempt_id: Int4Id,
     request: Request,
     offset: int = 0,
     download: bool = False,

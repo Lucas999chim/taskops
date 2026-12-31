@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, File, HTTPException, Path, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
     require,
 )
@@ -182,7 +181,7 @@ def create_team(
 
 @router.patch("/teams/{team_id}")
 def update_team(
-    team_id: int,
+    team_id: Int4Id,
     body: TeamUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -211,7 +210,7 @@ def update_team(
 
 @router.delete("/teams/{team_id}", status_code=204)
 def delete_team(
-    team_id: int, request: Request, session: Session = Depends(get_db)
+    team_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> None:
     actor = current_actor(request)
     require(request, "manage_roles")
@@ -277,7 +276,7 @@ def delete_team(
 
 @router.post("/teams/{team_id}/members", status_code=201)
 def add_team_member(
-    team_id: int,
+    team_id: Int4Id,
     body: TeamMemberCreate,
     request: Request,
     session: Session = Depends(get_db),
@@ -317,8 +316,8 @@ def add_team_member(
 
 @router.patch("/teams/{team_id}/members/{member_id}")
 def update_team_member(
-    team_id: int,
-    member_id: int,
+    team_id: Int4Id,
+    member_id: Int4Id,
     body: TeamMemberUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -348,8 +347,8 @@ def update_team_member(
 
 @router.delete("/teams/{team_id}/members/{member_id}", status_code=204)
 def remove_team_member(
-    team_id: int,
-    member_id: int,
+    team_id: Int4Id,
+    member_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
@@ -477,12 +476,9 @@ def create_role(
     return _role_payload(row)
 
 
-RoleIdPath = Annotated[int, Path(ge=1, le=2_147_483_647)]
-
-
 @router.patch("/roles/{role_id}")
 def update_role(
-    role_id: RoleIdPath,
+    role_id: Int4Id,
     body: RoleUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -524,7 +520,7 @@ def update_role(
 
 @router.post("/roles/{role_id}/reset")
 def reset_role(
-    role_id: RoleIdPath, request: Request, session: Session = Depends(get_db)
+    role_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     actor = current_actor(request)
     require(request, "manage_roles")
@@ -559,7 +555,7 @@ def reset_role(
 
 @router.get("/roles/{role_id}/usage")
 def role_usage(
-    role_id: RoleIdPath, request: Request, session: Session = Depends(get_db)
+    role_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     """Read-only list of every task, folder, and API client bound to a role."""
     require(request, "manage_roles")
@@ -636,7 +632,7 @@ def role_usage(
 
 @router.delete("/roles/{role_id}", status_code=204)
 def delete_role(
-    role_id: RoleIdPath, request: Request, session: Session = Depends(get_db)
+    role_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> None:
     actor = current_actor(request)
     require(request, "manage_roles")

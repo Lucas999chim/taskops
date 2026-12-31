@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
 )
 from app.api.route_helpers import (
@@ -59,7 +60,7 @@ router = APIRouter()
     summary="Read the input schema for one task version",
 )
 def get_input_schema(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     dag_version_id: int | None = None,
     node_id: str | None = None,
@@ -121,7 +122,7 @@ def get_input_schema(
 
 
 @router.post("/dags/{dag_id}/debug", status_code=201)
-def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = None) -> dict:
+def debug_dag_route(dag_id: Int4Id, request: Request, body: DebugCreate | None = None) -> dict:
     actor = current_actor(request)
     permissions = require_task_perm_new_session(dag_id, actor, "task.edit")
     payload = body or DebugCreate()
@@ -141,7 +142,7 @@ def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = No
 
 
 @router.post("/dags/{dag_id}/dry-run", status_code=201)
-def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = None) -> dict:
+def dry_run_route(dag_id: Int4Id, request: Request, body: DryRunCreate | None = None) -> dict:
     actor = current_actor(request)
     permissions = require_task_perm_new_session(dag_id, actor, "task.edit")
     payload = body or DryRunCreate()
@@ -161,7 +162,7 @@ def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = Non
 
 
 @router.post("/dags/{dag_id}/try-run", status_code=201)
-def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
+def try_run_route(dag_id: Int4Id, body: TryRunCreate, request: Request) -> dict:
     actor = current_actor(request)
     permissions = require_task_perm_new_session(dag_id, actor, "task.edit")
     try:
@@ -186,7 +187,7 @@ def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
     summary="Trigger a published task version",
 )
 def trigger_dag_route(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     body: TriggerCreate | None = None,
     session: Session = Depends(get_db),

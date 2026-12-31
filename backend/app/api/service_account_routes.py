@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import require, require_session
+from app.api.deps import Int4Id, require, require_session
 from app.database import get_db
 from app.schemas import ServiceAccountCreate, ServiceAccountUpdate
 from app.services.audit_log import (
@@ -69,7 +69,7 @@ def list_accounts(request: Request, session: Session = Depends(get_db)) -> list[
 
 @router.get("/service-accounts/{account_id}")
 def read_account(
-    account_id: int,
+    account_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -79,7 +79,7 @@ def read_account(
 
 @router.patch("/service-accounts/{account_id}")
 def patch_account(
-    account_id: int,
+    account_id: Int4Id,
     body: ServiceAccountUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -118,7 +118,7 @@ def patch_account(
 
 @router.post("/service-accounts/{account_id}/secrets", status_code=201)
 def create_secret(
-    account_id: int,
+    account_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -139,8 +139,8 @@ def create_secret(
 
 @router.post("/service-accounts/{account_id}/secrets/{secret_id}/revoke")
 def revoke_account_secret(
-    account_id: int,
-    secret_id: int,
+    account_id: Int4Id,
+    secret_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -160,7 +160,7 @@ def revoke_account_secret(
 
 @router.delete("/service-accounts/{account_id}", status_code=204)
 def remove_account(
-    account_id: int,
+    account_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> Response:

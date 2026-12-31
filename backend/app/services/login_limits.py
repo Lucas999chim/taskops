@@ -28,12 +28,14 @@ from app.services.lifecycle import utcnow
 _MAX_KEY_LENGTH = 255
 
 
+def login_failure_window() -> timedelta:
+    """The lockout window shared by rate limiting and retention cleanup."""
+    return timedelta(minutes=get_settings().login_failure_window_minutes)
+
+
 def _limits() -> tuple[int, timedelta]:
     settings = get_settings()
-    return (
-        settings.login_failure_limit,
-        timedelta(minutes=settings.login_failure_window_minutes),
-    )
+    return settings.login_failure_limit, login_failure_window()
 
 
 def client_ip(request: Request | None) -> str:

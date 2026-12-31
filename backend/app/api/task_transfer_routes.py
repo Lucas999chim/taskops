@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_actor
+from app.api.deps import Int4Id, current_actor
 from app.database import get_db
 from app.models.access import TaskFolder
 from app.models.dag import Dag
@@ -79,7 +79,7 @@ def _require_target_folder(session: Session, actor, folder_id: int | None) -> No
 
 @router.get("/dags/{dag_id}/export")
 def export_dag(
-    dag_id: int,
+    dag_id: Int4Id,
     request: Request,
     response: Response,
     session: Session = Depends(get_db),
@@ -229,7 +229,7 @@ def import_dag(
 
 @router.post("/dags/{dag_id}/clone", status_code=201)
 def clone_dag(
-    dag_id: int,
+    dag_id: Int4Id,
     body: TaskCloneRequest,
     request: Request,
     session: Session = Depends(get_db),

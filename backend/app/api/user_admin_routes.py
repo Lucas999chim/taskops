@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
     require,
 )
@@ -337,7 +338,7 @@ def create_local_user(
 
 @router.patch("/local-users/{user_id}")
 def update_local_user(
-    user_id: int,
+    user_id: Int4Id,
     body: LocalUserUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -391,7 +392,7 @@ def update_local_user(
 
 @router.delete("/local-users/{user_id}", status_code=204)
 def delete_local_user(
-    user_id: int, request: Request, session: Session = Depends(get_db)
+    user_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> None:
     actor = current_actor(request)
     require(request, "manage_roles")

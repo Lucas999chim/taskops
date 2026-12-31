@@ -8,12 +8,13 @@ the flag before the transaction ends.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.models.audit import Audit
+from app.services.run_range import naive_utc
 
 _GUARD_ON = "UPDATE audit_purge_guard SET flag = 1 WHERE id = 1"
 _GUARD_OFF = "UPDATE audit_purge_guard SET flag = 0 WHERE id = 1"
@@ -40,6 +41,9 @@ def delete_audit_rows(
         batch_size = PURGE_BATCH_SIZE
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
+    # Convert before opening the trigger-guard transaction: an out-of-range
+    # offset raises RangeError here without touching the database.
+    cutoff = naive_utc(before) if before is not None else None
     session.execute(text(_GUARD_ON))
     total = 0
     try:
@@ -47,7 +51,6 @@ def delete_audit_rows(
             result = session.execute(delete(Audit).where(Audit.id == audit_id))
             count = result.rowcount
             return count if count is not None and count > 0 else 0
-        cutoff = _naive_utc(before) if before is not None else None
         assert cutoff is not None
         while True:
             ids = session.scalars(
@@ -66,8 +69,3 @@ def delete_audit_rows(
     finally:
         session.execute(text(_GUARD_OFF))
 
-
-def _naive_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value
-    return value.astimezone(timezone.utc).replace(tzinfo=None)

@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    Int4Id,
     current_actor,
     require,
 )
@@ -319,7 +320,7 @@ def list_data_sources(request: Request, session: Session = Depends(get_db)) -> l
 
 @router.patch("/data-sources/{source_id}")
 def update_data_source(
-    source_id: int,
+    source_id: Int4Id,
     body: DataSourceUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -366,7 +367,7 @@ def update_data_source(
 
 @router.patch("/hosts/{host_id}")
 def update_host(
-    host_id: int,
+    host_id: Int4Id,
     body: HostUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -441,7 +442,7 @@ def test_data_source_draft(
 
 @router.post("/data-sources/{source_id}/test")
 def test_data_source(
-    source_id: int,
+    source_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -491,7 +492,7 @@ def test_host_draft(
 
 @router.post("/hosts/{host_id}/test")
 def test_host(
-    host_id: int,
+    host_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -505,7 +506,7 @@ def test_host(
 
 @router.delete("/data-sources/{source_id}", status_code=204)
 def delete_data_source(
-    source_id: int,
+    source_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
@@ -563,7 +564,7 @@ def list_http_connections(request: Request, session: Session = Depends(get_db)) 
 
 @router.patch("/http-connections/{connection_id}")
 def update_http_connection(
-    connection_id: int,
+    connection_id: Int4Id,
     body: HttpConnectionUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -628,7 +629,7 @@ def test_http_connection_draft(
 
 @router.post("/http-connections/{connection_id}/test")
 def test_http_connection(
-    connection_id: int,
+    connection_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -644,7 +645,7 @@ def test_http_connection(
 
 @router.delete("/http-connections/{connection_id}", status_code=204)
 def delete_http_connection(
-    connection_id: int,
+    connection_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
@@ -668,7 +669,7 @@ def delete_http_connection(
 
 @router.delete("/hosts/{host_id}", status_code=204)
 def delete_host(
-    host_id: int,
+    host_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
@@ -729,7 +730,7 @@ def list_smtp_connections(request: Request, session: Session = Depends(get_db)) 
 
 @router.patch("/smtp-connections/{connection_id}")
 def update_smtp_connection(
-    connection_id: int,
+    connection_id: Int4Id,
     body: SmtpConnectionUpdate,
     request: Request,
     session: Session = Depends(get_db),
@@ -809,7 +810,7 @@ def test_smtp_connection_draft(
 
 @router.post("/smtp-connections/{connection_id}/test")
 def test_smtp_connection(
-    connection_id: int,
+    connection_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
@@ -825,7 +826,7 @@ def test_smtp_connection(
 
 @router.delete("/smtp-connections/{connection_id}", status_code=204)
 def delete_smtp_connection(
-    connection_id: int,
+    connection_id: Int4Id,
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
