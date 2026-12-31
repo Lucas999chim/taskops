@@ -29,7 +29,10 @@ class RangeError(ValueError):
 def naive_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
+    try:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError:
+        raise RangeError("time range is out of bounds") from None
 
 
 def validate_started_range(

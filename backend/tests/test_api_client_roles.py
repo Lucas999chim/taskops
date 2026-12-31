@@ -421,3 +421,60 @@ def test_role_usage_endpoint_guards_admin_role_and_missing_ids(client) -> None:
     # Unauthenticated callers are rejected before any work happens.
     anonymous = client.get(f"/roles/{role['id']}/usage", headers={"Authorization": ""})
     assert anonymous.status_code in {401, 403}
+
+
+def test_role_id_int4_boundaries_are_rejected_without_server_errors(client) -> None:
+    max_int4 = 2_147_483_647
+    over_int4 = 2_147_483_648
+    huge = 9_999_999_999_999_999_999
+    account = _create_account(client, "bounds-client", [])
+
+    # Service account create/update schema fields refuse out-of-range role ids.
+    for bad in (0, -1, over_int4, huge):
+        created = client.post(
+            "/service-accounts",
+            json={"name": f"bad-role-{bad}", "dag_ids": [], "role_id": bad},
+        )
+        assert created.status_code == 422, (bad, created.status_code, created.text)
+        patched = client.patch(
+            f"/service-accounts/{account['id']}", json={"role_id": bad}
+        )
+        assert patched.status_code == 422, (bad, patched.status_code, patched.text)
+
+    # The largest valid INT4 is a legal id, so it reaches the lookup and is 404.
+    missing_create = client.post(
+        "/service-accounts",
+        json={"name": "max-int4-role", "dag_ids": [], "role_id": max_int4},
+    )
+    assert missing_create.status_code == 404, missing_create.text
+    missing_patch = client.patch(
+        f"/service-accounts/{account['id']}", json={"role_id": max_int4}
+    )
+    assert missing_patch.status_code == 404, missing_patch.text
+
+    # Role routes reject ids beyond PostgreSQL INT4 before querying the row.
+    routes = [
+        ("patch", "/roles/{role_id}", {"json": {}}),
+        ("delete", "/roles/{role_id}", {}),
+        ("post", "/roles/{role_id}/reset", {}),
+        ("get", "/roles/{role_id}/usage", {}),
+    ]
+    for method, path, kwargs in routes:
+        for bad in (0, -1, over_int4, huge):
+            response = getattr(client, method)(
+                path.format(role_id=bad), **kwargs
+            )
+            assert response.status_code == 422, (
+                method,
+                path,
+                bad,
+                response.status_code,
+                response.text,
+            )
+        missing = getattr(client, method)(path.format(role_id=max_int4), **kwargs)
+        assert missing.status_code == 404, (
+            method,
+            path,
+            missing.status_code,
+            missing.text,
+        )

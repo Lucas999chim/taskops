@@ -78,7 +78,9 @@ from app.services.xcom import placeholder_spans
 _BOOTSTRAP = """\
 def _taskops_report_skip(fd, message):
     import os
-    text = str(message or "").strip()
+    if message is None:
+        message = ""
+    text = (message if isinstance(message, str) else str(message)).strip()
     if text:
         text = text.splitlines()[0].strip()
     if not text:
@@ -114,7 +116,7 @@ def _taskops_main():
     try:
         exec(code, {"__name__": "__main__"})
     except TaskSkipException as skip:
-        _taskops_report_skip(flag, skip)
+        _taskops_report_skip(flag, skip.args[0] if skip.args else None)
     return 0
 
 

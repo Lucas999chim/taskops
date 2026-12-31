@@ -259,6 +259,55 @@ def test_python_skip_default_message_and_file_mode(
     assert len([row for row in body["attempts"] if row["node_id"] == "skip"]) == 1
 
 
+@pytest.mark.parametrize("mode", ["inline", "file"])
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [
+        ("None", "skipped by operator"),
+        ('""', "skipped by operator"),
+        ('"   "', "skipped by operator"),
+        ("0", "0"),
+        ('"custom reason"', "custom reason"),
+    ],
+)
+def test_python_skip_message_normalization_runs_end_to_end(
+    client, script_root, monkeypatch, mode, argument, expected
+):
+    _engine(monkeypatch, node_mode=False)
+    source = f"from taskops import TaskSkipException\nraise TaskSkipException({argument})\n"
+    script = script_root / "skip_message.py"
+    script.write_text(source, encoding="utf-8")
+    config = (
+        {"mode": "file", "script": "skip_message.py"}
+        if mode == "file"
+        else {"code": source}
+    )
+    dag_id = _publish(
+        client,
+        f"skip-message-{mode}-{abs(hash((argument, expected)))}",
+        {"nodes": [_node("skip", "python", config)], "edges": []},
+    )
+    run_id = _trigger(client, dag_id)
+    body = _settle(client, run_id, node_mode=False)
+    assert body["status"] == "success", body
+    skip = _attempt(body, "skip")
+    assert skip["status"] == "skipped"
+    messages = _messages(client, run_id, skip["id"])
+    assert f"skipped: {expected}" in messages
+    assert "skipped: None" not in "\n".join(messages)
+    assert len([row for row in body["attempts"] if row["node_id"] == "skip"]) == 1
+
+
+def test_normalize_skip_message_handles_blank_and_non_string_values() -> None:
+    from app.services.operators.python_skip import normalize_skip_message
+
+    assert normalize_skip_message(None) == "skipped by operator"
+    assert normalize_skip_message("") == "skipped by operator"
+    assert normalize_skip_message("   \n\t") == "skipped by operator"
+    assert normalize_skip_message(0) == "0"
+    assert normalize_skip_message("  custom reason  ") == "custom reason"
+
+
 @pytest.mark.parametrize("node_mode", [False, True])
 @pytest.mark.parametrize("mode", ["inline", "file"])
 def test_python_branch_skip_exception(
