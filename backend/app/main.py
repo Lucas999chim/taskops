@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.auth_routes import router as auth_router
 from app.api.integration_docs import mount_integration_docs
@@ -36,6 +37,32 @@ _SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
 }
+
+
+class _SecurityHeadersMiddleware:
+    """Add baseline security headers to every HTTP response, including 500s."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_security_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                present = {name.lower() for name, _value in headers}
+                for name, value in _SECURITY_HEADERS.items():
+                    encoded_name = name.lower().encode("latin-1")
+                    if encoded_name not in present:
+                        headers.append((encoded_name, value.encode("latin-1")))
+                        present.add(encoded_name)
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_security_headers)
 
 
 @asynccontextmanager
@@ -95,9 +122,6 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def add_authenticated_user_header(request: Request, call_next):
         response = await call_next(request)
-        for name, value in _SECURITY_HEADERS.items():
-            # Keep headers set intentionally by a route (e.g. brand icon).
-            response.headers.setdefault(name, value)
         actor = getattr(request.state, "actor", None)
         username = getattr(actor, "username", None)
         if isinstance(username, str) and username:
@@ -122,6 +146,16 @@ def create_app() -> FastAPI:
     app.include_router(system_router)
     app.include_router(router)
     mount_integration_docs(app)
+
+    # Starlette wraps user middleware inside ServerErrorMiddleware, so HTTP
+    # middleware never sees responses synthesized for unhandled 500s. Wrap the
+    # assembled stack from the outside while keeping `app` a FastAPI instance.
+    build_middleware_stack = app.build_middleware_stack
+
+    def build_security_wrapped_stack():
+        return _SecurityHeadersMiddleware(build_middleware_stack())
+
+    app.build_middleware_stack = build_security_wrapped_stack  # type: ignore[method-assign]
     return app
 
 
