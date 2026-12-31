@@ -17,6 +17,7 @@ test("admin tabs share one header baseline, one layout layer, and viewport-safe 
   test.setTimeout(120_000);
   await signIn(page);
   await page.goto("/admin?tab=users");
+  await expect(page.getByRole("heading", { level: 1, name: "Admin", exact: true })).toBeVisible();
 
   const tabs = [
     { tab: "Users", heading: "Users directory", action: "+ Add user" },
@@ -38,11 +39,56 @@ test("admin tabs share one header baseline, one layout layer, and viewport-safe 
     await page.getByRole("tab", { name: tab, exact: true }).click();
     const header = page.locator('[data-admin-tab-header]:visible');
     await expect(header).toHaveCount(1);
-    await expect(header.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(
+      header.getByRole("heading", { level: 2, name: heading, exact: true }),
+    ).toBeVisible();
     await expect(page.locator("[data-admin-tab-layout]:visible")).toHaveCount(1);
     await expect(
       page.locator("[data-admin-tab-layout]:visible [data-admin-tab-layout]"),
     ).toHaveCount(0);
+
+    // Semantic hierarchy never skips a level: h1 page title -> h2 tab title -> h3 sub-blocks.
+    const visibleLevels = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("h1,h2,h3,h4,h5,h6"))
+        .filter((node) => node.getClientRects().length > 0)
+        .map((node) => Number(node.tagName.slice(1))),
+    );
+    expect(visibleLevels[0], `${tab}: first visible heading is h1`).toBe(1);
+    expect(visibleLevels, `${tab}: no headings deeper than h3`).not.toContain(4);
+    expect(visibleLevels, `${tab}: no headings deeper than h3`).not.toContain(5);
+    expect(visibleLevels, `${tab}: no headings deeper than h3`).not.toContain(6);
+    for (let index = 1; index < visibleLevels.length; index += 1) {
+      expect(
+        visibleLevels[index],
+        `${tab}: heading level ${visibleLevels[index]} skips after ${visibleLevels[index - 1]}`,
+      ).toBeLessThanOrEqual(visibleLevels[index - 1] + 1);
+    }
+    if (tab === "Appearance") {
+      await expect(
+        page.getByRole("heading", { level: 3, name: "Logo & Favicon", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { level: 3, name: "Workspace Identity", exact: true }),
+      ).toBeVisible();
+    }
+    if (tab === "Audit Log") {
+      await expect(
+        page.getByRole("heading", { level: 3, name: "Danger zone: purge history", exact: true }),
+      ).toBeVisible();
+    }
+    if (tab === "Folders") {
+      await expect(
+        page.getByRole("heading", { level: 3, name: "Built-in examples", exact: true }),
+      ).toBeVisible();
+    }
+    if (tab === "Plugins") {
+      await expect(page.getByRole("heading", { level: 3, name: /^Loaded plugins/ })).toBeVisible();
+    }
+    if (tab === "System Health") {
+      await expect(
+        page.getByRole("heading", { level: 3, name: "API health", exact: true }),
+      ).toBeVisible();
+    }
 
     const box = await header.boundingBox();
     expect(box).not.toBeNull();
@@ -59,7 +105,9 @@ test("admin tabs share one header baseline, one layout layer, and viewport-safe 
         header.getByRole("link", { name: action, exact: true }),
       );
       await expect(button).toBeVisible();
-      const titleBox = await header.getByRole("heading", { name: heading, exact: true }).boundingBox();
+      const titleBox = await header
+        .getByRole("heading", { level: 2, name: heading, exact: true })
+        .boundingBox();
       const actionBox = await button.boundingBox();
       expect(titleBox).not.toBeNull();
       expect(actionBox).not.toBeNull();
@@ -74,7 +122,9 @@ test("admin tabs share one header baseline, one layout layer, and viewport-safe 
   const header = page.locator('[data-admin-tab-header]:visible');
   const action = header.getByRole("button", { name: "+ Create role", exact: true });
   await expect(action).toBeVisible();
-  const titleBox = await header.getByRole("heading", { name: "System and custom roles" }).boundingBox();
+  const titleBox = await header
+    .getByRole("heading", { level: 2, name: "System and custom roles" })
+    .boundingBox();
   const actionBox = await action.boundingBox();
   expect(titleBox).not.toBeNull();
   expect(actionBox).not.toBeNull();
@@ -220,6 +270,81 @@ test("add user modal switches modes, clears errors, resets on reopen, and handle
   }
 });
 
+test("roles description shows full copy in a portal tooltip on hover and keyboard focus", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const fullCopy =
+    "Four built-in system roles (Viewer, Runner, Operator, and Editor) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted.";
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/admin?tab=roles");
+    const description = page.locator('[data-admin-tab-description="true"]');
+    await expect(description).toBeVisible();
+    await expect(description).toHaveAttribute("data-truncated", "true");
+    await expect(description).toHaveText(fullCopy);
+    const truncation = await description.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const probe = document.createElement("span");
+      probe.style.position = "absolute";
+      probe.style.visibility = "hidden";
+      probe.style.whiteSpace = "nowrap";
+      probe.style.fontFamily = style.fontFamily;
+      probe.style.fontSize = style.fontSize;
+      probe.style.fontWeight = style.fontWeight;
+      probe.style.letterSpacing = style.letterSpacing;
+      probe.textContent = element.textContent;
+      document.body.appendChild(probe);
+      const fullWidth = probe.getBoundingClientRect().width;
+      probe.remove();
+      return {
+        whiteSpace: style.whiteSpace,
+        textOverflow: style.textOverflow,
+        overflow: style.overflow,
+        clientWidth: element.clientWidth,
+        fullWidth,
+      };
+    });
+    expect(truncation.whiteSpace, `roles description stays on one line at ${width}px`).toBe("nowrap");
+    expect(truncation.textOverflow).toBe("ellipsis");
+    expect(truncation.overflow).toBe("hidden");
+    expect(
+      truncation.fullWidth,
+      `roles description content is wider than the clamped row at ${width}px`,
+    ).toBeGreaterThan(truncation.clientWidth + 1);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow, `no horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
+
+    const tooltip = page.locator('[role="tooltip"]').filter({ hasText: "custom roles can be deleted." });
+
+    // Hover opens a body-level portal tooltip that the admin card cannot clip.
+    await description.hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText(fullCopy);
+    const portal = await tooltip.evaluate((element) => ({
+      insideLayout: Boolean(element.closest("[data-admin-tab-layout]")),
+      insideTable: Boolean(element.closest("table")),
+    }));
+    expect(portal.insideLayout).toBe(false);
+    expect(portal.insideTable).toBe(false);
+    const tooltipBox = await tooltip.boundingBox();
+    expect(tooltipBox).not.toBeNull();
+    expect(tooltipBox!.x).toBeGreaterThanOrEqual(0);
+    expect(tooltipBox!.x + tooltipBox!.width).toBeLessThanOrEqual(width + 1);
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+
+    // Keyboard focus exposes the same full description without a pointer.
+    await description.focus();
+    await expect(tooltip).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+  }
+});
+
 test("tasks explorer uses clean SaaS sizing, soft-blue active pills, truncation, and collapse", async ({
   page,
 }) => {
@@ -240,6 +365,13 @@ test("tasks explorer uses clean SaaS sizing, soft-blue active pills, truncation,
     await page.goto("/tasks");
     const explorer = page.locator('aside[aria-label="Task explorer"]');
     await expect(explorer).toBeVisible();
+
+    const refreshTasks = explorer.getByRole("button", { name: "Refresh tasks", exact: true });
+    await expect(refreshTasks).toBeVisible();
+    const refreshBox = await refreshTasks.boundingBox();
+    expect(refreshBox).not.toBeNull();
+    expect(refreshBox!.width).toBe(32);
+    expect(refreshBox!.height).toBe(32);
 
     const newButton = page.getByTestId("explorer-new-menu-trigger");
     await expect(newButton).toBeVisible();
@@ -305,6 +437,31 @@ test("tasks explorer uses clean SaaS sizing, soft-blue active pills, truncation,
     await expect(folderExplorer).toBeVisible();
     const activeFolderRow = folderExplorer.locator('[data-active="true"]');
     await expect(activeFolderRow).toContainText(folderName);
+    const folderRow = activeFolderRow;
+    const folderToggle = folderRow.locator("button[aria-expanded]").first();
+    await expect(folderToggle).toBeVisible();
+    const folderToggleBox = await folderToggle.boundingBox();
+    expect(folderToggleBox).not.toBeNull();
+    expect(folderToggleBox!.width).toBe(28);
+    expect(folderToggleBox!.height).toBe(28);
+    const folderActions = folderRow.getByRole("button", {
+      name: `Folder actions for ${folderName}`,
+      exact: true,
+    });
+    await expect(folderActions).toHaveCount(1);
+    const folderActionsBox = await folderActions.boundingBox();
+    expect(folderActionsBox).not.toBeNull();
+    expect(folderActionsBox!.width).toBe(28);
+    expect(folderActionsBox!.height).toBe(28);
+    const folderExplorerRefresh = folderExplorer.getByRole("button", {
+      name: "Refresh tasks",
+      exact: true,
+    });
+    await expect(folderExplorerRefresh).toBeVisible();
+    const folderExplorerRefreshBox = await folderExplorerRefresh.boundingBox();
+    expect(folderExplorerRefreshBox).not.toBeNull();
+    expect(folderExplorerRefreshBox!.width).toBe(32);
+    expect(folderExplorerRefreshBox!.height).toBe(32);
     const activeFolder = await activeFolderRow.evaluate((element) => {
       const style = getComputedStyle(element);
       return {

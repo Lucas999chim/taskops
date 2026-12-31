@@ -36,6 +36,7 @@ import {
   defaultAuditTimeSelection,
   useAuditTimeSelection,
   type AuditTimeRange,
+  type AuditTimeSelection,
 } from "@/lib/auditFilters";
 import { copyText } from "@/lib/clipboard";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
@@ -89,6 +90,24 @@ function auditQueryParams(filters: AuditFilterState, now: number): URLSearchPara
   if (to) params.set("to", to);
   if (filters.q.trim()) params.set("q", filters.q.trim());
   return params;
+}
+
+/**
+ * Facet counts follow the same bounded window as the audit list. Invalid
+ * custom ranges return null so the caller never issues a request the backend
+ * would reject.
+ */
+export function auditFacetsPath(
+  selection: Pick<AuditTimeSelection, "range" | "from" | "to">,
+  now: number,
+): string | null {
+  if (auditRangeError(selection)) return null;
+  const { from, to } = auditTimeWindow(selection, now);
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = params.toString();
+  return `/audits/facets${query ? `?${query}` : ""}`;
 }
 
 function auditCacheKey(filters: AuditFilterState, page: number): string {
@@ -192,6 +211,8 @@ export function AuditView({
   const [copied, setCopied] = useState<number | null>(null);
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const facetRequestSeq = useRef(0);
+  const facetAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
     abortRef.current?.abort();
@@ -306,22 +327,39 @@ export function AuditView({
 
   const loadFacets = useCallback(async () => {
     if (!isAdmin) return;
+    facetAbortRef.current?.abort();
+    const controller = new AbortController();
+    facetAbortRef.current = controller;
+    const seq = facetRequestSeq.current + 1;
+    facetRequestSeq.current = seq;
+    const path = auditFacetsPath({ range, from: dateFrom, to: dateTo }, Date.now());
+    if (!path) {
+      setFacets(EMPTY_FACETS);
+      return;
+    }
     try {
-      const response = await apiFetch("/audits/facets");
+      const response = await apiFetch(path, { signal: controller.signal });
+      if (seq !== facetRequestSeq.current) return;
       if (!response.ok) return;
       const body: unknown = await response.json().catch(() => null);
+      if (seq !== facetRequestSeq.current) return;
       const parsed = readAuditFacets(body);
       if (parsed) setFacets(parsed);
-    } catch {
+    } catch (cause: unknown) {
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
       // The filter options fall back to values already loaded on the page.
     }
-  }, [isAdmin]);
+  }, [dateFrom, dateTo, isAdmin, range]);
 
   useEffect(() => {
     if (!isAdmin) return;
     const timer = window.setTimeout(() => void loadFacets(), 0);
     return () => window.clearTimeout(timer);
   }, [isAdmin, loadFacets]);
+
+  useEffect(() => {
+    return () => facetAbortRef.current?.abort();
+  }, []);
 
   const rowCounts = useMemo(
     () => ({
@@ -587,6 +625,8 @@ export function AuditView({
             from={dateFrom}
             to={dateTo}
             error={rangeError}
+            fromLabel="Recorded from"
+            toLabel="Recorded to"
             onChange={(nextRange) => {
               setTimeSelection(
                 nextRange === "custom"
@@ -643,7 +683,17 @@ export function AuditView({
             emptyText: (
               <Empty
                 description={
-                  filtersActive ? (
+                  rangeError ? (
+                    <EmptyHint
+                      title="Adjust the date range above to load audit entries."
+                      hint={rangeError}
+                      action={
+                        <Button size="small" onClick={clearFilters}>
+                          Clear filters
+                        </Button>
+                      }
+                    />
+                  ) : filtersActive ? (
                     <EmptyHint
                       title="No audit entries match these filters"
                       hint="Clear the filters to see the loaded page again."
@@ -681,7 +731,7 @@ export function AuditView({
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <Typography.Title level={5} className="m-0 text-base text-destructive">
+              <Typography.Title level={3} className="m-0 text-base text-destructive">
                 Danger zone: purge history
               </Typography.Title>
               <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-xs">

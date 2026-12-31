@@ -79,7 +79,7 @@ export function BuiltinExamplesCard({ embedded = false }: { embedded?: boolean }
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Typography.Title level={5} className="m-0 text-base">
+          <Typography.Title level={3} className="m-0 text-base">
             Built-in examples
           </Typography.Title>
           <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-sm">

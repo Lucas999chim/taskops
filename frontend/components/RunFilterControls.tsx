@@ -71,6 +71,8 @@ export function TimeRangeField<T extends string = TimeRange>({
   onChange,
   onFromChange,
   onToChange,
+  fromLabel = "Started from",
+  toLabel = "Started to",
 }: {
   value: T;
   from: string;
@@ -80,6 +82,8 @@ export function TimeRangeField<T extends string = TimeRange>({
   onChange: (value: T) => void;
   onFromChange: (value: string) => void;
   onToChange: (value: string) => void;
+  fromLabel?: string;
+  toLabel?: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -110,14 +114,14 @@ export function TimeRangeField<T extends string = TimeRange>({
           <div className="flex items-center gap-1 text-[11px] text-fg-muted">
             <span>From</span>
             <DateTimePicker
-              ariaLabel="Started from"
+              ariaLabel={fromLabel}
               value={from}
               onChange={onFromChange}
             />
           </div>
           <div className="flex items-center gap-1 text-[11px] text-fg-muted">
             <span>To</span>
-            <DateTimePicker ariaLabel="Started to" value={to} onChange={onToChange} />
+            <DateTimePicker ariaLabel={toLabel} value={to} onChange={onToChange} />
           </div>
         </div>
       ) : null}

@@ -362,7 +362,7 @@ export function AdminPluginsPanel() {
 
           <div className="border-t border-border" data-testid="admin-plugins-loaded">
             <div className="flex items-center justify-between gap-3 px-4 pt-4">
-              <Typography.Title level={5} className="m-0 text-sm">
+              <Typography.Title level={3} className="m-0 text-sm">
                 Loaded plugins ({loaded.length})
               </Typography.Title>
             </div>

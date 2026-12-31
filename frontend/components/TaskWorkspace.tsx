@@ -1191,7 +1191,7 @@ export function TaskWorkspace() {
                 type="button"
                 aria-label="Refresh tasks"
                 onClick={() => void load()}
-                className="grid size-7 place-items-center rounded-lg text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="grid size-8 place-items-center rounded-lg text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
               </button>
@@ -1260,7 +1260,7 @@ export function TaskWorkspace() {
                         onClick={() =>
                           setCollapsedGroups((current) => ({ ...current, [key]: open }))
                         }
-                        className="grid size-6 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                        className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                       >
                         {open ? (
                           <ChevronDown className="size-4" aria-hidden="true" />
@@ -1296,7 +1296,7 @@ export function TaskWorkspace() {
                             <button
                               type="button"
                               aria-label={`Folder actions for ${group.name}`}
-                              className="grid size-6 shrink-0 place-items-center rounded-md text-fg-muted opacity-0 transition-opacity hover:bg-surface-2 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover/row:opacity-100 data-[state=open]:opacity-100"
+                              className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted opacity-0 transition-opacity hover:bg-surface-2 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover/row:opacity-100 data-[state=open]:opacity-100"
                             >
                               <MoreHorizontal className="size-4" aria-hidden="true" />
                             </button>

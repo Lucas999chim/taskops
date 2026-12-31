@@ -402,18 +402,18 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         data-testid="task-runs-table-card"
       >
         <div className="relative overflow-hidden rounded-t-xl">
-          <Table className="min-w-[1180px] table-fixed">
+          <Table className="min-w-[1190px] table-fixed">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-[184px] px-3">Status</TableHead>
-                <TableHead className="w-[100px] px-3">Run</TableHead>
-                <TableHead className="w-[100px] px-3">Task</TableHead>
-                <TableHead className="w-[66px] px-3">Nodes</TableHead>
-                <TableHead className="w-[74px] px-3 text-right">Duration</TableHead>
-                <TableHead className="w-[166px] px-3">Scheduled</TableHead>
-                <TableHead className="w-[210px] px-3">Started</TableHead>
-                <TableHead className="w-[166px] px-3">Finished</TableHead>
-                <TableHead className="w-[114px] px-3">Trigger</TableHead>
+                <TableHead className="w-[98px] px-2.5">Run</TableHead>
+                <TableHead className="w-[94px] px-2.5">Task</TableHead>
+                <TableHead className="w-[126px] px-2">Nodes</TableHead>
+                <TableHead className="w-[70px] px-2.5 text-right">Duration</TableHead>
+                <TableHead className="w-[156px] px-2">Scheduled</TableHead>
+                <TableHead className="w-[198px] px-2">Started</TableHead>
+                <TableHead className="w-[156px] px-2">Finished</TableHead>
+                <TableHead className="w-[108px] px-2.5">Trigger</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -426,14 +426,14 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                       className="hover:bg-transparent"
                     >
                       <TableCell className="px-3"><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-12" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-20" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-12" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="ml-auto h-4 w-14" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-28" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-28" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-28" /></TableCell>
-                      <TableCell className="px-3"><Skeleton className="h-4 w-16" /></TableCell>
+                      <TableCell className="px-2.5"><Skeleton className="h-4 w-12" /></TableCell>
+                      <TableCell className="px-2.5"><Skeleton className="h-4 w-20" /></TableCell>
+                      <TableCell className="px-2"><Skeleton className="h-4 w-12" /></TableCell>
+                      <TableCell className="px-2.5"><Skeleton className="ml-auto h-4 w-14" /></TableCell>
+                      <TableCell className="px-2"><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell className="px-2"><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell className="px-2"><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell className="px-2.5"><Skeleton className="h-4 w-16" /></TableCell>
                     </TableRow>
                   ))
                 : runs.map((row) => {
@@ -452,7 +452,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         <TableCell className="px-3">
                           <StatusTag status={row.status} manual={row.manual_marks} />
                         </TableCell>
-                        <TableCell className="px-3">
+                        <TableCell className="px-2.5">
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <Link
                               href={`/runs/${row.id}`}
@@ -465,7 +465,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </Badge>
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-[100px] px-3">
+                        <TableCell className="max-w-[94px] px-2.5">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Link
@@ -480,18 +480,18 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </TooltipContent>
                           </Tooltip>
                         </TableCell>
-                        <TableCell className="px-3">
+                        <TableCell className="px-2">
                           <NodeProgress row={row} />
                         </TableCell>
-                        <TableCell className="whitespace-nowrap px-3 text-right">
+                        <TableCell className="whitespace-nowrap px-2.5 text-right">
                           <span className="font-mono text-sm tabular-nums text-fg-secondary">
                             {formatDurationMs(duration)}
                           </span>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap px-3">
+                        <TableCell className="whitespace-nowrap px-2">
                           <TimestampCell value={row.scheduled_for} now={now} />
                         </TableCell>
-                        <TableCell className="whitespace-nowrap px-3">
+                        <TableCell className="whitespace-nowrap px-2">
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <TimestampCell value={row.started_at} now={now} />
                             {delay ? (
@@ -504,10 +504,10 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap px-3">
+                        <TableCell className="whitespace-nowrap px-2">
                           <TimestampCell value={row.finished_at} now={now} />
                         </TableCell>
-                        <TableCell className="max-w-[114px] px-3">
+                        <TableCell className="max-w-[108px] px-2.5">
                           <span className="flex min-w-0 items-center gap-1 text-xs text-fg-secondary">
                             {row.scheduled ? (
                               <Clock3 className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
@@ -617,15 +617,17 @@ function NodeProgress({ row }: { row: RunRow }) {
   }
   if (row.nodes_failed > 0) {
     return (
-      <span className="inline-flex flex-wrap items-center gap-1 font-mono text-xs tabular-nums text-destructive">
-        {row.nodes_succeeded} ok · {row.nodes_failed} fail
+      <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 font-mono text-xs tabular-nums text-destructive">
+        <span className="whitespace-nowrap">
+          {row.nodes_succeeded} ok · {row.nodes_failed} fail
+        </span>
         {row.nodes_skipped > 0 ? (
-          <span className="text-[var(--tone-skipped-text)]">
+          <span className="whitespace-nowrap text-[var(--tone-skipped-text)]">
             · {row.nodes_skipped} skipped
           </span>
         ) : null}
         {row.nodes_running > 0 ? (
-          <span className="text-amber-700 dark:text-amber-400">
+          <span className="whitespace-nowrap text-amber-700 dark:text-amber-400">
             · {row.nodes_running} running
           </span>
         ) : null}
@@ -633,15 +635,17 @@ function NodeProgress({ row }: { row: RunRow }) {
     );
   }
   return (
-    <span className="inline-flex flex-wrap items-center gap-1 font-mono text-xs tabular-nums text-fg-secondary">
-      {row.nodes_succeeded}/{row.nodes_total}
+    <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 font-mono text-xs tabular-nums text-fg-secondary">
+      <span className="whitespace-nowrap">
+        {row.nodes_succeeded}/{row.nodes_total}
+      </span>
       {row.nodes_skipped > 0 ? (
-        <span className="text-[var(--tone-skipped-text)]">
+        <span className="whitespace-nowrap text-[var(--tone-skipped-text)]">
           · {row.nodes_skipped} skipped
         </span>
       ) : null}
       {row.nodes_running > 0 ? (
-        <span className="text-amber-700 dark:text-amber-400">
+        <span className="whitespace-nowrap text-amber-700 dark:text-amber-400">
           · {row.nodes_running} running
         </span>
       ) : null}

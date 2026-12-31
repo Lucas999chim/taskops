@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const SERIAL_SPECS = [
-  "**/p2r5-pr3-verify.spec.ts",
+  "**/toast-and-navigation-polish.spec.ts",
   "**/scheduler-maintenance.spec.ts",
   // Creates admin and global-variable fixtures on the shared Postgres database.
   // Run it after the fully parallel chromium tests so specs asserting exact
