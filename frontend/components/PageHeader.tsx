@@ -28,7 +28,9 @@ export function PageHeader({
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight text-foreground">
+            {title}
+          </h1>
           {tags}
         </div>
         {detail}
@@ -36,7 +38,7 @@ export function PageHeader({
           <p className="mt-1.5 max-w-3xl text-sm leading-6 text-fg-muted">{description}</p>
         ) : null}
       </div>
-      {extra ? <div className="flex min-w-0 flex-wrap items-center gap-2">{extra}</div> : null}
+      {extra ? <div className="flex max-w-full flex-wrap items-center gap-2">{extra}</div> : null}
     </header>
   );
 }

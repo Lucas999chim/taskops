@@ -230,7 +230,10 @@ def _one_dag_body(
     # Includes unpublished debug/try-run snapshots, so a Publish preview can
     # match the version number the next POST /dags/{id}/versions will create.
     payload["next_version"] = next_version_number(session, dag.id)
-    payload["failure_alerts"] = failure_alerts_payload(dag)
+    if actor is not None and (
+        is_global_admin(actor) or "task.edit" in (permissions or frozenset())
+    ):
+        payload["failure_alerts"] = failure_alerts_payload(dag)
     if (
         actor is not None
         and isinstance(payload.get("latest_run"), dict)
