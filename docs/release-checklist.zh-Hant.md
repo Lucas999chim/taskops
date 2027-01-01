@@ -95,25 +95,26 @@ assert len(OPERATORS) == 23
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert ATOMIC_PERMISSIONS == (
-    "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
-    "task.view_logs", "task.trigger", "task.select_version", "task.cancel",
-    "task.clear", "task.mark_success", "task.edit", "task.publish",
+    "task.view", "task.view_dag", "task.view_node_runs", "task.download_artifacts",
+    "task.view_xcom", "task.view_logs", "task.trigger", "task.select_version",
+    "task.cancel", "task.clear", "task.mark_success", "task.edit", "task.publish",
     "task.delete", "task.manage_access",
 )
-assert len(ATOMIC_PERMISSIONS) == 14
+assert len(ATOMIC_PERMISSIONS) == 15
 assert "task.view_dag" in ATOMIC_PERMISSIONS
+assert "task.view_node_runs" in ATOMIC_PERMISSIONS
 assert SYSTEM_ROLES == {
     "Viewer": frozenset({"task.view", "task.download_artifacts"}),
     "Runner": frozenset({"task.view", "task.download_artifacts", "task.trigger"}),
     "Operator": frozenset({
-        "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
-        "task.view_logs", "task.trigger", "task.cancel", "task.clear",
-        "task.mark_success",
+        "task.view", "task.view_dag", "task.view_node_runs", "task.download_artifacts",
+        "task.view_xcom", "task.view_logs", "task.trigger", "task.cancel",
+        "task.clear", "task.mark_success",
     }),
     "Editor": frozenset({
-        "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
-        "task.view_logs", "task.trigger", "task.select_version", "task.cancel",
-        "task.clear", "task.mark_success", "task.edit", "task.publish",
+        "task.view", "task.view_dag", "task.view_node_runs", "task.download_artifacts",
+        "task.view_xcom", "task.view_logs", "task.trigger", "task.select_version",
+        "task.cancel", "task.clear", "task.mark_success", "task.edit", "task.publish",
     }),
 }
 assert len(SYSTEM_ROLES) == 4
@@ -124,7 +125,7 @@ print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), len(ATOMIC_PERMISSIONS), len(SYS
 PY
 ```
 
-期望：輸出 `OK I understand there is no automatic rollback, and I confirm. 23 14 4 admin`，無 AssertionError。
+期望：輸出 `OK I understand there is no automatic rollback, and I confirm. 23 15 4 admin`，無 AssertionError。
 
 ---
 
@@ -184,9 +185,9 @@ PY
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 執行 B4 常量自檢 | `ATOMIC_PERMISSIONS` 恰好 14 項且包含 `task.view_dag`；`SYSTEM_ROLES` 恰好四個系統角色（`Viewer`、`Runner`、`Operator`、`Editor`），與角色矩陣一致 |
+| 1 | 執行 B4 常量自檢 | `ATOMIC_PERMISSIONS` 恰好 15 項且包含 `task.view_dag` 與 `task.view_node_runs`；`SYSTEM_ROLES` 恰好四個系統角色（`Viewer`、`Runner`、`Operator`、`Editor`），與角色矩陣一致 |
 | 2 | 讀 `backend/.env.example` | 含 `LOCAL_ADMIN_USERNAME=admin` 與 `LOCAL_ADMIN_PASSWORD`；密碼於首次啟動 hash 成唯一本地應急 admin（`user_identities.is_global_admin = true`） |
-| 3 | 以 Global Admin 開啟 `/admin` | 所有 Admin 分頁均存在；Roles 內四個系統角色（`Viewer`、`Runner`、`Operator`、`Editor`）受保護；共有 14 項原子權限（Tasks 7 / Runs 7，包含 `task.view_dag`）；API Client 各自綁定 Role，預設為 `Runner` |
+| 3 | 以 Global Admin 開啟 `/admin` | 所有 Admin 分頁均存在；Roles 內四個系統角色（`Viewer`、`Runner`、`Operator`、`Editor`）受保護；共有 15 項原子權限（Tasks 7 / Runs 8，包含 `task.view_dag` 與 `task.view_node_runs`）；`View node runs` 於 `Operator` 與 `Editor` 預設開啟，於 `Viewer` 與 `Runner` 預設關閉；API Client 各自綁定 Role，預設為 `Runner` |
 | 4 | 分別以 Viewer / Runner / Operator / Editor 登入 | 能力符合系統角色矩陣：Viewer 無法觸發 Run；Runner 可觸發但不能取消、清理或標記成功；Operator 另可檢視 DAG、日誌與 XCom；Editor 另可編輯與發佈；非 admin 無法變更 `/admin` 設定（403）；只有 Global Admin 可管理 Global variables |
 | 5 | 嘗試經 UI 或 API 再建本地應急 admin | 無此入口；本地應急 admin 維持單一 |
 
@@ -775,7 +776,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 
 | 點 | 用例口徑（Lucas 拍板） | 倉現狀注意 |
 |---|---|---|
-| 角色 | 四個系統角色 `Viewer` / `Runner` / `Operator` / `Editor` 加本地應急 admin（14 項原子權限，包含 `task.view_dag`） | 由統一模型強制執行：`user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs（`role_mappings` 已於 Alembic `0009` 移除） |
+| 角色 | 四個系統角色 `Viewer` / `Runner` / `Operator` / `Editor` 加本地應急 admin（15 項原子權限，包含 `task.view_dag` 與 `task.view_node_runs`） | 由統一模型強制執行：`user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs（`role_mappings` 已於 Alembic `0009` 移除） |
 | Clear 可清條件 | **非** `running` **且非** `queued` | 由 `clear_policy.py` 強制執行 |
 | Clear 級聯 | 彈窗**默認級聯下游，可選關閉** | 默認勾選，UI 可取消 |
 | Clear 確認文案 | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` 一致 |

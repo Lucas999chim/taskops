@@ -746,3 +746,42 @@ def test_node_mode_stall_clock_falls_back_to_the_start(client):
 
     payload = client.get("/dashboard/summary?range=24h").json()
     assert payload["system_health"]["stale_runs"] == 1
+
+
+def test_dashboard_clear_action_requires_both_clear_and_view_node_runs(client):
+    """The Clear shortcut opens Node Runs, so it needs both permissions."""
+    dag_id = _dag(client, "dash-clear-permissions")
+    now = _now()
+    _seed_run(
+        dag_id,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(minutes=20),
+        started_at=now - timedelta(minutes=20),
+        failed_node="job",
+    )
+
+    cases = (
+        ("Dash Clear Only", ["task.view", "task.clear"], False),
+        ("Dash Node Runs Only", ["task.view", "task.view_node_runs"], False),
+        (
+            "Dash Clear And Node Runs",
+            ["task.view", "task.clear", "task.view_node_runs"],
+            True,
+        ),
+    )
+    for index, (role_name, permissions, expected_clear) in enumerate(cases):
+        created_role = client.post(
+            "/roles", json={"name": role_name, "permissions": permissions}
+        )
+        assert created_role.status_code == 201, created_role.text
+        username = f"dash-clear-user-{index}"
+        create_local_user(client, username)
+        grant_task_acl(client, dag_id, username, role_name)
+        headers = login(client, username)
+
+        response = client.get("/dashboard/summary?range=24h", headers=headers)
+        assert response.status_code == 200, response.text
+        rows = response.json()["issues"]["recent_runs"]
+        assert len(rows) == 1
+        assert rows[0]["dag_id"] == dag_id
+        assert rows[0]["can_clear"] is expected_clear, role_name

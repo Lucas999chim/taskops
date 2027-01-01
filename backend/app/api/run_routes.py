@@ -244,7 +244,7 @@ def list_node_runs(
         split_multi([*(dag_id or []), *(task or [])]), name="dag_id"
     )
     viewable_dag_ids = visible_dag_ids_with_permission(
-        session, actor, "task.view_dag"
+        session, actor, "task.view_node_runs"
     )
     if dag_ids and not is_global_admin(actor):
         if any(value not in viewable_dag_ids for value in dag_ids):

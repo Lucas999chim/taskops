@@ -55,7 +55,7 @@ async function waitForRunLogs(page: Page, runId: number) {
   );
 }
 
-test("14 atomic permissions, editable and resettable system role lifecycle, and zero-403 UI gating", async ({
+test("15 atomic permissions, editable and resettable system role lifecycle, and zero-403 UI gating", async ({
   page,
   browser,
 }) => {
@@ -292,7 +292,7 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
   await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toContainText("(7)");
-  await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(7)");
+  await expect(page.getByRole("tab", { name: "Runs", exact: true })).toContainText("(8)");
   await expect(page.getByRole("checkbox", { name: "Run task" }).first()).toBeVisible();
 
   const runnerRow = page
@@ -326,6 +326,10 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
   const viewDagCheckbox = runnerRow.getByRole("checkbox", { name: "View run DAG" });
   await expect(viewDagCheckbox).toBeEnabled();
   await viewDagCheckbox.check();
+  const viewNodeRunsCheckbox = runnerRow.getByRole("checkbox", { name: "View node runs" });
+  await expect(viewNodeRunsCheckbox).toBeEnabled();
+  await expect(viewNodeRunsCheckbox).not.toBeChecked();
+  await viewNodeRunsCheckbox.check();
   const viewLogsCheckbox = runnerRow.getByRole("checkbox", { name: "View technical logs" });
   await expect(viewLogsCheckbox).toBeEnabled();
   await viewLogsCheckbox.check();
@@ -411,6 +415,10 @@ test("14 atomic permissions, editable and resettable system role lifecycle, and 
   await resetDialog.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(resetDialog).toBeHidden();
   await expect(runnerRow.getByText("Customized", { exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Runs", exact: true }).click();
+  await expect(
+    runnerRow.getByRole("checkbox", { name: "View node runs" }),
+  ).not.toBeChecked();
 
   // Verify role_reset audit entry was recorded.
   const resetAudits = (await json(

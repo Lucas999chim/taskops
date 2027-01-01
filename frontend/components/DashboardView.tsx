@@ -52,6 +52,7 @@ import {
   DASHBOARD_RANGES,
   customRangeError,
   dashboardQuery,
+  dashboardRunsHref,
   failedRunsHref,
   useDashboardTimeSelection,
   type DashboardRangeKind,
@@ -634,6 +635,7 @@ export function DashboardView() {
                         now={now}
                         busy={triggeringId === task.id}
                         schedulerPaused={schedulerPaused}
+                        runsHref={dashboardRunsHref(timeSelection, { dagId: task.id })}
                         onRun={() => void openRun(task.id)}
                       />
                     ))}
@@ -669,7 +671,15 @@ export function DashboardView() {
                   ) : (
                     <ul className="divide-y divide-border">
                       {issues.map((issue) => (
-                        <IssueItem key={issue.run_id} issue={issue} now={now} />
+                        <IssueItem
+                          key={issue.run_id}
+                          issue={issue}
+                          now={now}
+                          clearHref={dashboardRunsHref(timeSelection, {
+                            dagId: issue.dag_id,
+                            nodeRuns: true,
+                          })}
+                        />
                       ))}
                     </ul>
                   )}
@@ -779,12 +789,14 @@ function TaskRow({
   now,
   busy,
   schedulerPaused,
+  runsHref,
   onRun,
 }: {
   task: DashboardTask;
   now: number;
   busy: boolean;
   schedulerPaused: boolean;
+  runsHref: string;
   onRun: () => void;
 }) {
   const canTrigger =
@@ -926,7 +938,7 @@ function TaskRow({
               </Button>
             ) : null}
             <Button asChild size="sm" variant="ghost">
-              <Link href={`/runs?dag_id=${task.id}`} aria-label={`Runs for ${task.name}`}>
+              <Link href={runsHref} aria-label={`Runs for ${task.name}`}>
                 Runs
                 <ChevronRight aria-hidden="true" />
               </Link>
@@ -938,7 +950,15 @@ function TaskRow({
   );
 }
 
-function IssueItem({ issue, now }: { issue: IssueRow; now: number }) {
+function IssueItem({
+  issue,
+  now,
+  clearHref,
+}: {
+  issue: IssueRow;
+  now: number;
+  clearHref: string;
+}) {
   const summary = runErrorText(issue);
   return (
     <li data-testid="dashboard-issue" className="px-4 py-3">
@@ -982,7 +1002,7 @@ function IssueItem({ issue, now }: { issue: IssueRow; now: number }) {
           {issue.can_clear ? (
             <Button asChild size="sm" variant="outline">
               <Link
-                href={`/runs?tab=node-runs&dag_id=${issue.dag_id}`}
+                href={clearHref}
                 aria-label={`Clear nodes for ${issue.dag_name}`}
               >
                 Clear

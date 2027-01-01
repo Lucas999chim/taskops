@@ -39,6 +39,7 @@ from app.services.system_settings import (
 Permission = Literal[
     "task.view",
     "task.view_dag",
+    "task.view_node_runs",
     "task.download_artifacts",
     "task.view_xcom",
     "task.view_logs",
@@ -54,9 +55,10 @@ Permission = Literal[
 ]
 
 ATOMIC_PERMISSIONS: tuple[Permission, ...] = (
-    # View & Outputs (5)
+    # View & Outputs (6)
     "task.view",
     "task.view_dag",
+    "task.view_node_runs",
     "task.download_artifacts",
     "task.view_xcom",
     "task.view_logs",
@@ -91,6 +93,7 @@ OperatorPermissions: frozenset[str] = frozenset(
     {
         "task.view",
         "task.view_dag",
+        "task.view_node_runs",
         "task.download_artifacts",
         "task.view_xcom",
         "task.view_logs",
@@ -104,6 +107,7 @@ EditorPermissions: frozenset[str] = frozenset(
     {
         "task.view",
         "task.view_dag",
+        "task.view_node_runs",
         "task.download_artifacts",
         "task.view_xcom",
         "task.view_logs",
@@ -136,8 +140,9 @@ LEGACY_SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
 
 # Zero-migration one-time upgrade marker stored in ``system_settings``.
 RBAC_ATOMIC_PERMISSIONS_VERSION_KEY = "rbac_atomic_permissions_version"
-RBAC_ATOMIC_PERMISSIONS_VERSION = 3
+RBAC_ATOMIC_PERMISSIONS_VERSION = 4
 _RBAC_ATOMIC_PERMISSIONS_V2 = 2
+_RBAC_ATOMIC_PERMISSIONS_V3 = 3
 
 _CUSTOM_ROLE_BACKFILL_RULES: dict[str, tuple[str, ...]] = {
     "task.view": ("task.download_artifacts",),
@@ -153,6 +158,20 @@ _VIEW_DAG_BACKFILL_SOURCES: frozenset[str] = frozenset(
     {"task.clear", "task.mark_success", "task.edit", "task.view_logs"}
 )
 _VIEW_DAG_SYSTEM_ROLE_UPGRADES = ("Operator", "Editor")
+
+# Custom roles that already work with run graphs, clear nodes, mark success,
+# edit tasks, or read logs keep seeing Node Runs after the 15th atomic
+# permission is introduced.
+_VIEW_NODE_RUNS_BACKFILL_SOURCES: frozenset[str] = frozenset(
+    {
+        "task.view_dag",
+        "task.clear",
+        "task.mark_success",
+        "task.edit",
+        "task.view_logs",
+    }
+)
+_VIEW_NODE_RUNS_SYSTEM_ROLE_UPGRADES = ("Operator", "Editor")
 
 SubjectType = Literal["user", "team"]
 Effect = Literal["allow", "deny"]
@@ -226,12 +245,19 @@ def _with_view_dag_backfill(permissions: Iterable[str]) -> set[str]:
     return expanded
 
 
+def _with_view_node_runs_backfill(permissions: Iterable[str]) -> set[str]:
+    expanded = {perm for perm in permissions if perm in ALL_PERMISSIONS}
+    if expanded & _VIEW_NODE_RUNS_BACKFILL_SOURCES:
+        expanded.add("task.view_node_runs")
+    return expanded
+
+
 def _backfill_custom_role_permissions(permissions: Iterable[str]) -> list[str]:
     expanded = {perm for perm in permissions if perm in ALL_PERMISSIONS}
     for source_perm, additions in _CUSTOM_ROLE_BACKFILL_RULES.items():
         if source_perm in expanded:
             expanded.update(additions)
-    return sorted(_with_view_dag_backfill(expanded))
+    return sorted(_with_view_node_runs_backfill(_with_view_dag_backfill(expanded)))
 
 
 def is_system_role_customized(role: RbacRole) -> bool:
@@ -247,9 +273,13 @@ def ensure_system_roles(session: Session) -> None:
     A legacy pre-v2 database receives the full atomic system-role defaults and
     the v2 custom-role backfill. A v2 database moves to v3 by adding
     ``task.view_dag`` to Operator and Editor and backfilling custom roles that
-    already clear, mark success, edit, or read logs, without overwriting any
-    other saved role customization. After the marker reaches the current
-    version, restarts and ``GET /roles`` calls never touch permissions again.
+    already clear, mark success, edit, or read logs. A v3 database moves to v4
+    by adding ``task.view_node_runs`` to Operator and Editor and backfilling
+    custom roles that already hold ``task.view_dag``, ``task.clear``,
+    ``task.mark_success``, ``task.edit``, or ``task.view_logs``. No step
+    overwrites any other saved role customization. After the marker reaches
+    the current version, restarts and ``GET /roles`` calls never touch
+    permissions again.
     API clients are not tied to a dedicated system role: they follow the live
     permissions of the role row referenced by ``ServiceAccount.role_id``.
     """
@@ -300,7 +330,7 @@ def ensure_system_roles(session: Session) -> None:
                 changed = True
         version = _RBAC_ATOMIC_PERMISSIONS_V2
 
-    if version < RBAC_ATOMIC_PERMISSIONS_VERSION:
+    if version < _RBAC_ATOMIC_PERMISSIONS_V3:
         # v2 -> v3: introduce ``task.view_dag`` without clobbering any system
         # role customization already saved after the v2 upgrade. Operator and
         # Editor gain the new permission; Viewer and Runner keep their current
@@ -316,6 +346,27 @@ def ensure_system_roles(session: Session) -> None:
         for custom in custom_roles:
             current = {perm for perm in (custom.permissions or []) if perm in ALL_PERMISSIONS}
             upgraded = sorted(_with_view_dag_backfill(current))
+            if upgraded != sorted(current):
+                custom.permissions = upgraded
+                changed = True
+        version = _RBAC_ATOMIC_PERMISSIONS_V3
+
+    if version < RBAC_ATOMIC_PERMISSIONS_VERSION:
+        # v3 -> v4: introduce ``task.view_node_runs`` as its own Node Runs
+        # capability. Operator and Editor gain it; Viewer and Runner keep
+        # their current sets (and therefore stay without it by default).
+        # Custom roles that already view DAGs, clear nodes, mark success,
+        # edit tasks, or read logs are backfilled without touching their
+        # other choices.
+        for name in _VIEW_NODE_RUNS_SYSTEM_ROLE_UPGRADES:
+            row = existing[name]
+            current = {perm for perm in (row.permissions or []) if perm in ALL_PERMISSIONS}
+            if "task.view_node_runs" not in current:
+                row.permissions = sorted(current | {"task.view_node_runs"})
+                changed = True
+        for custom in custom_roles:
+            current = {perm for perm in (custom.permissions or []) if perm in ALL_PERMISSIONS}
+            upgraded = sorted(_with_view_node_runs_backfill(current))
             if upgraded != sorted(current):
                 custom.permissions = upgraded
                 changed = True
@@ -650,7 +701,7 @@ def visible_dag_ids_with_permission(
     """Task ids on which this actor effectively holds ``permission``.
 
     It powers read surfaces gated by one extra capability rather than plain
-    visibility, such as Node Runs requiring ``task.view_dag``. The result is
+    visibility, such as Node Runs requiring ``task.view_node_runs``. The result is
     resolved live from PostgreSQL on every call and respects hidden built-in
     examples, disabled tasks, task/folder ACL precedence, and deny winning
     inside one layer.

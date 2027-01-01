@@ -102,8 +102,9 @@ def _seed_failed_run_with_artifacts_xcom_logs(client, dag_id: int) -> tuple[int,
 
 
 def test_atomic_permissions_count_and_system_role_metadata(client) -> None:
-    assert len(ATOMIC_PERMISSIONS) == 14
-    assert len(ALL_PERMISSIONS) == 14
+    assert len(ATOMIC_PERMISSIONS) == 15
+    assert len(ALL_PERMISSIONS) == 15
+    assert "task.view_node_runs" in ATOMIC_PERMISSIONS
 
     roles = client.get("/roles")
     assert roles.status_code == 200, roles.text
@@ -190,12 +191,14 @@ def test_ensure_system_roles_one_time_upgrade_and_custom_role_backfill(client) -
             "task.clear",
             "task.mark_success",
             "task.view_dag",
+            "task.view_node_runs",
         }
         assert by_name["Legacy Editor"] == {
             "task.view",
             "task.download_artifacts",
             "task.edit",
             "task.view_dag",
+            "task.view_node_runs",
             "task.view_logs",
             "task.view_xcom",
             "task.select_version",

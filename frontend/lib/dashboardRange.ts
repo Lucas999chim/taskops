@@ -196,3 +196,47 @@ export function failedRunsHref(rangeFrom: string | null, rangeTo: string | null)
   if (rangeTo) params.set("started_to", rangeTo);
   return `/runs?${params.toString()}`;
 }
+
+/** Convert a Macau calendar day to the UTC instant at its start or last millisecond. */
+function macauDayBoundaryIso(date: string, edge: "start" | "end"): string | null {
+  if (!isCalendarDate(date)) return null;
+  const time = edge === "start" ? "00:00:00.000" : "23:59:59.999";
+  return new Date(`${date}T${time}+08:00`).toISOString();
+}
+
+/**
+ * Link to the Runs page carrying the dashboard's active time window.
+ *
+ * Presets pass ``range=24h|7d|30d``. A Custom window passes UTC
+ * ``started_from`` / ``started_to`` instants covering the Macau calendar days
+ * selected on the dashboard, clamped to the Runs page 90-day cap.
+ */
+export function dashboardRunsHref(
+  selection: DashboardTimeSelection,
+  options: { dagId?: number; nodeRuns?: boolean } = {},
+): string {
+  const params = new URLSearchParams();
+  if (options.nodeRuns) params.set("tab", "node-runs");
+  if (options.dagId !== undefined) params.set("dag_id", String(options.dagId));
+  if (selection.range === "custom") {
+    let from = macauDayBoundaryIso(selection.from, "start");
+    const to = macauDayBoundaryIso(selection.to, "end");
+    if (from && to && Date.parse(from) <= Date.parse(to)) {
+      if (
+        Date.parse(to) - Date.parse(from) >
+        MAX_RUN_RANGE_DAYS * DAY_MS - MINUTE_MS
+      ) {
+        from = new Date(
+          Date.parse(to) - MAX_RUN_RANGE_DAYS * DAY_MS + MINUTE_MS,
+        ).toISOString();
+      }
+      params.set("started_from", from);
+      params.set("started_to", to);
+      return `/runs?${params.toString()}`;
+    }
+    params.set("range", DEFAULT_DASHBOARD_RANGE);
+    return `/runs?${params.toString()}`;
+  }
+  params.set("range", selection.range);
+  return `/runs?${params.toString()}`;
+}

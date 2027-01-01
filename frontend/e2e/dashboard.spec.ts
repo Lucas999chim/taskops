@@ -504,3 +504,116 @@ test("user without any task access gets a friendly empty dashboard", async ({ pa
 
   expect(errors).toEqual([]);
 });
+
+test("dashboard Runs and Clear links preserve 7d, 30d and Custom ranges", async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors = watchErrors(page);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const folderName = `E2E dashboard range ${suffix}`;
+  const taskName = `E2E dashboard range task ${suffix}`;
+  const folder = await page.request.post("/api/folders", { data: { name: folderName } });
+  expect(folder.status(), await folder.text()).toBe(201);
+  const folderId = (await folder.json()).id as number;
+  const dagId = await seedTask(page, taskName, "exit 7", folderId);
+  await triggerAndWait(page, dagId, "failed");
+
+  async function openDashboard(search: string) {
+    await page.goto(`/${search}`);
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await chooseSelect(page.getByLabel("Folder filter"), String(folderId));
+    await expect(
+      page.getByTestId("dashboard-task").filter({ hasText: taskName }),
+    ).toBeVisible();
+    const issue = page.getByTestId("dashboard-issue").filter({ hasText: taskName }).first();
+    await expect(issue).toBeVisible();
+    return issue;
+  }
+
+  async function expectTaskRunsRange(rangeLabel: "7d" | "30d" | "Custom") {
+    await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+    const taskPanel = page.getByRole("tabpanel", { name: "Task Runs" });
+    await expect(taskPanel).toBeVisible();
+    await expect(
+      taskPanel
+        .getByRole("group", { name: "Time range" })
+        .getByRole("button", { name: rangeLabel, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+
+  async function expectNodeRunsRange(rangeLabel: "7d" | "30d" | "Custom") {
+    await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Node Runs", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const nodePanel = page.getByRole("tabpanel", { name: "Node Runs" });
+    await expect(nodePanel).toBeVisible();
+    await expect(
+      nodePanel
+        .getByRole("group", { name: "Time range" })
+        .getByRole("button", { name: rangeLabel, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+
+  for (const kind of ["7d", "30d"] as const) {
+    let issue = await openDashboard(`?range=${kind}`);
+    await page
+      .getByTestId("dashboard-task")
+      .filter({ hasText: taskName })
+      .getByRole("link", { name: `Runs for ${taskName}` })
+      .click();
+    await expectTaskRunsRange(kind);
+    let params = new URLSearchParams(new URL(page.url()).search);
+    expect(params.get("dag_id")).toBe(String(dagId));
+    expect(params.get("range")).toBe(kind);
+
+    issue = await openDashboard(`?range=${kind}`);
+    await issue.getByRole("link", { name: `Clear nodes for ${taskName}` }).click();
+    await expectNodeRunsRange(kind);
+    params = new URLSearchParams(new URL(page.url()).search);
+    expect(params.get("tab")).toBe("node-runs");
+    expect(params.get("dag_id")).toBe(String(dagId));
+    expect(params.get("range")).toBe(kind);
+  }
+
+  const custom = `?range=custom&from=${macauDaysAgo(2)}&to=${macauToday()}`;
+  let issue = await openDashboard(custom);
+  await page
+    .getByTestId("dashboard-task")
+    .filter({ hasText: taskName })
+    .getByRole("link", { name: `Runs for ${taskName}` })
+    .click();
+  await expectTaskRunsRange("Custom");
+  let params = new URLSearchParams(new URL(page.url()).search);
+  expect(params.get("dag_id")).toBe(String(dagId));
+  expect(params.get("range")).toBeNull();
+  expect(params.get("started_from")).toBeTruthy();
+  expect(params.get("started_to")).toBeTruthy();
+  await expect(
+    page
+      .getByRole("tabpanel", { name: "Task Runs" })
+      .getByRole("row")
+      .filter({ hasText: taskName })
+      .first(),
+  ).toBeVisible({ timeout: 15_000 });
+
+  issue = await openDashboard(custom);
+  await issue.getByRole("link", { name: `Clear nodes for ${taskName}` }).click();
+  await expectNodeRunsRange("Custom");
+  params = new URLSearchParams(new URL(page.url()).search);
+  expect(params.get("tab")).toBe("node-runs");
+  expect(params.get("dag_id")).toBe(String(dagId));
+  expect(params.get("range")).toBeNull();
+  expect(params.get("started_from")).toBeTruthy();
+  expect(params.get("started_to")).toBeTruthy();
+  await expect(
+    page
+      .getByRole("tabpanel", { name: "Node Runs" })
+      .getByRole("link", { name: taskName })
+      .first(),
+  ).toBeVisible({ timeout: 15_000 });
+
+  expect(errors).toEqual([]);
+});

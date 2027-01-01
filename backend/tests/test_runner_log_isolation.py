@@ -367,6 +367,7 @@ def test_runner_api_isolation_and_editor_toggle(client):
             "permissions": [
                 "task.view",
                 "task.view_dag",
+                "task.view_node_runs",
                 "task.download_artifacts",
                 "task.trigger",
             ],
@@ -377,7 +378,12 @@ def test_runner_api_isolation_and_editor_toggle(client):
         "/roles",
         json={
             "name": "Viewer DAG Observer",
-            "permissions": ["task.view", "task.view_dag", "task.download_artifacts"],
+            "permissions": [
+                "task.view",
+                "task.view_dag",
+                "task.view_node_runs",
+                "task.download_artifacts",
+            ],
         },
     )
     assert viewer_dag_role.status_code == 201, viewer_dag_role.text

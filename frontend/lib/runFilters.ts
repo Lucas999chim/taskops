@@ -108,6 +108,10 @@ export function nodeFiltersFromParams(params: {
   // id shape instead of the static built-in list. This keeps deep links such
   // as `/runs?tab=node-runs&operator=example_echo` working.
   filters.operators = multiValues(params, "operator").filter((value) => OPERATOR_ID.test(value));
+  const allowedNodeStatuses = new Set(NODE_STATUS_OPTIONS.map((option) => option.value));
+  filters.statuses = multiValues(params, "status").filter((value) =>
+    allowedNodeStatuses.has(value),
+  );
   return filters;
 }
 
@@ -187,9 +191,20 @@ export function filtersFromParams(params: {
   filters.triggers = multiValues(params, "trigger").filter(
     (value): value is TriggerFilter => value === "scheduled" || value === "manual",
   );
+  const range = params.get("range");
+  if (
+    range === "1h" ||
+    range === "6h" ||
+    range === "24h" ||
+    range === "7d" ||
+    range === "30d"
+  ) {
+    filters.range = range;
+  }
   const from = params.get("started_from");
   const to = params.get("started_to");
   if (from || to) {
+    // Explicit custom boundaries always win over the preset range parameter.
     filters.range = "custom";
     filters.from = isoToLocalInput(from, "start");
     filters.to = isoToLocalInput(to, "end");

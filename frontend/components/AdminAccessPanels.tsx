@@ -1500,9 +1500,10 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       key: "permissions",
       render: (_value, row) => (
         <div className="flex flex-col gap-1.5">
-          {permissionGroup(permissionTab).permissions.map(([key, label]) => (
+          {permissionGroup(permissionTab).permissions.map(([key, label, description]) => (
             <Checkbox
               key={key}
+              title={description}
               checked={row.permissions.includes(key)}
               disabled={!canManage}
               onChange={(event) => {
@@ -1516,7 +1517,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                 );
               }}
             >
-              <span className="text-xs">{label}</span>
+              <span className="text-xs" title={description}>{label}</span>
             </Checkbox>
           ))}
         </div>
@@ -1731,9 +1732,10 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                 ),
                 children: (
                   <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-surface-2/40 p-2.5">
-                    {group.permissions.map(([key, label]) => (
+                    {group.permissions.map(([key, label, description]) => (
                       <Checkbox
                         key={key}
+                        title={description}
                         checked={picked.includes(key)}
                         onChange={(event) =>
                           setPicked((current) =>
@@ -1743,7 +1745,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                           )
                         }
                       >
-                        <span className="text-xs">{label}</span>
+                        <span className="text-xs" title={description}>{label}</span>
                       </Checkbox>
                     ))}
                   </div>

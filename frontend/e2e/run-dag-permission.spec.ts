@@ -195,14 +195,22 @@ test("Run DAG permission hides graph, nodes, and node runs for Viewers and Runne
     await expect(viewerPage.getByTestId("run-artifacts")).toContainText("dag_output_a_ok.csv");
     expect(viewerForbidden).toEqual([]);
 
+    // A user without task.view_node_runs sees no Node Runs tab or tab strip,
+    // and ?tab=node-runs falls back to Task Runs with a rewritten URL.
     await viewerPage.goto("/runs");
-    await viewerPage.getByRole("tab", { name: "Node Runs", exact: true }).click();
-    const viewerNodePanel = viewerPage.getByRole("tabpanel", { name: "Node Runs" });
-    await expect(
-      viewerNodePanel.getByText(
-        "No node runs visible with your current role permissions.",
-      ),
-    ).toBeVisible();
+    await expect(viewerPage.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(viewerPage.getByRole("tablist", { name: "Runs views" })).toHaveCount(0);
+    await expect(viewerPage.getByRole("tab", { name: "Node Runs", exact: true })).toHaveCount(0);
+    await expect(viewerPage.getByRole("tabpanel", { name: "Task Runs" })).toBeVisible();
+    await viewerPage.goto(`/runs?tab=node-runs&dag_id=${taskA.dagId}`);
+    await expect(viewerPage.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(viewerPage.getByRole("tablist", { name: "Runs views" })).toHaveCount(0);
+    await expect(viewerPage.getByRole("tabpanel", { name: "Task Runs" })).toBeVisible();
+    await expect(viewerPage).toHaveURL(/tab=task-runs/);
+    const viewerNodeApi = await viewerPage.request.get(
+      `/api/node-runs?dag_id=${taskA.dagId}`,
+    );
+    expect(viewerNodeApi.status()).toBe(403);
 
     const runnerPage = await runnerContext.newPage();
     await signIn(runnerPage, runnerName, pass);
@@ -244,21 +252,54 @@ test("Run DAG permission hides graph, nodes, and node runs for Viewers and Runne
       .getByRole("row")
       .filter({ has: page.getByRole("button", { name: "Actions for Operator" }) });
     const runnerDag = runnerRow.getByRole("checkbox", { name: "View run DAG" });
+    const runnerNodeRuns = runnerRow.getByRole("checkbox", { name: "View node runs" });
     await expect(runnerDag).toBeVisible();
     await expect(runnerDag).not.toBeChecked();
+    await expect(runnerNodeRuns).toBeVisible();
+    await expect(runnerNodeRuns).not.toBeChecked();
     await expect(
       operatorRow.getByRole("checkbox", { name: "View run DAG" }),
     ).toBeChecked();
+    await expect(
+      operatorRow.getByRole("checkbox", { name: "View node runs" }),
+    ).toBeChecked();
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ has: page.getByRole("button", { name: "Actions for Editor" }) })
+        .getByRole("checkbox", { name: "View node runs" }),
+    ).toBeChecked();
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ has: page.getByRole("button", { name: "Actions for Viewer" }) })
+        .getByRole("checkbox", { name: "View node runs" }),
+    ).not.toBeChecked();
 
+    // task.view_dag alone: the DAG appears on the run page, but the Node Runs
+    // tab stays hidden and the API still rejects a named task with 403.
     await runnerDag.check();
     await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
     await page.getByTestId("role-save-Runner").click();
     await expect(runnerRow.getByText("Customized", { exact: true })).toBeVisible();
 
-    // Same runner session: the next request sees the DAG and node runs.
     await runnerPage.goto(`/runs/${taskA.runId}`);
     await expect(runnerPage.locator(".run-detail-canvas")).toBeVisible();
     await expect(runnerPage.locator(".react-flow__node")).toHaveCount(2);
+    await runnerPage.goto("/runs");
+    await expect(runnerPage.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(runnerPage.getByRole("tablist", { name: "Runs views" })).toHaveCount(0);
+    await expect(runnerPage.getByRole("tab", { name: "Node Runs", exact: true })).toHaveCount(0);
+    const dagOnlyNodeApi = await runnerPage.request.get(
+      `/api/node-runs?dag_id=${taskA.dagId}`,
+    );
+    expect(dagOnlyNodeApi.status()).toBe(403);
+
+    // Granting task.view_node_runs as well unlocks Node Runs without re-login.
+    await page.getByRole("tab", { name: "Runs", exact: true }).click();
+    await runnerNodeRuns.check();
+    await runnerRow.getByRole("button", { name: "Actions for Runner" }).click();
+    await page.getByTestId("role-save-Runner").click();
     await runnerPage.goto("/runs");
     await runnerPage.getByRole("tab", { name: "Node Runs", exact: true }).click();
     await expect(
@@ -267,7 +308,7 @@ test("Run DAG permission hides graph, nodes, and node runs for Viewers and Runne
         .getByText("Confidential Step"),
     ).toBeVisible();
 
-    // Reset restores the default without view_dag.
+    // Reset restores the defaults: no DAG, no Node Runs tab.
     await page.reload();
     await page.getByRole("tab", { name: "Roles" }).click();
     const resetRunnerRow = page
@@ -285,12 +326,13 @@ test("Run DAG permission hides graph, nodes, and node runs for Viewers and Runne
     await runnerPage.goto(`/runs/${taskA.runId}`);
     await expectNoDagView(runnerPage, "DAG_OUTPUT_A_OK");
     await runnerPage.goto("/runs");
-    await runnerPage.getByRole("tab", { name: "Node Runs", exact: true }).click();
-    await expect(
-      runnerPage
-        .getByRole("tabpanel", { name: "Node Runs" })
-        .getByText("No node runs visible with your current role permissions."),
-    ).toBeVisible();
+    await expect(runnerPage.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(runnerPage.getByRole("tablist", { name: "Runs views" })).toHaveCount(0);
+    await expect(runnerPage.getByRole("tab", { name: "Node Runs", exact: true })).toHaveCount(0);
+    const resetNodeApi = await runnerPage.request.get(
+      `/api/node-runs?dag_id=${taskA.dagId}`,
+    );
+    expect(resetNodeApi.status()).toBe(403);
   } finally {
     await viewerContext.close();
     await runnerContext.close();
