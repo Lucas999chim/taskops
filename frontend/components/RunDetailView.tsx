@@ -45,6 +45,16 @@ import { downstreamInOrder } from "@/lib/retryPlan";
 import { filterUserLogLines } from "@/lib/logLines";
 import { linesForNode, scrollLogTarget } from "@/lib/logSearch";
 import {
+  RUN_DETAIL_LAYOUT_DEFAULT_RATIO,
+  RUN_DETAIL_LAYOUT_DESKTOP_QUERY,
+  clampLeftRatio,
+  readStoredLayoutMode,
+  readStoredLeftRatio,
+  writeStoredLayoutMode,
+  writeStoredLeftRatio,
+  type RunDetailLayoutMode,
+} from "@/lib/runDetailLayout";
+import {
   isRunActive,
   readRunLogs,
   type LogViewMode,
@@ -65,6 +75,8 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
@@ -80,12 +92,40 @@ import {
   Tag,
   Typography,
 } from "@/components/ui/kit";
-import { Check, ChevronDown, ChevronUp, Copy, Download, GripHorizontal } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Columns2,
+  Copy,
+  Download,
+  GripHorizontal,
+  GripVertical,
+  Rows2,
+} from "lucide-react";
 import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "I understand there is no automatic rollback, and I confirm.";
 const CONSOLE_MIN_HEIGHT = 160;
 const CONSOLE_DEFAULT_HEIGHT = 320;
+
+function subscribeDesktopViewport(onChange: () => void) {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => undefined;
+  }
+  const query = window.matchMedia(RUN_DETAIL_LAYOUT_DESKTOP_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function desktopViewportSnapshot() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia(RUN_DETAIL_LAYOUT_DESKTOP_QUERY).matches;
+}
+
+function desktopViewportServerSnapshot() {
+  return true;
+}
 
 const REASON_TEXT: Record<string, string> = {
   clear_refused_while_queued_or_running: "Clear was refused because the status is queued or running.",
@@ -192,6 +232,15 @@ export function RunDetailView({
   // Logs are the primary detail on a run page, so the console starts expanded.
   const [consoleOpen, setConsoleOpen] = useState(true);
   const [consoleHeight, setConsoleHeight] = useState(CONSOLE_DEFAULT_HEIGHT);
+  const [layoutMode, setLayoutMode] = useState<RunDetailLayoutMode>(() =>
+    readStoredLayoutMode(),
+  );
+  const isWideViewport = useSyncExternalStore(
+    subscribeDesktopViewport,
+    desktopViewportSnapshot,
+    desktopViewportServerSnapshot,
+  );
+  const [leftRatio, setLeftRatio] = useState(() => readStoredLeftRatio());
   const [consoleTab, setConsoleTab] = useState<ConsoleTab>(() => {
     const tab = searchParams.get("console");
     return tab === "xcom" || tab === "artifacts" ? tab : "logs";
@@ -239,6 +288,9 @@ export function RunDetailView({
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const panesRef = useRef<HTMLDivElement>(null);
+  const leftRatioRef = useRef(leftRatio);
+  const splitDragCleanupRef = useRef<(() => void) | null>(null);
   const permissions = useMemo(() => run?.permissions ?? [], [run?.permissions]);
   const runLoaded = run !== null;
   const runStatus = run?.status ?? null;
@@ -257,6 +309,7 @@ export function RunDetailView({
   const logAttemptId = canViewDag ? logAttemptState : null;
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
   const noDagView = runLoaded && !canViewDag;
+  const effectiveSplit = layoutMode === "split" && isWideViewport && !noDagView;
   const canDownloadArtifacts = permissions.includes("task.download_artifacts");
   const canViewLogs = permissions.includes("task.view_logs");
   const canViewXcom = canViewDag && permissions.includes("task.view_xcom");
@@ -305,6 +358,13 @@ export function RunDetailView({
     onNavigate: handleLogSearchNavigate,
   });
   const { reset: resetLogSearch } = logSearch;
+
+  useEffect(
+    () => () => {
+      splitDragCleanupRef.current?.();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!visible) return;
@@ -609,6 +669,17 @@ export function RunDetailView({
     scrollLogTarget(body, element);
   }, [logScrollTarget]);
 
+  function changeLogView(next: LogViewMode) {
+    if (next === activeLogView) return;
+    setLogText("");
+    setLogOffset(0);
+    setLogEof(false);
+    setLogLoading(logAttemptId !== null);
+    setLogError(null);
+    setCopiedLog(false);
+    setLogView(next);
+  }
+
   function openLog(context: AttemptContext) {
     switchConsoleTab("logs");
     const sameTarget =
@@ -708,6 +779,96 @@ export function RunDetailView({
     }
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+  }
+
+  function changeLayoutMode() {
+    if (!canViewDag || noDagView || !isWideViewport) return;
+    const next: RunDetailLayoutMode = effectiveSplit ? "stacked" : "split";
+    if (next === layoutMode) return;
+    setLayoutMode(next);
+    writeStoredLayoutMode(next);
+    if (next === "split") setConsoleOpen(true);
+    setFitToken((value) => value + 1);
+  }
+
+  function commitLeftRatio(next: number, containerWidth?: number, refit = true) {
+    const clamped = clampLeftRatio(next, containerWidth);
+    leftRatioRef.current = clamped;
+    setLeftRatio(clamped);
+    writeStoredLeftRatio(clamped);
+    if (refit) setFitToken((value) => value + 1);
+  }
+
+  function beginSplitResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!effectiveSplit || event.button !== 0) return;
+    event.preventDefault();
+    const container = panesRef.current;
+    if (!container) return;
+    splitDragCleanupRef.current?.();
+    const rect = container.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const startX = event.clientX;
+    const startRatio = leftRatioRef.current;
+    const body = document.body;
+    const previousUserSelect = body.style.userSelect;
+    const previousCursor = body.style.cursor;
+    body.style.userSelect = "none";
+    body.style.cursor = "col-resize";
+    let cleaned = false;
+
+    function cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("blur", finish);
+      body.style.userSelect = previousUserSelect;
+      body.style.cursor = previousCursor;
+      if (splitDragCleanupRef.current === cleanup) splitDragCleanupRef.current = null;
+    }
+
+    function onMove(moveEvent: PointerEvent) {
+      const next = clampLeftRatio(
+        startRatio + (moveEvent.clientX - startX) / width,
+        width,
+      );
+      leftRatioRef.current = next;
+      setLeftRatio(next);
+    }
+
+    function finish() {
+      if (cleaned) return;
+      cleanup();
+      writeStoredLeftRatio(leftRatioRef.current);
+      setFitToken((value) => value + 1);
+    }
+
+    splitDragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("blur", finish);
+  }
+
+  function resetSplitRatio() {
+    if (!effectiveSplit) return;
+    const width = panesRef.current?.getBoundingClientRect().width;
+    commitLeftRatio(RUN_DETAIL_LAYOUT_DEFAULT_RATIO, width);
+  }
+
+  function handleSplitterKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!effectiveSplit) return;
+    const step = event.shiftKey ? 0.05 : 0.02;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") next = leftRatioRef.current - step;
+    else if (event.key === "ArrowRight") next = leftRatioRef.current + step;
+    else if (event.key === "Home") next = 0.3;
+    else if (event.key === "End") next = 0.7;
+    if (next === null) return;
+    event.preventDefault();
+    const width = panesRef.current?.getBoundingClientRect().width;
+    commitLeftRatio(next, width);
   }
 
   const inProgress = run?.status === "queued" || run?.status === "running";
@@ -1075,6 +1236,7 @@ export function RunDetailView({
       {run ? (
         <div
           className={`run-detail-workspace${noDagView ? " run-detail-workspace--no-dag" : ""}`}
+          data-layout-mode={effectiveSplit ? "split" : "stacked"}
           ref={workspaceRef}
         >
           {waiting.length > 0 ? (
@@ -1146,6 +1308,17 @@ export function RunDetailView({
               }
             />
           ) : null}
+          <div
+            className={`run-detail-panes${effectiveSplit ? " is-split" : ""}`}
+            ref={panesRef}
+            style={
+              effectiveSplit
+                ? {
+                    gridTemplateColumns: `minmax(0, ${leftRatio}fr) 10px minmax(0, ${1 - leftRatio}fr)`,
+                  }
+                : undefined
+            }
+          >
           {canViewDag ? (
             <div className="run-detail-canvas">
               <div className="run-detail-canvas__bar">
@@ -1161,6 +1334,24 @@ export function RunDetailView({
                   }
                 </span>
                 <Space size={8} className="run-detail-canvas__actions">
+                  {isWideViewport && !noDagView ? (
+                    <Button
+                      size="small"
+                      data-testid="run-layout-toggle"
+                      aria-pressed={effectiveSplit}
+                      title={effectiveSplit ? "Switch to stacked view" : "Switch to split view"}
+                      icon={
+                        effectiveSplit ? (
+                          <Rows2 aria-hidden="true" />
+                        ) : (
+                          <Columns2 aria-hidden="true" />
+                        )
+                      }
+                      onClick={changeLayoutMode}
+                    >
+                      {effectiveSplit ? "Stacked view" : "Split view"}
+                    </Button>
+                  ) : null}
                   {selectedNodeId !== null ? (
                     <Button size="small" data-testid="canvas-all-nodes" onClick={showAllNodes}>
                       All nodes
@@ -1212,14 +1403,42 @@ export function RunDetailView({
                     onOpenAttempts={openNodeAttempts}
                     className="is-fill"
                     fitToken={fitToken}
+                    orientation={effectiveSplit ? "vertical" : "horizontal"}
                   />
                 </OperatorCatalogProvider>
               )}
             </div>
           ) : null}
+          {effectiveSplit ? (
+            <div
+              className="run-detail-splitter"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize console and DAG panes"
+              aria-valuemin={30}
+              aria-valuemax={70}
+              aria-valuenow={Math.round(leftRatio * 100)}
+              tabIndex={0}
+              title="Drag to resize · Double-click to reset"
+              data-testid="run-layout-splitter"
+              onPointerDown={beginSplitResize}
+              onDoubleClick={resetSplitRatio}
+              onKeyDown={handleSplitterKeyDown}
+            >
+              <GripVertical aria-hidden="true" />
+            </div>
+          ) : null}
           <section
             className={`run-console${consoleOpen ? " is-open" : " is-collapsed"}`}
-            style={{ height: consoleOpen ? (noDagView ? "auto" : consoleHeight) : 52 }}
+            style={{
+              height: effectiveSplit
+                ? "auto"
+                : consoleOpen
+                  ? noDagView
+                    ? "auto"
+                    : consoleHeight
+                  : 52,
+            }}
             aria-label="Run console"
           >
             {canViewDag ? (
@@ -1331,13 +1550,7 @@ export function RunDetailView({
                           type="button"
                           data-testid="log-view-all"
                           aria-pressed={activeLogView === "all"}
-                          onClick={() => {
-                            setLogText("");
-                            setLogOffset(0);
-                            setLogEof(false);
-                            setLogLoading(logAttemptId !== null);
-                            setLogView("all");
-                          }}
+                          onClick={() => changeLogView("all")}
                           className={
                             activeLogView === "all"
                               ? "h-full rounded bg-surface px-2 font-medium text-foreground shadow-xs"
@@ -1350,13 +1563,7 @@ export function RunDetailView({
                           type="button"
                           data-testid="log-view-output"
                           aria-pressed={activeLogView === "output"}
-                          onClick={() => {
-                            setLogText("");
-                            setLogOffset(0);
-                            setLogEof(false);
-                            setLogLoading(logAttemptId !== null);
-                            setLogView("output");
-                          }}
+                          onClick={() => changeLogView("output")}
                           className={
                             activeLogView === "output"
                               ? "h-full rounded bg-surface px-2 font-medium text-foreground shadow-xs"
@@ -1512,13 +1719,13 @@ export function RunDetailView({
                         ref={logBodyRef}
                         onScroll={onLogScroll}
                         className="run-console__log"
+                        data-testid="attempt-log-viewport"
                       >
                         {logLoading && displayedLogText === "" ? (
-                          "Reading log"
+                          <span className="run-console__log-loading">Reading log</span>
                         ) : (
                           <AttemptLog
                             text={displayedLogText}
-                            terminal
                             matches={logSearch.matches}
                             activeMatchIndex={logSearch.activeIndex}
                             errorsOnly={logSearch.errorsOnly}
@@ -1582,6 +1789,7 @@ export function RunDetailView({
               </div>
             ) : null}
           </section>
+          </div>
           {canDownloadArtifacts &&
           visibleArtifacts.length > 0 &&
           effectiveConsoleTab !== "artifacts" ? (

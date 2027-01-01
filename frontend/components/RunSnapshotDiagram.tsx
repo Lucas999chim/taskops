@@ -12,6 +12,7 @@ import {
   triggerChildRunId,
   type AttemptRef,
 } from "@/lib/attemptStatus";
+import { autoLayoutVertical } from "@/lib/autoLayout";
 import { parseDefinition, type OperatorConfig } from "@/lib/dagDefinition";
 import { formatInMacau } from "@/lib/runDisplay";
 import { edgeId, isLabeledBranchNode, labeledEdgeProps } from "@/lib/dagFlow";
@@ -59,7 +60,10 @@ type SnapshotNodeData = {
   childRunId: number | null;
   markedSuccessBy: string | null;
   markedSuccessAt: string | null;
+  orientation: SnapshotOrientation;
 };
+
+export type SnapshotOrientation = "horizontal" | "vertical";
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
 
@@ -78,6 +82,7 @@ export function RunSnapshotDiagram({
   onOpenAttempts,
   className,
   fitToken = 0,
+  orientation = "horizontal",
 }: {
   definition: unknown;
   attempts: AttemptRef[];
@@ -86,10 +91,11 @@ export function RunSnapshotDiagram({
   onOpenAttempts: (nodeId: string) => void;
   className?: string;
   fitToken?: number;
+  orientation?: SnapshotOrientation;
 }) {
   const flow = useMemo(
-    () => snapshotFlow(definition, attempts, selectedNodeId),
-    [definition, attempts, selectedNodeId],
+    () => snapshotFlow(definition, attempts, selectedNodeId, orientation),
+    [definition, attempts, selectedNodeId, orientation],
   );
 
   if (flow.nodes.length === 0) {
@@ -99,9 +105,12 @@ export function RunSnapshotDiagram({
   return (
     <ReactFlowProvider>
       <SnapshotAttemptsContext.Provider value={onOpenAttempts}>
-        <div className={`run-snapshot${className ? ` ${className}` : ""}`}>
+        <div
+          className={`run-snapshot${className ? ` ${className}` : ""}`}
+          data-orientation={orientation}
+        >
           <ReactFlow
-            key={fitToken}
+            key={`${orientation}-${fitToken}`}
             nodes={flow.nodes}
             edges={flow.edges}
             nodeTypes={nodeTypes}
@@ -117,6 +126,7 @@ export function RunSnapshotDiagram({
             onNodeClick={(_event, node) => onSelectNode(node.id)}
             minZoom={SNAPSHOT_MIN_ZOOM}
             fitView
+            fitViewOptions={{ padding: 0.2 }}
             proOptions={{ hideAttribution: false }}
           >
             <Background gap={20} color="var(--border)" />
@@ -142,6 +152,9 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
   const duration = snapshotDuration(data.startedAt, data.finishedAt);
   const shownDuration = duration && duration !== "0ms" ? duration : null;
   const labeledBranch = isLabeledBranchNode({ data });
+  const vertical = data.orientation === "vertical";
+  const targetPosition = vertical ? Position.Top : Position.Left;
+  const sourcePosition = vertical ? Position.Bottom : Position.Right;
   const manualMarks =
     data.status === "success"
       ? singleNodeManualMarks(id, data.markedSuccessBy, data.markedSuccessAt)
@@ -194,11 +207,12 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
         className={className}
         data-missing={missing ? "true" : undefined}
         data-marked-success={marked ? "true" : undefined}
+        data-orientation={data.orientation}
         data-testid={`snapshot-node-${id}`}
         style={{ ["--operator-accent" as string]: accent }}
       >
         <span className="operator-node__accent" aria-hidden="true" />
-        <Handle type="target" position={Position.Left} isConnectable={false} style={handleStyle} />
+        <Handle type="target" position={targetPosition} isConnectable={false} style={handleStyle} />
         <div className="operator-node__body">
           <div className="operator-node__top">
             <span className="operator-node__icon" aria-hidden="true">
@@ -287,29 +301,51 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
         </div>
         {labeledBranch ? (
           <>
-            <span className="operator-node__port is-true" style={{ top: "36%" }}>
+            <span
+              className="operator-node__port is-true"
+              style={
+                vertical
+                  ? { top: "auto", right: "auto", bottom: 2, left: "36%", transform: "translateX(-50%)" }
+                  : { top: "36%" }
+              }
+            >
               true
             </span>
-            <span className="operator-node__port is-false" style={{ top: "72%" }}>
+            <span
+              className="operator-node__port is-false"
+              style={
+                vertical
+                  ? { top: "auto", right: "auto", bottom: 2, left: "72%", transform: "translateX(-50%)" }
+                  : { top: "72%" }
+              }
+            >
               false
             </span>
             <Handle
               type="source"
               id="true"
-              position={Position.Right}
-              style={{ ...handleStyle, top: "36%", background: "var(--tone-success-dot)" }}
+              position={sourcePosition}
+              style={{
+                ...handleStyle,
+                ...(vertical ? { left: "36%" } : { top: "36%" }),
+                background: "var(--tone-success-dot)",
+              }}
               isConnectable={false}
             />
             <Handle
               type="source"
               id="false"
-              position={Position.Right}
-              style={{ ...handleStyle, top: "72%", background: "var(--tone-failed-dot)" }}
+              position={sourcePosition}
+              style={{
+                ...handleStyle,
+                ...(vertical ? { left: "72%" } : { top: "72%" }),
+                background: "var(--tone-failed-dot)",
+              }}
               isConnectable={false}
             />
           </>
         ) : (
-          <Handle type="source" position={Position.Right} isConnectable={false} style={handleStyle} />
+          <Handle type="source" position={sourcePosition} isConnectable={false} style={handleStyle} />
         )}
       </div>
     </Popover>
@@ -463,15 +499,22 @@ function NodeHoverCard({
   );
 }
 
-export function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeId: string | null) {
+export function snapshotFlow(
+  definition: unknown,
+  attempts: AttemptRef[],
+  selectedNodeId: string | null,
+  orientation: SnapshotOrientation = "horizontal",
+) {
   const parsed = parseDefinition(definition);
+  const verticalPositions =
+    orientation === "vertical" ? autoLayoutVertical(parsed.nodes, parsed.edges) : null;
   const nodes: SnapshotNode[] = parsed.nodes.map((node) => {
     const attempt = attemptForNode(attempts, node.id);
     const operatorName = snapshotNodeLabel(node.operator, undefined);
     return {
       id: node.id,
       type: "snapshot",
-      position: node.position,
+      position: verticalPositions?.get(node.id) ?? node.position,
       draggable: false,
       connectable: false,
       selectable: false,
@@ -498,6 +541,7 @@ export function snapshotFlow(definition: unknown, attempts: AttemptRef[], select
         childRunId: triggerChildRunId(attempt),
         markedSuccessBy: attempt?.marked_success_by ?? null,
         markedSuccessAt: attempt?.marked_success_at ?? null,
+        orientation,
       },
     };
   });

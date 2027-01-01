@@ -157,7 +157,7 @@ export function TaskRunLogs({
     ];
   }, [logs, outputOnly, hideNodeIdentity]);
   function handleViewChange(next: LogViewMode) {
-    if (!canViewTechnicalLogs) return;
+    if (!canViewTechnicalLogs || next === activeView) return;
     if (onLogViewChange) onLogViewChange(next);
     else setInternalView(next);
   }
@@ -424,8 +424,9 @@ export function TaskRunLogs({
       <div
         ref={bodyRef}
         onScroll={onScroll}
+        data-testid="run-log-viewport"
         className={cn(
-          "flex-1 overflow-auto px-3 py-2",
+          "run-log-viewport flex-1 overflow-auto px-3 py-2",
           embedded ? "min-h-0" : "min-h-[180px] max-h-[calc(100dvh-30rem)]",
         )}
         tabIndex={0}
@@ -551,17 +552,14 @@ function NodeSegment({
   return (
     <div
       data-testid={`log-node-${node.node_id}`}
-      className={cn(
-        "overflow-hidden rounded-lg border",
-        failed ? "border-destructive/40 bg-destructive/5" : "border-border bg-surface-2/50",
-      )}
+      className={cn("run-log-segment overflow-hidden rounded-lg border", failed && "is-failed")}
     >
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
         className={cn(
-          "flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs outline-none transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50",
+          "run-log-segment__header flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50",
           failed ? "text-destructive" : "text-fg-secondary",
         )}
       >
@@ -596,7 +594,7 @@ function NodeSegment({
         ) : null}
       </button>
       {showBody ? (
-        <div className="border-t border-border px-2.5 py-2">
+        <div className="run-log-segment__body px-2.5 py-2">
           {node.log_omitted ? (
             <p className="mb-1 text-[11px] text-[var(--tone-cancelled-text)]">
               {hideIdentity
