@@ -27,7 +27,7 @@ import logging
 import threading
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -150,14 +150,52 @@ def _purge_expired_service_tokens(now: datetime) -> int:
 
 
 def _purge_stale_login_failures(now: datetime) -> int:
-    """Delete login-failure counters whose lockout window has fully elapsed."""
+    """Delete login-failure counters whose lockout window has fully elapsed.
+
+    Rows are deleted in keyset batches over the composite primary key
+    ``(scope, key)`` so each transaction stays short and the advisory lock is
+    released between batches. The DELETE repeats the stale-window predicate so
+    a row reset by a fresh failure after the batch read (``window_start >=
+    cutoff``) survives.
+    """
     cutoff = now - login_failure_window()
-    with immediate_transaction() as tx:
-        result = tx.session.execute(
-            delete(LoginFailure).where(LoginFailure.window_start < cutoff)
-        )
-        deleted = max(result.rowcount or 0, 0)
-        tx.commit()
+    deleted = 0
+    last: tuple[str, str] | None = None
+    while True:
+        with immediate_transaction() as tx:
+            statement = select(LoginFailure.scope, LoginFailure.key).where(
+                LoginFailure.window_start < cutoff
+            )
+            if last is not None:
+                last_scope, last_key = last
+                statement = statement.where(
+                    or_(
+                        LoginFailure.scope > last_scope,
+                        and_(
+                            LoginFailure.scope == last_scope,
+                            LoginFailure.key > last_key,
+                        ),
+                    )
+                )
+            rows = tx.session.execute(
+                statement.order_by(LoginFailure.scope.asc(), LoginFailure.key.asc()).limit(
+                    BATCH_ROWS
+                )
+            ).all()
+            if not rows:
+                tx.commit()
+                break
+            result = tx.session.execute(
+                delete(LoginFailure).where(
+                    tuple_(LoginFailure.scope, LoginFailure.key).in_(
+                        [(row[0], row[1]) for row in rows]
+                    ),
+                    LoginFailure.window_start < cutoff,
+                )
+            )
+            deleted += max(result.rowcount or 0, 0)
+            tx.commit()
+        last = (rows[-1][0], rows[-1][1])
     return deleted
 
 

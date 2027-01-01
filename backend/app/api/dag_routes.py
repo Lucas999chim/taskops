@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    INT4_MAX,
     Int4Id,
     current_actor,
     require,
@@ -311,7 +312,7 @@ def dashboard_summary_route(
     range: str = "24h",
     date_from: str | None = None,
     date_to: str | None = None,
-    folder_id: int | None = None,
+    folder_id: int | None = Query(default=None, ge=1, le=INT4_MAX),
 ) -> dict:
     """One aggregate payload for the homepage dashboard.
 
@@ -320,8 +321,9 @@ def dashboard_summary_route(
     never learn about tasks they cannot view. A user with no visible task gets
     a zero payload with HTTP 200, not a 403.
 
-    ``range`` is ``24h``, ``7d`` or ``custom``. Custom ranges use ``date_from``
-    and ``date_to`` calendar dates evaluated in the Macau time zone.
+    ``range`` is ``24h``, ``7d``, ``30d`` or ``custom``. Custom ranges use
+    ``date_from`` and ``date_to`` calendar dates evaluated in the Macau time
+    zone.
     """
     actor = current_actor(request)
     if is_service_account(actor):

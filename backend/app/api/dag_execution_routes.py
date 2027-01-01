@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    INT4_MAX,
     Int4Id,
     current_actor,
 )
@@ -62,7 +63,7 @@ router = APIRouter()
 def get_input_schema(
     dag_id: Int4Id,
     request: Request,
-    dag_version_id: int | None = None,
+    dag_version_id: int | None = Query(default=None, ge=1, le=INT4_MAX),
     node_id: str | None = None,
     session: Session = Depends(get_db),
 ) -> dict:

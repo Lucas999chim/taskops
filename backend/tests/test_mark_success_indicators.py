@@ -594,3 +594,12 @@ def test_dashboard_reports_marked_succeeded_and_excludes_marked_runs_from_issues
     assert payload["issues"]["failed_nodes"] == 0
     assert payload["failure_alert"]["failed_runs"] == 1
     assert payload["failure_alert"]["failed_nodes"] == 0
+
+    month = client.get("/dashboard/summary", params={"range": "30d"})
+    assert month.status_code == 200, month.text
+    month_payload = month.json()
+    assert month_payload["range"]["kind"] == "30d"
+    assert month_payload["kpis"]["marked_succeeded"] == 1
+    assert {
+        row["name"]: row for row in month_payload["tasks"]
+    }["dashboard marked task"]["marked_succeeded"] == 1

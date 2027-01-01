@@ -3,7 +3,8 @@
 Every paged list uses the same query parameters:
 
 - ``limit``: page size. Default 50. Minimum 1. Maximum 200.
-- ``offset``: number of matching rows to skip. Default 0. Minimum 0.
+- ``offset``: number of matching rows to skip. Default 0. Minimum 0,
+  maximum PostgreSQL INT4 ``2_147_483_647``.
 
 The JSON body is ``items``, ``total``, ``limit``, ``offset``, and ``has_more``.
 ``items`` keeps the fields that list returned before paging. ``total`` counts
@@ -22,6 +23,8 @@ from dataclasses import dataclass
 from fastapi import Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
+from app.api.deps import INT4_MAX
 
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 200
@@ -43,7 +46,11 @@ def get_page_params(
     offset: int = Query(
         0,
         ge=0,
-        description="Number of matching rows to skip. Defaults to 0.",
+        le=INT4_MAX,
+        description=(
+            "Number of matching rows to skip. Defaults to 0. "
+            "Must not exceed 2147483647."
+        ),
     ),
 ) -> PageParams:
     return PageParams(limit=limit, offset=offset)

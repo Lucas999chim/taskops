@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import select
 
 from app.database import get_session_factory
@@ -177,7 +178,7 @@ def test_runs_structured_filters(client):
         client.get(
             "/runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-02T00:00:00Z"
         ).status_code
-        == 400
+        == 422
     )
     recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
@@ -185,13 +186,13 @@ def test_runs_structured_filters(client):
     preset = client.get(f"/runs?started_from={recent}")
     assert preset.status_code == 200, preset.text
     # A from-only window older than 90 days is an unbounded history scan.
-    assert client.get("/runs?started_from=2026-01-01T00:00:00Z").status_code == 400
-    assert client.get("/runs?started_to=2026-01-01T00:00:00Z").status_code == 400
+    assert client.get("/runs?started_from=2026-01-01T00:00:00Z").status_code == 422
+    assert client.get("/runs?started_to=2026-01-01T00:00:00Z").status_code == 422
     assert (
         client.get(
             "/runs?started_from=2026-04-01T00:00:00Z&started_to=2026-01-01T00:00:00Z"
         ).status_code
-        == 400
+        == 422
     )
 
 
@@ -491,14 +492,14 @@ def test_node_runs_structured_filters_and_paging(client):
         client.get(
             "/node-runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-02T00:00:00Z"
         ).status_code
-        == 400
+        == 422
     )
     recent = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
     assert client.get(f"/node-runs?started_from={recent}").status_code == 200
-    assert client.get("/node-runs?started_from=2026-01-01T00:00:00Z").status_code == 400
-    assert client.get("/node-runs?started_to=2026-01-01T00:00:00Z").status_code == 400
+    assert client.get("/node-runs?started_from=2026-01-01T00:00:00Z").status_code == 422
+    assert client.get("/node-runs?started_to=2026-01-01T00:00:00Z").status_code == 422
     assert (
         client.get(
             "/node-runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-01T00:00:00Z"
@@ -519,7 +520,7 @@ def test_node_runs_structured_filters_and_paging(client):
                 "dry_run": True,
             },
         ).status_code
-        == 400
+        == 422
     )
 
 
@@ -807,3 +808,39 @@ def test_batch_clear_requires_task_clear_permission(client):
     )
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["cleared_runs"] == 1
+
+
+EXTREME_OFFSET_TIMESTAMPS = [
+    "9999-12-31T23:59:59-14:00",
+    "0001-01-01T00:00:00+14:00",
+]
+
+
+@pytest.mark.parametrize("endpoint", ["/runs", "/node-runs"])
+@pytest.mark.parametrize("field", ["started_from", "started_to"])
+@pytest.mark.parametrize("value", EXTREME_OFFSET_TIMESTAMPS)
+def test_extreme_timezone_offsets_in_run_ranges_return_422(
+    client, endpoint, field, value
+):
+    response = client.get(endpoint, params={field: value})
+    assert response.status_code == 422, (
+        endpoint,
+        field,
+        value,
+        response.status_code,
+        response.text,
+    )
+    assert isinstance(response.json()["detail"], str)
+
+
+@pytest.mark.parametrize("value", EXTREME_OFFSET_TIMESTAMPS)
+def test_extreme_timezone_offsets_in_batch_clear_return_422(client, value):
+    response = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "filter": {"kind": "formal", "started_from": value, "started_to": value},
+            "dry_run": True,
+        },
+    )
+    assert response.status_code == 422, (value, response.status_code, response.text)
+    assert isinstance(response.json()["detail"], str)

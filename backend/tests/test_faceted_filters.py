@@ -235,7 +235,7 @@ def test_runs_multi_value_filters_and_compat(client):
     over = client.get(
         "/runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-02T00:00:00Z"
     )
-    assert over.status_code == 400
+    assert over.status_code == 422
     exact = client.get(
         "/runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-01T00:00:00Z"
     )
@@ -315,7 +315,7 @@ def test_node_runs_multi_value_filters_and_compat(client):
         client.get(
             "/node-runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-02T00:00:00Z"
         ).status_code
-        == 400
+        == 422
     )
     preview = client.post(
         "/node-runs/batch-clear",
@@ -349,5 +349,5 @@ def test_node_runs_multi_value_filters_and_compat(client):
                 "dry_run": True,
             },
         ).status_code
-        == 400
+        == 422
     )

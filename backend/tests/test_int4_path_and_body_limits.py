@@ -75,6 +75,8 @@ def _bounds(node: object) -> tuple[list[int], list[int]]:
 
 
 def _has_int(node: object) -> bool:
+    if node is bool:
+        return False
     if node is int:
         return True
     if isinstance(node, type) and issubclass(node, int):
@@ -86,6 +88,25 @@ def _has_int(node: object) -> bool:
             _has_int(item) for item in node.__metadata__
         )
     return any(_has_int(item) for item in typing.get_args(node))
+
+
+def _iter_query_params(dependant) -> Iterator[object]:
+    yield from dependant.query_params
+    for child in dependant.dependencies:
+        yield from _iter_query_params(child)
+
+
+TARGET_INT4_QUERY_PARAMS = {
+    ("/audits", "offset"),
+    ("/runs", "offset"),
+    ("/node-runs", "offset"),
+    ("/dags/{dag_id}/runs", "offset"),
+    ("/dags/{dag_id}/debug-runs", "offset"),
+    ("/dags/{dag_id}/dry-runs", "offset"),
+    ("/dashboard/summary", "folder_id"),
+    ("/dags/{dag_id}/export", "version_id"),
+    ("/dags/{dag_id}/input-schema", "dag_version_id"),
+}
 
 
 def _url(template: str, values: dict[str, str]) -> str:
@@ -254,8 +275,278 @@ def test_endpoint_body_and_nested_alert_config_reject_int4_overflow(client) -> N
         assert response.status_code == 422, (path, response.status_code, response.text)
 
     # Nested alert_config values are validated during normalization.
-    body = schemas.FailureAlertsWrite.model_validate(
-        {"alert_config": {"smtp_connection_id": OVER_INT4}}
+    for nested in (
+        {"smtp_connection_id": OVER_INT4},
+        {"alert_smtp_connection_id": OVER_INT4},
+        {"http_connection_id": OVER_INT4},
+        {"alert_http_connection_id": OVER_INT4},
+        {"sla_seconds": OVER_INT4},
+        {"sla_seconds": HUGE_INT},
+        {"sla_seconds": 0},
+        {"sla_seconds": -1},
+    ):
+        body = schemas.FailureAlertsWrite.model_validate({"alert_config": nested})
+        with pytest.raises(ValueError):
+            body.normalized()
+
+
+def test_every_fastapi_integer_query_parameter_has_int4_bounds() -> None:
+    int_params: list[tuple[str, str, list[int], list[int]]] = []
+    for route in _iter_routes(app.routes):
+        for param in _iter_query_params(route.dependant):
+            if not _has_int(param.field_info.annotation):
+                continue
+            ge, le = _bounds(param.field_info)
+            int_params.append((route.path, param.name, ge, le))
+
+    found = {(path, name) for path, name, _ge, _le in int_params}
+    assert TARGET_INT4_QUERY_PARAMS <= found
+    assert len(int_params) >= 16
+    for path, name, ge, le in int_params:
+        assert le, (path, name, "missing le", ge, le)
+        assert all(bound <= INT4_MAX for bound in le), (path, name, "le", ge, le)
+
+
+def test_every_pydantic_integer_field_has_explicit_int4_bound() -> None:
+    found = 0
+    for name in dir(schemas):
+        model = getattr(schemas, name)
+        if not (
+            isinstance(model, type)
+            and issubclass(model, BaseModel)
+            and model is not BaseModel
+        ):
+            continue
+        for field_name, field in model.model_fields.items():
+            if not _has_int(field.annotation):
+                continue
+            ge, le = _bounds(field)
+            assert le, (name, field_name, "missing le", ge, le)
+            assert all(bound <= INT4_MAX for bound in le), (
+                name,
+                field_name,
+                "le",
+                ge,
+                le,
+            )
+            found += 1
+    assert found >= 50
+
+
+@pytest.mark.parametrize("candidate", [OVER_INT4, HUGE_INT, -1])
+def test_integer_query_parameters_reject_out_of_range_values(client, candidate) -> None:
+    created = client.post("/dags", json={"name": "int4-query-dag", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    urls = [
+        f"/audits?offset={candidate}",
+        f"/runs?offset={candidate}",
+        f"/node-runs?offset={candidate}",
+        f"/dags/{dag_id}/runs?offset={candidate}",
+        f"/dags/{dag_id}/debug-runs?offset={candidate}",
+        f"/dags/{dag_id}/dry-runs?offset={candidate}",
+        f"/dashboard/summary?range=24h&folder_id={candidate}",
+        f"/dags/{dag_id}/export?source=version&version_id={candidate}",
+        f"/dags/{dag_id}/input-schema?dag_version_id={candidate}",
+    ]
+    for url in urls:
+        response = client.get(url)
+        assert response.status_code == 422, (url, response.status_code, response.text)
+    if candidate > 0:
+        # The log byte offset keeps its existing negative-offset 400 contract.
+        log = client.get(f"/runs/1/attempts/1/log?offset={candidate}")
+        assert log.status_code == 422, (log.status_code, log.text)
+
+
+def test_integer_query_parameters_accept_int4_max(client) -> None:
+    created = client.post("/dags", json={"name": "int4-query-valid", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    for url in (
+        f"/audits?offset={INT4_MAX}",
+        f"/runs?offset={INT4_MAX}",
+        f"/node-runs?offset={INT4_MAX}",
+        f"/dags/{dag_id}/runs?offset={INT4_MAX}",
+        f"/dags/{dag_id}/debug-runs?offset={INT4_MAX}",
+        f"/dags/{dag_id}/dry-runs?offset={INT4_MAX}",
+    ):
+        response = client.get(url)
+        assert response.status_code == 200, (url, response.status_code, response.text)
+        assert response.json()["items"] == []
+
+    dashboard = client.get(f"/dashboard/summary?range=30d&folder_id={INT4_MAX}")
+    assert dashboard.status_code == 200, dashboard.text
+    export = client.get(
+        f"/dags/{dag_id}/export?source=version&version_id={INT4_MAX}"
     )
-    with pytest.raises(ValueError, match="between 1 and"):
-        body.normalized()
+    assert export.status_code == 404, export.text
+    input_schema = client.get(
+        f"/dags/{dag_id}/input-schema?dag_version_id={INT4_MAX}"
+    )
+    assert input_schema.status_code == 404, input_schema.text
+    assert client.get("/runs?limit=201").status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("model", "base", "field", "valid"),
+    [
+        (schemas.DagCreate, {"name": "x"}, "concurrency", 4),
+        (schemas.DagUpdate, {}, "concurrency", 4),
+        (
+            schemas.DataSourceCreate,
+            {"name": "x", "jdbc_url": "jdbc:postgresql://h/db"},
+            "max_concurrency",
+            2,
+        ),
+        (schemas.DataSourceUpdate, {}, "max_concurrency", 2),
+        (
+            schemas.HostCreate,
+            {"name": "x", "hostname": "127.0.0.1"},
+            "max_concurrency",
+            2,
+        ),
+        (schemas.HostUpdate, {}, "max_concurrency", 2),
+        (
+            schemas.HttpConnectionCreate,
+            {"name": "x", "base_url": "https://example.com"},
+            "max_concurrency",
+            2,
+        ),
+        (schemas.HttpConnectionUpdate, {}, "max_concurrency", 2),
+        (
+            schemas.SmtpConnectionCreate,
+            {"name": "x", "host": "127.0.0.1", "from_address": "ops@example.com"},
+            "max_concurrency",
+            2,
+        ),
+        (schemas.SmtpConnectionUpdate, {}, "max_concurrency", 2),
+        (schemas.FailureAlertsWrite, {}, "sla_seconds", 60),
+        (schemas.PythonSyntaxHint, {"message": "x"}, "line", 1),
+    ],
+)
+def test_pydantic_non_id_integer_fields_reject_out_of_range(
+    model, base, field, valid
+) -> None:
+    parsed = model.model_validate({**base, field: valid})
+    assert getattr(parsed, field) == valid
+    for candidate in (0, -1, OVER_INT4, HUGE_INT):
+        with pytest.raises(ValidationError):
+            model.model_validate({**base, field: candidate})
+
+
+def test_dag_concurrency_http_bounds(client) -> None:
+    for candidate in (0, -1, OVER_INT4, HUGE_INT):
+        rejected = client.post(
+            "/dags",
+            json={"name": f"bad-concurrency-{candidate}", "concurrency": candidate},
+        )
+        assert rejected.status_code == 422, (
+            candidate,
+            rejected.status_code,
+            rejected.text,
+        )
+    for candidate in (1, 4, 100):
+        created = client.post(
+            "/dags", json={"name": f"good-concurrency-{candidate}", "concurrency": candidate}
+        )
+        assert created.status_code == 201, (candidate, created.text)
+        assert created.json()["concurrency"] == candidate
+        dag_id = created.json()["id"]
+        for bad in (0, -1, OVER_INT4, HUGE_INT):
+            rejected = client.patch(
+                f"/dags/{dag_id}", json={"concurrency": bad}
+            )
+            assert rejected.status_code == 422, (
+                bad,
+                rejected.status_code,
+                rejected.text,
+            )
+        patched = client.patch(f"/dags/{dag_id}", json={"concurrency": 2})
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["concurrency"] == 2
+
+
+@pytest.mark.parametrize(
+    ("path", "base"),
+    [
+        (
+            "data-sources",
+            {
+                "name": "ds",
+                "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/app",
+            },
+        ),
+        ("hosts", {"name": "host", "hostname": "127.0.0.1"}),
+        ("http-connections", {"name": "http", "base_url": "https://example.com"}),
+        (
+            "smtp-connections",
+            {"name": "smtp", "host": "127.0.0.1", "from_address": "ops@example.com"},
+        ),
+    ],
+)
+def test_connection_max_concurrency_http_bounds(client, path, base) -> None:
+    for candidate in (0, -1, OVER_INT4, HUGE_INT):
+        rejected = client.post(
+            f"/{path}",
+            json={
+                **base,
+                "name": f"bad-{base['name']}-{candidate}",
+                "max_concurrency": candidate,
+            },
+        )
+        assert rejected.status_code == 422, (
+            path,
+            candidate,
+            rejected.status_code,
+            rejected.text,
+        )
+    created = client.post(
+        f"/{path}",
+        json={**base, "name": f"valid-{base['name']}", "max_concurrency": 4},
+    )
+    assert created.status_code == 201, (path, created.text)
+    resource_id = created.json()["id"]
+    for candidate in (0, -1, OVER_INT4, HUGE_INT):
+        rejected = client.patch(
+            f"/{path}/{resource_id}", json={"max_concurrency": candidate}
+        )
+        assert rejected.status_code == 422, (
+            path,
+            candidate,
+            rejected.status_code,
+            rejected.text,
+        )
+    patched = client.patch(f"/{path}/{resource_id}", json={"max_concurrency": 2})
+    assert patched.status_code == 200, (path, patched.text)
+    assert patched.json()["max_concurrency"] == 2
+
+
+def test_failure_alert_int4_http_bounds(client) -> None:
+    created = client.post(
+        "/dags", json={"name": "alert-int4-bounds", "concurrency": 1}
+    )
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    bodies = [
+        {"sla_seconds": OVER_INT4},
+        {"sla_seconds": HUGE_INT},
+        {"sla_seconds": 0},
+        {"sla_seconds": -1},
+        {"smtp_connection_id": OVER_INT4},
+        {"alert_smtp_connection_id": OVER_INT4},
+        {"alert_http_connection_id": OVER_INT4},
+        {"alert_config": {"sla_seconds": OVER_INT4}},
+        {"alert_config": {"sla_seconds": HUGE_INT}},
+        {"alert_config": {"sla_seconds": 0}},
+        {"alert_config": {"sla_seconds": -1}},
+        {"alert_config": {"sla_seconds": 604801}},
+        {"alert_config": {"smtp_connection_id": OVER_INT4}},
+        {"alert_config": {"alert_smtp_connection_id": OVER_INT4}},
+        {"alert_config": {"http_connection_id": OVER_INT4}},
+        {"alert_config": {"alert_http_connection_id": OVER_INT4}},
+    ]
+    for body in bodies:
+        put = client.put(f"/dags/{dag_id}/failure-alerts", json=body)
+        assert put.status_code == 422, (body, put.status_code, put.text)
+        test = client.post(f"/dags/{dag_id}/failure-alerts/test", json=body)
+        assert test.status_code == 422, (body, test.status_code, test.text)
