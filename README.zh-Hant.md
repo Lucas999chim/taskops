@@ -305,7 +305,7 @@ success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 
 
 debug、try-run 與 dry-run 不計入 `concurrency`。`PATCH /dags/{id}` 帶 `{"concurrency": N}` 可以變更上限（`N >= 1`）。仍然具有 `single_run` 的資料庫，無論 `true` 或 `false` 都會遷移為 `concurrency = 1`。
 
-存取遵循統一模型：LDAP 使用者必須獲 LDAP 白名單允許（否則拒絕），全域管理員由 `user_identities.is_global_admin` 識別，所有非管理員資源存取透過 Teams 加上 Folder／Task ACL 授予（未授權時預設拒絕）。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急管理員。任務權限透過 14 項原子權限與 4 個內建系統 Role（`Viewer`、`Runner`、`Operator`、`Editor`）管理；API Client 可綁定至任一 Role（預設為 `Runner`），且僅能對明確授權的任務操作。不再使用 LDAP 群組角色映射。
+存取遵循統一模型：LDAP 使用者必須獲 LDAP 白名單允許（否則拒絕），全域管理員由 `user_identities.is_global_admin` 識別，所有非管理員資源存取透過 Teams 加上 Folder／Task ACL 授予（未授權時預設拒絕）。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急管理員。任務權限透過 15 項原子權限與 4 個內建系統 Role（`Viewer`、`Runner`、`Operator`、`Editor`）管理；API Client 可綁定至任一 Role（預設為 `Runner`），且僅能對明確授權的任務操作。不再使用 LDAP 群組角色映射。
 
 業務 audit 寫入維持 insert-only。ORM 事件與 PostgreSQL trigger 會拒絕 `UPDATE` 與 `DELETE`。admin 可以 `DELETE /audits/{id}`，或以 `{"before": "<iso timestamp>"}` 呼叫 `POST /audits/purge`。該路徑會為該語句設定 `audit_purge_guard.flag`，然後清除它。其他角色會收到 403。Audit Log 預設為 `Last 7 days`，僅提供 `Last 24 hours`、`Last 7 days`、`Last 30 days` 與 `Custom`（沒有 `All`），並在前後端一致強制 90 日上限；`GET /audits/facets` 僅限 admin，且與 `GET /audits` 使用相同的有界時間窗。
 
@@ -407,25 +407,25 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 回應會保留 run id 1，並將其轉回 `queued`。具有 node 的版本會依拓撲順序重新嘗試這些 node；`{"cascade":false}` 僅重新嘗試 roots。邊具有 cycle 的版本會回傳 `400` 與 `downstream_traversal_failed`，寫入 `clear_rejected`，run 維持不變。
 
-## 原子權限與系統角色（RBAC，14 項原子權限）
+## 原子權限與系統角色（RBAC，15 項原子權限）
 
-TaskOps 採用 14 項原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為兩組顯示：
+TaskOps 採用 15 項原子權限進行任務層級存取控制，於 **Admin → Roles** 內分為兩組顯示：
 
 - **Tasks（7）**：`task.view`（View tasks & runs）、`task.trigger`（Run task）、`task.select_version`（Choose run version）、`task.edit`（Edit design & settings）、`task.publish`（Publish & manage versions）、`task.delete`（Delete task）、`task.manage_access`（Manage task access）
-- **Runs（7）**：`task.view_dag`（View run DAG）、`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
+- **Runs（8）**：`task.view_dag`（View run DAG）、`task.view_node_runs`（View node runs）、`task.view_logs`（View technical logs）、`task.view_xcom`（View XCom outputs）、`task.download_artifacts`（Download artifacts）、`task.cancel`（Cancel runs）、`task.clear`（Clear & rerun nodes）、`task.mark_success`（Mark runs / nodes success）
 
-`task.view_dag` 控制 run 圖形結構的可見性。未持有此權限的人類呼叫者所取得的 run payload 會移除 DAG definition 與節點層 attempts，日誌會合併為中性的 run-output 輸出，artifact 列表亦不顯示節點歸屬。Runs 頁面的 **Node Runs** 分頁與其任務篩選仍會顯示：未持有 `task.view_dag` 時，開啟該分頁會顯示 `No node runs visible with your current role permissions.` 權限空狀態，任務篩選僅列出呼叫者具備檢視權限的任務，`GET /node-runs` 會回傳 `200` 且僅包含可見的 node runs（無任何授權時為空清單），僅於指定未授權的 `dag_id` 時回傳 `403`。此權限在 `Viewer` 與 `Runner` 預設關閉，在 `Operator` 與 `Editor` 預設開啟。
+`task.view_dag` 控制 run 圖形結構的可見性，`task.view_node_runs` 則獨立控制 Node Runs 的存取。未持有 `task.view_dag` 的人類呼叫者所取得的 run payload 會移除 DAG definition 與節點層 attempts，日誌會合併為中性的 run-output 輸出，artifact 列表亦不顯示節點歸屬。Runs 頁面的 **Node Runs** 分頁與分頁切換列在未持有 `task.view_node_runs` 時完全隱藏（直接存取 `?tab=node-runs` 會回退至 Task Runs），`GET /node-runs` 僅列出呼叫者具備 `task.view_node_runs` 的任務（無任何授權時為空清單），指定未授權的 `dag_id` 時回傳 `403`。兩項權限在 `Viewer` 與 `Runner` 預設關閉，在 `Operator` 與 `Editor` 預設開啟。
 
 4 個內建系統 Role 及其預設權限：
 
 - **Viewer**：`task.view`、`task.download_artifacts`
 - **Runner**：`task.view`、`task.download_artifacts`、`task.trigger`
-- **Operator**：`task.view`、`task.view_dag`、`task.download_artifacts`、`task.view_xcom`、`task.view_logs`、`task.trigger`、`task.cancel`、`task.clear`、`task.mark_success`
+- **Operator**：`task.view`、`task.view_dag`、`task.view_node_runs`、`task.download_artifacts`、`task.view_xcom`、`task.view_logs`、`task.trigger`、`task.cancel`、`task.clear`、`task.mark_success`
 - **Editor**：Operator 的全部權限，另加 `task.select_version`、`task.edit`、`task.publish`
 
 API Client（Admin → API Clients）透過 `role_id` 各自綁定一個獨立的 Role row；建立時省略 `role_id` 則預設為 `Runner`。API Client 僅會對明確授權的任務即時套用所綁定 Role 的權限，變更 Role 會在下一次請求立即生效。`GET /roles` 會回傳 `in_use` 與 `usage_counts`（`tasks`、`folders`、`service_accounts`）。於 Admin → Roles 中，`In use` 數量可點擊開啟唯讀的 `Role usage` 對話框，每列的動作選單亦提供 `View usage`；`GET /roles/{id}/usage` 會回傳綁定的任務、資料夾與 API Client，刪除仍在使用中的 Role 會回傳 `409` 並列出綁定的 API Client 名稱。
 
-Global Admin 可透過 `PATCH /roles/{id}` 修改 4 個內建系統 Role 的權限勾選（嘗試改名回傳 `409` `system role name cannot be changed`，刪除維持 `409` `system role is protected`）。當系統 Role 權限異於預設值時，`GET /roles` 會回傳 `default_permissions` 與 `is_customized: true`，介面亦會顯示 **Customized** 徽章與 **Reset** 按鈕（呼叫 `POST /roles/{id}/reset` 並寫入 `role_reset` 稽核紀錄）。`ensure_system_roles` 會透過 `system_settings` 的 `rbac_atomic_permissions_version`（現行值為 `3`）執行一次性冪等升級：v1→v2 為舊有 8 權限系統 Role 與自訂 Role 執行回填，v2→v3 為 `Operator` 與 `Editor` 加入 `task.view_dag`，並為已持有 `task.clear`、`task.mark_success`、`task.edit` 或 `task.view_logs` 的自訂 Role 回填該權限。標記達到 v3 後，重啟服務或呼叫 `GET /roles` 均不會覆寫管理員的自訂權限。Alembic `0010_service_account_role_id` 會遷移舊有 `Service Account` 系統 Role：若原 Role 維持預設權限，其 API Client 改綁定至 `Runner`；若該 Role 已被自訂，則轉為一般自訂 Role；全新資料庫只會建立 4 個人類系統 Role。
+Global Admin 可透過 `PATCH /roles/{id}` 修改 4 個內建系統 Role 的權限勾選（嘗試改名回傳 `409` `system role name cannot be changed`，刪除維持 `409` `system role is protected`）。當系統 Role 權限異於預設值時，`GET /roles` 會回傳 `default_permissions` 與 `is_customized: true`，介面亦會顯示 **Customized** 徽章與 **Reset** 按鈕（呼叫 `POST /roles/{id}/reset` 並寫入 `role_reset` 稽核紀錄）。`ensure_system_roles` 會透過 `system_settings` 的 `rbac_atomic_permissions_version`（現行值為 `4`）執行一次性冪等升級：v1→v2 為舊有 8 權限系統 Role 與自訂 Role 執行回填，v2→v3 為 `Operator` 與 `Editor` 加入 `task.view_dag` 並回填已持有相關權限的自訂 Role，v3→v4 為 `Operator` 與 `Editor` 加入 `task.view_node_runs`，並為已持有 `task.view_dag`、`task.clear`、`task.mark_success`、`task.edit` 或 `task.view_logs` 的自訂 Role 回填該權限。標記達到 v4 後，重啟服務或呼叫 `GET /roles` 均不會覆寫管理員的自訂權限。Alembic `0010_service_account_role_id` 會遷移舊有 `Service Account` 系統 Role：若原 Role 維持預設權限，其 API Client 改綁定至 `Runner`；若該 Role 已被自訂，則轉為一般自訂 Role；全新資料庫只會建立 4 個人類系統 Role。
 
 Admin 採用統一的單層分頁佈局（Users、Teams、Roles、Folders、Appearance、API Clients、API Docs、Plugins、Audit Log、System Health），`+ Add user` 開啟單一對話框並提供 LDAP 與 Local 切換。任務工作區的 Tasks explorer 提供可搜尋、可收合的資料夾與任務導覽，並包含重新整理與 New 選單。
 

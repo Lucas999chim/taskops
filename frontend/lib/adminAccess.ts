@@ -1,6 +1,6 @@
 export type PermissionGroupKey = "tasks" | "runs";
 
-export type PermissionDefinition = readonly [key: string, label: string];
+export type PermissionDefinition = readonly [key: string, label: string, description?: string];
 
 export type PermissionGroup = {
   key: PermissionGroupKey;
@@ -27,6 +27,11 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
     label: "Runs",
     permissions: [
       ["task.view_dag", "View run DAG"],
+      [
+        "task.view_node_runs",
+        "View node runs",
+        "Access the Node Runs list and per-node execution history.",
+      ],
       ["task.view_logs", "View technical logs"],
       ["task.view_xcom", "View XCom outputs"],
       ["task.download_artifacts", "Download artifacts"],

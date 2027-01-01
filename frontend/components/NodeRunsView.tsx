@@ -777,7 +777,7 @@ export function NodeRunsView({
                           error
                             ? "Use Retry above to load the list again."
                             : noDagAccess
-                              ? "Ask an administrator for the View run DAG permission on a task to see its node runs."
+                              ? "Ask an administrator for the View node runs permission on a task to see its node runs."
                               : filtersActive
                                 ? "Clear or adjust the filters to see more node runs."
                                 : EMPTY_COPY.hint

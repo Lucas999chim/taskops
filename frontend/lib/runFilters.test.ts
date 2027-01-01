@@ -279,6 +279,24 @@ describe("filtersFromParams", () => {
     );
   });
 
+  it("reads preset ranges from the URL and falls back to 24h for invalid values", () => {
+    expect(filtersFromParams(new URLSearchParams("range=7d")).range).toBe("7d");
+    expect(filtersFromParams(new URLSearchParams("range=30d")).range).toBe("30d");
+    expect(filtersFromParams(new URLSearchParams("range=1h")).range).toBe("1h");
+    expect(filtersFromParams(new URLSearchParams("range=999d")).range).toBe("24h");
+  });
+
+  it("keeps explicit custom boundaries ahead of a range parameter", () => {
+    const filters = filtersFromParams(
+      new URLSearchParams(
+        "range=7d&started_from=2026-01-09T16:00:00Z&started_to=2026-01-10T15:59:59Z",
+      ),
+    );
+    expect(filters.range).toBe("custom");
+    expect(filters.from).not.toBe("");
+    expect(filters.to).not.toBe("");
+  });
+
   it("ignores unknown values and keeps the default formal kind", () => {
     const filters = filtersFromParams(
       new URLSearchParams("kind=bogus&status=bogus&dag_id=abc&trigger=bogus"),
@@ -318,6 +336,19 @@ describe("nodeFiltersFromParams", () => {
     expect(filters.statuses).toEqual(["failed"]);
     expect(filters.node).toBe("load");
     expect(filters.operators).toEqual(["bash"]);
+  });
+
+  it("keeps node-only statuses such as skipped and rescheduled and drops unknown ones", () => {
+    const filters = nodeFiltersFromParams(
+      new URLSearchParams("status=skipped&status=rescheduled&status=failed&status=bogus"),
+    );
+    expect(filters.statuses).toEqual(["skipped", "rescheduled", "failed"]);
+  });
+
+  it("reads a node runs range parameter from the URL", () => {
+    const filters = nodeFiltersFromParams(new URLSearchParams("tab=node-runs&range=30d"));
+    expect(filters.range).toBe("30d");
+    expect(filters.statuses).toEqual([]);
   });
 
   it("keeps a custom plugin operator id from the URL", () => {

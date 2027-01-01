@@ -19,6 +19,7 @@ export function isSessionEnding() {
 export type TaskPermission =
   | "task.view"
   | "task.view_dag"
+  | "task.view_node_runs"
   | "task.download_artifacts"
   | "task.view_xcom"
   | "task.view_logs"

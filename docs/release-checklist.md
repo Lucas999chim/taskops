@@ -95,25 +95,26 @@ assert len(OPERATORS) == 23
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert ATOMIC_PERMISSIONS == (
-    "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
-    "task.view_logs", "task.trigger", "task.select_version", "task.cancel",
-    "task.clear", "task.mark_success", "task.edit", "task.publish",
+    "task.view", "task.view_dag", "task.view_node_runs", "task.download_artifacts",
+    "task.view_xcom", "task.view_logs", "task.trigger", "task.select_version",
+    "task.cancel", "task.clear", "task.mark_success", "task.edit", "task.publish",
     "task.delete", "task.manage_access",
 )
-assert len(ATOMIC_PERMISSIONS) == 14
+assert len(ATOMIC_PERMISSIONS) == 15
 assert "task.view_dag" in ATOMIC_PERMISSIONS
+assert "task.view_node_runs" in ATOMIC_PERMISSIONS
 assert SYSTEM_ROLES == {
     "Viewer": frozenset({"task.view", "task.download_artifacts"}),
     "Runner": frozenset({"task.view", "task.download_artifacts", "task.trigger"}),
     "Operator": frozenset({
-        "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
-        "task.view_logs", "task.trigger", "task.cancel", "task.clear",
-        "task.mark_success",
+        "task.view", "task.view_dag", "task.view_node_runs", "task.download_artifacts",
+        "task.view_xcom", "task.view_logs", "task.trigger", "task.cancel",
+        "task.clear", "task.mark_success",
     }),
     "Editor": frozenset({
-        "task.view", "task.view_dag", "task.download_artifacts", "task.view_xcom",
-        "task.view_logs", "task.trigger", "task.select_version", "task.cancel",
-        "task.clear", "task.mark_success", "task.edit", "task.publish",
+        "task.view", "task.view_dag", "task.view_node_runs", "task.download_artifacts",
+        "task.view_xcom", "task.view_logs", "task.trigger", "task.select_version",
+        "task.cancel", "task.clear", "task.mark_success", "task.edit", "task.publish",
     }),
 }
 assert len(SYSTEM_ROLES) == 4
@@ -124,7 +125,7 @@ print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), len(ATOMIC_PERMISSIONS), len(SYS
 PY
 ```
 
-Expected: it prints `OK I understand there is no automatic rollback, and I confirm. 23 14 4 admin` with no AssertionError.
+Expected: it prints `OK I understand there is no automatic rollback, and I confirm. 23 15 4 admin` with no AssertionError.
 
 ---
 
@@ -184,9 +185,9 @@ Precondition: signed in with task edit/publish permission.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Run the B4 constant self-check | `ATOMIC_PERMISSIONS` has exactly 14 entries including `task.view_dag`; `SYSTEM_ROLES` has exactly four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) matching the role matrix |
+| 1 | Run the B4 constant self-check | `ATOMIC_PERMISSIONS` has exactly 15 entries including `task.view_dag` and `task.view_node_runs`; `SYSTEM_ROLES` has exactly four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) matching the role matrix |
 | 2 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin` and `LOCAL_ADMIN_PASSWORD`; the password hashes the single local emergency admin (`user_identities.is_global_admin = true`) on first boot |
-| 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) are protected in Roles; 14 atomic permissions exist (Tasks 7 / Runs 7, including `task.view_dag`); API Clients bind to roles and default to `Runner` |
+| 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles (`Viewer`, `Runner`, `Operator`, `Editor`) are protected in Roles; 15 atomic permissions exist (Tasks 7 / Runs 8, including `task.view_dag` and `task.view_node_runs`); `View node runs` is on by default for `Operator` and `Editor` and off for `Viewer` and `Runner`; API Clients bind to roles and default to `Runner` |
 | 4 | Sign in as Viewer / Runner / Operator / Editor in turn | Capabilities match the system role matrix: Viewer cannot trigger a Run; Runner can trigger but cannot cancel, clear, or mark success; Operator can also view the DAG, logs, and XCom; Editor can also edit and publish; non-admin users cannot change `/admin` settings (403); only Global Admin can manage Global variables |
 | 5 | Try to create a second local emergency admin through the UI or API | No such entry exists; the local emergency admin stays single |
 
@@ -775,7 +776,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 
 | Point | Case rule (agreed by Lucas) | Repo-status note |
 |---|---|---|
-| Roles | The four system roles `Viewer` / `Runner` / `Operator` / `Editor` plus the local emergency admin (14 atomic permissions, including `task.view_dag`) | Enforced by the unified model: `user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs (`role_mappings` dropped in Alembic `0009`) |
+| Roles | The four system roles `Viewer` / `Runner` / `Operator` / `Editor` plus the local emergency admin (15 atomic permissions, including `task.view_dag` and `task.view_node_runs`) | Enforced by the unified model: `user_identities.is_global_admin` + LDAP Allowlist + Teams / Folder & Task ACLs (`role_mappings` dropped in Alembic `0009`) |
 | Clear allowed when | **Not** `running` **and not** `queued` | Enforced by `clear_policy.py` |
 | Clear cascade | The dialog **defaults to cascading downstream, switchable off** | Default checked, can be unchecked in the UI |
 | Clear confirmation text | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` matches |

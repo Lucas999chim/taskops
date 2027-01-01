@@ -126,6 +126,7 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
         permissions: [
           "task.view",
           "task.view_dag",
+          "task.view_node_runs",
           "task.download_artifacts",
           "task.trigger",
         ],

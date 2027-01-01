@@ -1,8 +1,8 @@
 """Run DAG visibility is an independent atomic permission.
 
 Viewers and Runners read the run summary, inputs, artifacts, and output logs
-without seeing the graph snapshot or node-level attempts. Node Runs only lists
-tasks where the caller effectively holds ``task.view_dag``.
+without seeing the graph snapshot or node-level attempts. Node Runs requires its
+own ``task.view_node_runs`` permission, independent from ``task.view_dag``.
 """
 
 from __future__ import annotations
@@ -122,28 +122,38 @@ def _assert_run_hidden(body: dict, text: str) -> None:
 
 
 def test_atomic_permission_defaults_and_marker(client) -> None:
-    assert len(ATOMIC_PERMISSIONS) == 14
-    assert len(ALL_PERMISSIONS) == 14
+    assert len(ATOMIC_PERMISSIONS) == 15
+    assert len(ALL_PERMISSIONS) == 15
     assert "task.view_dag" in ATOMIC_PERMISSIONS
+    assert "task.view_node_runs" in ATOMIC_PERMISSIONS
     assert "task.view_dag" not in SYSTEM_ROLES["Viewer"]
     assert "task.view_dag" not in SYSTEM_ROLES["Runner"]
     assert "task.view_dag" in SYSTEM_ROLES["Operator"]
     assert "task.view_dag" in SYSTEM_ROLES["Editor"]
+    assert "task.view_node_runs" not in SYSTEM_ROLES["Viewer"]
+    assert "task.view_node_runs" not in SYSTEM_ROLES["Runner"]
+    assert "task.view_node_runs" in SYSTEM_ROLES["Operator"]
+    assert "task.view_node_runs" in SYSTEM_ROLES["Editor"]
 
     roles = client.get("/roles")
     assert roles.status_code == 200, roles.text
     by_name = {row["name"]: row for row in roles.json()}
-    assert "task.view_dag" not in by_name["Viewer"]["permissions"]
-    assert "task.view_dag" not in by_name["Runner"]["permissions"]
-    assert "task.view_dag" in by_name["Operator"]["permissions"]
-    assert "task.view_dag" in by_name["Operator"]["default_permissions"]
-    assert "task.view_dag" in by_name["Editor"]["permissions"]
+    for role_name, expected in (
+        ("Viewer", False),
+        ("Runner", False),
+        ("Operator", True),
+        ("Editor", True),
+    ):
+        assert ("task.view_dag" in by_name[role_name]["permissions"]) is expected
+        assert ("task.view_node_runs" in by_name[role_name]["permissions"]) is expected
+    assert "task.view_node_runs" in by_name["Operator"]["default_permissions"]
+    assert "task.view_node_runs" in by_name["Editor"]["default_permissions"]
 
     session = get_session_factory()()
     try:
         marker = session.get(SystemSetting, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY)
         assert marker is not None
-        assert marker.value == RBAC_ATOMIC_PERMISSIONS_VERSION == 3
+        assert marker.value == RBAC_ATOMIC_PERMISSIONS_VERSION == 4
     finally:
         session.close()
 
@@ -170,7 +180,7 @@ def test_v2_to_v3_upgrade_preserves_customizations_and_backfills_custom_roles(cl
         roles["Editor"].permissions = [
             perm
             for perm in SYSTEM_ROLES["Editor"]
-            if perm != "task.view_dag"
+            if perm not in {"task.view_dag", "task.view_node_runs"}
         ] + ["task.delete"]
         # Runner stays customized without view_dag even though it already reads logs.
         roles["Runner"].permissions = old_runner + ["task.view_logs"]
@@ -191,7 +201,7 @@ def test_v2_to_v3_upgrade_preserves_customizations_and_backfills_custom_roles(cl
         session.commit()
 
         marker = session.get(SystemSetting, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY)
-        assert marker is not None and marker.value == 3
+        assert marker is not None and marker.value == 4
 
         session.expire_all()
         upgraded = {
@@ -201,9 +211,11 @@ def test_v2_to_v3_upgrade_preserves_customizations_and_backfills_custom_roles(cl
         assert upgraded["Viewer"] == set(old_viewer)
         assert upgraded["Runner"] == set(old_runner + ["task.view_logs"])
         assert "task.view_dag" not in upgraded["Runner"]
+        assert "task.view_node_runs" not in upgraded["Runner"]
         assert upgraded["Operator"] == {
             "task.view",
             "task.view_dag",
+            "task.view_node_runs",
             "task.download_artifacts",
             "task.view_xcom",
             "task.clear",
@@ -211,7 +223,9 @@ def test_v2_to_v3_upgrade_preserves_customizations_and_backfills_custom_roles(cl
         assert upgraded["Editor"] == set(SYSTEM_ROLES["Editor"]) | {"task.delete"}
         for name in ("Upgrade Clear", "Upgrade Mark", "Upgrade Edit", "Upgrade Logs"):
             assert "task.view_dag" in upgraded[name], name
+            assert "task.view_node_runs" in upgraded[name], name
         assert "task.view_dag" not in upgraded["Upgrade Viewer"]
+        assert "task.view_node_runs" not in upgraded["Upgrade Viewer"]
 
         # A second pass never clobbers a later admin edit.
         operator = session.scalar(select(RbacRole).where(RbacRole.name == "Operator"))
@@ -222,6 +236,79 @@ def test_v2_to_v3_upgrade_preserves_customizations_and_backfills_custom_roles(cl
         session.commit()
         session.refresh(operator)
         assert "task.view_dag" not in operator.permissions
+    finally:
+        session.close()
+
+
+def test_v3_to_v4_upgrade_backfills_view_node_runs_without_clobbering_custom_roles(client) -> None:
+    session = get_session_factory()()
+    try:
+        marker = session.get(SystemSetting, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY)
+        assert marker is not None
+        marker.value = 3
+        roles = {row.name: row for row in session.scalars(select(RbacRole)).all()}
+        roles["Viewer"].permissions = ["task.view", "task.view_logs"]
+        roles["Runner"].permissions = ["task.view", "task.download_artifacts", "task.trigger"]
+        roles["Operator"].permissions = ["task.view", "task.view_dag", "task.clear"]
+        roles["Editor"].permissions = ["task.view", "task.edit", "task.delete"]
+
+        custom_roles = {
+            "V4 Dag Reader": ["task.view", "task.view_dag"],
+            "V4 Clearer": ["task.view", "task.clear"],
+            "V4 Marker": ["task.view", "task.mark_success"],
+            "V4 Editor": ["task.view", "task.edit"],
+            "V4 Log Reader": ["task.view", "task.view_logs"],
+            "V4 Plain": ["task.view", "task.trigger"],
+        }
+        for name, permissions in custom_roles.items():
+            session.add(RbacRole(name=name, permissions=permissions, is_system=False))
+        session.commit()
+
+        ensure_system_roles(session)
+        session.commit()
+
+        marker = session.get(SystemSetting, RBAC_ATOMIC_PERMISSIONS_VERSION_KEY)
+        assert marker is not None and marker.value == 4
+        session.expire_all()
+        upgraded = {
+            row.name: set(row.permissions)
+            for row in session.scalars(select(RbacRole)).all()
+        }
+        # System roles: Operator and Editor gain the permission; existing
+        # customizations survive. Viewer and Runner keep their saved sets.
+        assert upgraded["Viewer"] == {"task.view", "task.view_logs"}
+        assert upgraded["Runner"] == {
+            "task.view",
+            "task.download_artifacts",
+            "task.trigger",
+        }
+        assert upgraded["Operator"] == {
+            "task.view",
+            "task.view_dag",
+            "task.view_node_runs",
+            "task.clear",
+        }
+        assert upgraded["Editor"] == {
+            "task.view",
+            "task.view_node_runs",
+            "task.edit",
+            "task.delete",
+        }
+        # Custom roles with any existing node/run workflow permission are
+        # backfilled exactly once and keep their other choices.
+        for name in ("V4 Dag Reader", "V4 Clearer", "V4 Marker", "V4 Editor", "V4 Log Reader"):
+            assert upgraded[name] == set(custom_roles[name]) | {"task.view_node_runs"}
+        assert upgraded["V4 Plain"] == {"task.view", "task.trigger"}
+
+        # Later admin edits are never overwritten once the marker is v4.
+        operator = session.scalar(select(RbacRole).where(RbacRole.name == "Operator"))
+        assert operator is not None
+        operator.permissions = sorted(set(operator.permissions) - {"task.view_node_runs"})
+        session.commit()
+        ensure_system_roles(session)
+        session.commit()
+        session.refresh(operator)
+        assert "task.view_node_runs" not in operator.permissions
     finally:
         session.close()
 
@@ -384,7 +471,7 @@ def test_mixed_permissions_only_list_node_runs_from_tasks_with_view_dag(client) 
     assert trig_a.json()["definition"]["nodes"]
 
 
-def test_toggling_runner_view_dag_applies_on_next_request_without_relogin(client) -> None:
+def test_toggling_runner_view_dag_and_view_node_runs_are_independent_live(client) -> None:
     dag_id = _publish_graph(client, "dag-permission-live-toggle")
     run_id, _ = _trigger_with_files(client, dag_id)
     runner = _user_with_role(client, "dag-live-runner", dag_id, "Runner")
@@ -395,7 +482,9 @@ def test_toggling_runner_view_dag_applies_on_next_request_without_relogin(client
     _assert_run_hidden(hidden.json(), hidden.text)
     assert client.get("/node-runs", headers=runner).json()["total"] == 0
 
-    enabled = client.patch(
+    # task.view_dag alone shows the DAG on the run page but never unlocks
+    # Node Runs: unspecified lists stay empty and a named task returns 403.
+    enabled_dag = client.patch(
         f"/roles/{runner_role_id}",
         json={
             "permissions": sorted(
@@ -403,16 +492,52 @@ def test_toggling_runner_view_dag_applies_on_next_request_without_relogin(client
             )
         },
     )
-    assert enabled.status_code == 200, enabled.text
-
+    assert enabled_dag.status_code == 200, enabled_dag.text
     visible = client.get(f"/runs/{run_id}", headers=runner)
     assert visible.status_code == 200, visible.text
     assert visible.json()["definition"]["nodes"]
     assert visible.json()["attempts"]
-    listed = client.get("/node-runs", headers=runner)
-    assert listed.status_code == 200
-    assert listed.json()["total"] >= 1
-    assert any(row["dag_id"] == dag_id for row in listed.json()["items"])
+    listed_without_node_runs = client.get("/node-runs", headers=runner)
+    assert listed_without_node_runs.status_code == 200
+    assert listed_without_node_runs.json()["total"] == 0
+    assert (
+        client.get("/node-runs", headers=runner, params={"dag_id": dag_id}).status_code
+        == 403
+    )
+
+    # Adding task.view_node_runs unlocks Node Runs while the DAG stays visible.
+    enabled_both = client.patch(
+        f"/roles/{runner_role_id}",
+        json={
+            "permissions": sorted(
+                set(SYSTEM_ROLES["Runner"]) | {"task.view_dag", "task.view_node_runs"}
+            )
+        },
+    )
+    assert enabled_both.status_code == 200, enabled_both.text
+    listed_both = client.get("/node-runs", headers=runner)
+    assert listed_both.status_code == 200
+    assert listed_both.json()["total"] >= 1
+    assert any(row["dag_id"] == dag_id for row in listed_both.json()["items"])
+
+    # task.view_node_runs alone keeps Node Runs and its node data available,
+    # while the single-run detail hides the DAG graph again.
+    enabled_nodes_only = client.patch(
+        f"/roles/{runner_role_id}",
+        json={
+            "permissions": sorted(
+                set(SYSTEM_ROLES["Runner"]) | {"task.view_node_runs"}
+            )
+        },
+    )
+    assert enabled_nodes_only.status_code == 200, enabled_nodes_only.text
+    nodes_only_detail = client.get(f"/runs/{run_id}", headers=runner)
+    assert nodes_only_detail.status_code == 200, nodes_only_detail.text
+    _assert_run_hidden(nodes_only_detail.json(), nodes_only_detail.text)
+    listed_nodes_only = client.get("/node-runs", headers=runner)
+    assert listed_nodes_only.status_code == 200
+    assert listed_nodes_only.json()["total"] >= 1
+    assert any(row["node_id"] == "secret_step" for row in listed_nodes_only.json()["items"])
 
     reset = client.post(f"/roles/{runner_role_id}/reset")
     assert reset.status_code == 200, reset.text

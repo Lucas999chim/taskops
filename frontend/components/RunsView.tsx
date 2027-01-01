@@ -5,10 +5,12 @@ import { useEffect, useState } from "react";
 
 import { NodeRunsView } from "@/components/NodeRunsView";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionGate";
 import { TaskRunsView } from "@/components/TaskRunsView";
 import { apiFetch } from "@/lib/api";
 import { getQueryCache, getQueryCacheEpoch, setQueryCache } from "@/lib/queryCache";
-import { useTabQuery } from "@/lib/useTabQuery";
+import { isGlobalAdmin } from "@/lib/session";
+import { TAB_CHANGE_EVENT, useTabQuery } from "@/lib/useTabQuery";
 import { cn } from "@/lib/utils";
 
 type TaskOption = { id: number; name: string; permissions: string[] };
@@ -20,25 +22,38 @@ const TABS = [
 
 const TAB_KEYS = TABS.map((item) => item.value);
 
+function parseTaskOptions(body: unknown): TaskOption[] {
+  if (!Array.isArray(body)) return [];
+  const parsed: TaskOption[] = [];
+  for (const item of body) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id === "number" && typeof row.name === "string") {
+      parsed.push({
+        id: row.id,
+        name: row.name,
+        permissions: Array.isArray(row.permissions)
+          ? row.permissions.filter((value): value is string => typeof value === "string")
+          : [],
+      });
+    }
+  }
+  return parsed;
+}
+
 export function RunsView() {
+  const { me } = useSession();
+  const admin = isGlobalAdmin(me);
   const [tab, selectTab] = useTabQuery<(typeof TABS)[number]["value"]>(
     TAB_KEYS,
     "task-runs",
   );
-  const [tasks, setTasks] = useState<TaskOption[]>(() => {
-    const cached = getQueryCache<
-      { id: number; name: string; permissions?: unknown }[]
-    >("dags:list");
-    return cached
-      ? cached.map((row) => ({
-          id: row.id,
-          name: row.name,
-          permissions: Array.isArray(row.permissions)
-            ? row.permissions.filter((value): value is string => typeof value === "string")
-            : [],
-        }))
-      : [];
-  });
+  const [tasks, setTasks] = useState<TaskOption[]>(() =>
+    parseTaskOptions(getQueryCache("dags:list")),
+  );
+  const [tasksLoaded, setTasksLoaded] = useState(
+    () => getQueryCache("dags:list") !== undefined,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -50,23 +65,11 @@ export function RunsView() {
         const body: unknown = await response.json().catch(() => null);
         if (cancelled || !Array.isArray(body)) return;
         setQueryCache("dags:list", body, { epoch });
-        const parsed: TaskOption[] = [];
-        for (const item of body) {
-          if (!item || typeof item !== "object") continue;
-          const row = item as Record<string, unknown>;
-          if (typeof row.id === "number" && typeof row.name === "string") {
-            parsed.push({
-              id: row.id,
-              name: row.name,
-              permissions: Array.isArray(row.permissions)
-                ? row.permissions.filter((value): value is string => typeof value === "string")
-                : [],
-            });
-          }
-        }
-        setTasks(parsed);
+        setTasks(parseTaskOptions(body));
       } catch {
         // The filters still work without the task dropdown.
+      } finally {
+        if (!cancelled) setTasksLoaded(true);
       }
     })();
     return () => {
@@ -74,7 +77,33 @@ export function RunsView() {
     };
   }, []);
 
-  const dagTasks = tasks.filter((task) => task.permissions.includes("task.view_dag"));
+  const nodeRunTasks = tasks.filter((task) =>
+    task.permissions.includes("task.view_node_runs"),
+  );
+  // Global Admins always keep the Node Runs tab, even when the system has no
+  // tasks yet. Everyone else only sees it after /dags confirms at least one
+  // task grants task.view_node_runs, which avoids a tab flash on load.
+  const canViewNodeRuns = admin || nodeRunTasks.length > 0;
+  const activeTab = canViewNodeRuns ? tab : "task-runs";
+
+  useEffect(() => {
+    if (canViewNodeRuns || !tasksLoaded || tab !== "node-runs") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "task-runs");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(new Event(TAB_CHANGE_EVENT));
+  }, [canViewNodeRuns, tasksLoaded, tab]);
+
+  if (!canViewNodeRuns) {
+    return (
+      <>
+        <PageHeader title="Runs" />
+        <div role="tabpanel" aria-label="Task Runs">
+          <TaskRunsView tasks={tasks} />
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -87,7 +116,7 @@ export function RunsView() {
       >
         {TABS.map((item) => {
           const Icon = item.icon;
-          const active = tab === item.value;
+          const active = activeTab === item.value;
           return (
             <button
               key={item.value}
@@ -109,11 +138,11 @@ export function RunsView() {
         })}
       </div>
 
-      <div hidden={tab !== "task-runs"} role="tabpanel" aria-label="Task Runs">
+      <div hidden={activeTab !== "task-runs"} role="tabpanel" aria-label="Task Runs">
         <TaskRunsView tasks={tasks} />
       </div>
-      <div hidden={tab !== "node-runs"} role="tabpanel" aria-label="Node Runs">
-        <NodeRunsView tasks={dagTasks} hasAnyTasks={tasks.length > 0} />
+      <div hidden={activeTab !== "node-runs"} role="tabpanel" aria-label="Node Runs">
+        <NodeRunsView tasks={nodeRunTasks} hasAnyTasks={tasks.length > 0} />
       </div>
     </>
   );

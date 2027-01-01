@@ -444,7 +444,10 @@ def _issues(
     items: list[dict] = []
     for run, dag_name in rows:
         run_permissions = permissions.get(run.dag_id, frozenset())
-        can_clear = "task.clear" in run_permissions
+        can_clear = (
+            "task.clear" in run_permissions
+            and "task.view_node_runs" in run_permissions
+        )
         can_tech = can_tech_by_dag.get(run.dag_id, False)
         can_see_nodes = can_view_run_dag(actor, run_permissions)
         nodes = node_errors.get(run.id)

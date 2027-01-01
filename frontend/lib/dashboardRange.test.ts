@@ -5,6 +5,7 @@ import {
   DEFAULT_DASHBOARD_RANGE,
   customRangeError,
   dashboardQuery,
+  dashboardRunsHref,
   dashboardTimeFromSearch,
   dashboardTimeSearch,
   failedRunsHref,
@@ -163,5 +164,51 @@ describe("failedRunsHref", () => {
     const params = new URLSearchParams(href.split("?")[1]);
     expect(params.get("started_from")).toBe("2026-09-11T16:00:59.999Z");
     expect(params.get("started_to")).toBe("2026-12-10T15:59:59.999999");
+  });
+});
+
+describe("dashboardRunsHref", () => {
+  it("preserves preset ranges with an optional task link", () => {
+    expect(dashboardRunsHref({ range: "24h", from: "2026-01-01", to: "2026-01-01" })).toBe(
+      "/runs?range=24h",
+    );
+    const taskHref = dashboardRunsHref(
+      { range: "7d", from: "2026-01-01", to: "2026-01-01" },
+      { dagId: 5 },
+    );
+    expect(taskHref).toBe("/runs?dag_id=5&range=7d");
+    const clearHref = dashboardRunsHref(
+      { range: "30d", from: "2026-01-01", to: "2026-01-01" },
+      { dagId: 5, nodeRuns: true },
+    );
+    expect(clearHref).toBe("/runs?tab=node-runs&dag_id=5&range=30d");
+  });
+
+  it("converts a Custom Macau calendar window to UTC instants", () => {
+    const href = dashboardRunsHref(
+      { range: "custom", from: "2026-12-30", to: "2026-12-31" },
+      { dagId: 8, nodeRuns: true },
+    );
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("tab")).toBe("node-runs");
+    expect(params.get("dag_id")).toBe("8");
+    expect(params.get("range")).toBeNull();
+    expect(params.get("started_from")).toBe("2026-12-29T16:00:00.000Z");
+    expect(params.get("started_to")).toBe("2026-12-31T15:59:59.999Z");
+  });
+
+  it("clamps a Custom window to the Runs 90-day cap and falls back for invalid dates", () => {
+    const longHref = dashboardRunsHref({
+      range: "custom",
+      from: "2026-01-01",
+      to: "2026-12-31",
+    });
+    const longParams = new URLSearchParams(longHref.split("?")[1]);
+    const from = Date.parse(longParams.get("started_from") ?? "");
+    const to = Date.parse(longParams.get("started_to") ?? "");
+    expect(to - from).toBeLessThanOrEqual(90 * 86_400_000);
+    expect(dashboardRunsHref({ range: "custom", from: "bad", to: "2026-12-31" })).toBe(
+      "/runs?range=24h",
+    );
   });
 });
