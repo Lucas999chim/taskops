@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
-const SHOTS_DIR = process.env.W9_PR2_SHOTS_DIR ?? "";
+const SHOTS_DIR = process.env.ADMIN_SHOTS_DIR ?? "";
 
 async function signIn(page: Page) {
   await page.goto("/login");
@@ -38,25 +38,25 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
 
   // 1. Seed a team with 10 members, a folder, and all 4 connection types.
   const teamResp = await page.request.post("/api/teams", {
-    data: { name: `E2E W9 Team ${suffix}` },
+    data: { name: `E2E admin team ${suffix}` },
   });
   expect(teamResp.status(), await teamResp.text()).toBe(201);
   const team = (await teamResp.json()) as { id: number; name: string };
   for (let i = 1; i <= 10; i++) {
     const added = await page.request.post(`/api/teams/${team.id}/members`, {
-      data: { username: `w9-member-${suffix}-${String(i).padStart(2, "0")}` },
+      data: { username: `admin-member-${suffix}-${String(i).padStart(2, "0")}` },
     });
     expect([200, 201]).toContain(added.status());
   }
 
   const folderResp = await page.request.post("/api/folders", {
-    data: { name: `E2E W9 Folder ${suffix}` },
+    data: { name: `E2E admin folder ${suffix}` },
   });
   expect([200, 201]).toContain(folderResp.status());
 
   const dsResp = await page.request.post("/api/data-sources", {
     data: {
-      name: `E2E W9 PG ${suffix}`,
+      name: `E2E admin PG ${suffix}`,
       jdbc_url: "jdbc:postgresql://postgres:5432/orchestrator",
       driver: "postgresql",
       username: "orchestrator",
@@ -65,20 +65,20 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
   });
   expect([200, 201]).toContain(dsResp.status());
   const hostResp = await page.request.post("/api/hosts", {
-    data: { name: `E2E W9 SSH ${suffix}`, hostname: "10.0.0.99", port: 22 },
+    data: { name: `E2E admin SSH ${suffix}`, hostname: "10.0.0.99", port: 22 },
   });
   expect([200, 201]).toContain(hostResp.status());
   const httpResp = await page.request.post("/api/http-connections", {
-    data: { name: `E2E W9 HTTP ${suffix}`, base_url: "https://w9.example.test/api" },
+    data: { name: `E2E admin HTTP ${suffix}`, base_url: "https://admin.example.test/api" },
   });
   expect([200, 201]).toContain(httpResp.status());
   const smtpResp = await page.request.post("/api/smtp-connections", {
     data: {
-      name: `E2E W9 SMTP ${suffix}`,
-      host: "smtp.w9.example.test",
+      name: `E2E admin SMTP ${suffix}`,
+      host: "smtp.admin.example.test",
       port: 587,
       security: "starttls",
-      from_address: "ops@w9.example.test",
+      from_address: "ops@admin.example.test",
     },
   });
   expect([200, 201]).toContain(smtpResp.status());
@@ -113,7 +113,7 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
   await expect(allowlistDialog.getByRole("heading", { name: "Add user" })).toBeVisible();
   await expect(allowlistDialog.getByRole("button", { name: "LDAP user", exact: true })).toBeVisible();
   await expect(allowlistDialog.getByRole("button", { name: "Local user", exact: true })).toBeVisible();
-  const ldapUser = `w9-ldap-${suffix}`;
+  const ldapUser = `admin-ldap-${suffix}`;
   await allowlistDialog.getByLabel("LDAP username").fill(ldapUser);
   await setTheme(page, "light");
   await maybeShot(page, "allowlist-modal-light");
@@ -139,7 +139,7 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
   const membersDialog = page.getByRole("dialog");
   await expect(membersDialog.getByRole("heading", { name: `Manage members · ${team.name}` })).toBeVisible();
   // Every member row shows an explicit "Team admin" label even when OFF.
-  const firstMember = `w9-member-${suffix}-01`;
+  const firstMember = `admin-member-${suffix}-01`;
   await expect(membersDialog.getByText("Team admin")).toHaveCount(10);
   const firstSwitch = membersDialog.getByRole("switch", { name: `Team admin for ${firstMember}` });
   await expect(firstSwitch).toHaveAttribute("aria-checked", "false");
@@ -156,21 +156,21 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
 
   // 5. Folders Access opens in a Modal.
   await page.getByRole("tab", { name: "Folders" }).click();
-  await page.getByLabel("Search folders").fill(`E2E W9 Folder ${suffix}`);
+  await page.getByLabel("Search folders").fill(`E2E admin folder ${suffix}`);
   await page
     .getByRole("row")
-    .filter({ hasText: `E2E W9 Folder ${suffix}` })
-    .getByRole("button", { name: `Actions for E2E W9 Folder ${suffix}` })
+    .filter({ hasText: `E2E admin folder ${suffix}` })
+    .getByRole("button", { name: `Actions for E2E admin folder ${suffix}` })
     .click();
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   const aclDialog = page.getByRole("dialog");
-  await expect(aclDialog.getByRole("heading", { name: `Access · E2E W9 Folder ${suffix}` })).toBeVisible();
+  await expect(aclDialog.getByRole("heading", { name: `Access · E2E admin folder ${suffix}` })).toBeVisible();
   await aclDialog.getByRole("button", { name: "Cancel" }).click();
   await expect(aclDialog).toBeHidden();
 
   // 6. API Clients blocking Secret modal & Manage secrets modal.
   await page.getByRole("tab", { name: "API Clients" }).click();
-  const clientName = `E2E W9 Client ${suffix}`;
+  const clientName = `E2E admin client ${suffix}`;
   await page.getByRole("button", { name: "+ Create service account" }).click();
   await page.getByLabel("Service account name").fill(clientName);
   await page.getByRole("button", { name: "Create service account", exact: true }).click();
@@ -221,10 +221,10 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
   await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible();
   await expect(page.getByText(/Passwords and private keys are stored when you save/i)).toHaveCount(0);
   await page.getByLabel("Search connections").fill(suffix);
-  await expect(page.getByRole("row").filter({ hasText: `E2E W9 PG ${suffix}` })).toContainText("PostgreSQL");
-  await expect(page.getByRole("row").filter({ hasText: `E2E W9 SSH ${suffix}` })).toContainText("SSH");
-  await expect(page.getByRole("row").filter({ hasText: `E2E W9 HTTP ${suffix}` })).toContainText("HTTP");
-  await expect(page.getByRole("row").filter({ hasText: `E2E W9 SMTP ${suffix}` })).toContainText("SMTP");
+  await expect(page.getByRole("row").filter({ hasText: `E2E admin PG ${suffix}` })).toContainText("PostgreSQL");
+  await expect(page.getByRole("row").filter({ hasText: `E2E admin SSH ${suffix}` })).toContainText("SSH");
+  await expect(page.getByRole("row").filter({ hasText: `E2E admin HTTP ${suffix}` })).toContainText("HTTP");
+  await expect(page.getByRole("row").filter({ hasText: `E2E admin SMTP ${suffix}` })).toContainText("SMTP");
   await setTheme(page, "light");
   await maybeShot(page, "connections-unified-light");
   await setTheme(page, "dark");
@@ -235,8 +235,8 @@ test("admin modals, blocking secret dialog, unified connections, and clean heade
   await page.getByTestId("facet-popover").getByRole("button", { name: "Clear", exact: true }).click();
   await page.locator('[role="option"][data-value="smtp"]').click();
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(page.getByRole("row").filter({ hasText: `E2E W9 SMTP ${suffix}` })).toBeVisible();
-  await expect(page.getByRole("row").filter({ hasText: `E2E W9 PG ${suffix}` })).toHaveCount(0);
+  await expect(page.getByRole("row").filter({ hasText: `E2E admin SMTP ${suffix}` })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: `E2E admin PG ${suffix}` })).toHaveCount(0);
 
   await page.goto("/connections?tab=data-sources");
   await expect(page).toHaveURL(/\/connections\?tab=sources$/);

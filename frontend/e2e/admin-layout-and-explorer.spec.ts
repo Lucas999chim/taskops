@@ -270,79 +270,160 @@ test("add user modal switches modes, clears errors, resets on reopen, and handle
   }
 });
 
-test("roles description shows full copy in a portal tooltip on hover and keyboard focus", async ({
+test("roles description shows full copy in a portal tooltip on hover and real Tab focus in light and dark themes", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   await signIn(page);
   const fullCopy =
     "Four built-in system roles (Viewer, Runner, Operator, and Editor) plus any custom roles you add. System roles can be customized or reset to defaults; custom roles can be deleted.";
-  for (const width of [1024, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto("/admin?tab=roles");
-    const description = page.locator('[data-admin-tab-description="true"]');
-    await expect(description).toBeVisible();
-    await expect(description).toHaveAttribute("data-truncated", "true");
-    await expect(description).toHaveText(fullCopy);
-    const truncation = await description.evaluate((element) => {
+
+  const setTheme = async (theme: "light" | "dark") => {
+    const isDark = await page.locator("html").evaluate((element) =>
+      element.classList.contains("dark"),
+    );
+    if (isDark !== (theme === "dark")) {
+      await page.getByRole("button", { name: theme === "dark" ? "Dark theme" : "Light theme" }).click();
+    }
+    await expect
+      .poll(() => page.locator("html").evaluate((element) => element.classList.contains("dark")))
+      .toBe(theme === "dark");
+  };
+
+  const tooltipColors = async (locator: import("@playwright/test").Locator) =>
+    locator.evaluate((element) => {
+      const parse = (value: string): [number, number, number, number] => {
+        const parts = (value.match(/[\d.]+/g) ?? []).map(Number);
+        return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+      };
+      const blend = (
+        top: [number, number, number, number],
+        bottom: [number, number, number, number],
+      ): [number, number, number, number] => {
+        const alpha = top[3] + bottom[3] * (1 - top[3]);
+        if (alpha === 0) return [0, 0, 0, 0];
+        return [
+          (top[0] * top[3] + bottom[0] * bottom[3] * (1 - top[3])) / alpha,
+          (top[1] * top[3] + bottom[1] * bottom[3] * (1 - top[3])) / alpha,
+          (top[2] * top[3] + bottom[2] * bottom[3] * (1 - top[3])) / alpha,
+          alpha,
+        ];
+      };
+      const layers: [number, number, number, number][] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        layers.push(parse(getComputedStyle(node).backgroundColor));
+      }
+      let background: [number, number, number, number] = [255, 255, 255, 1];
+      for (let index = layers.length - 1; index >= 0; index -= 1) {
+        background = blend(layers[index], background);
+      }
       const style = getComputedStyle(element);
-      const probe = document.createElement("span");
-      probe.style.position = "absolute";
-      probe.style.visibility = "hidden";
-      probe.style.whiteSpace = "nowrap";
-      probe.style.fontFamily = style.fontFamily;
-      probe.style.fontSize = style.fontSize;
-      probe.style.fontWeight = style.fontWeight;
-      probe.style.letterSpacing = style.letterSpacing;
-      probe.textContent = element.textContent;
-      document.body.appendChild(probe);
-      const fullWidth = probe.getBoundingClientRect().width;
-      probe.remove();
+      const foreground = blend(parse(style.color), background);
+      const channel = (raw: number) => {
+        const value = raw / 255;
+        return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+      };
+      const luminance = (rgb: [number, number, number, number]) =>
+        0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+      const light = Math.max(luminance(foreground), luminance(background));
+      const dark = Math.min(luminance(foreground), luminance(background));
       return {
-        whiteSpace: style.whiteSpace,
-        textOverflow: style.textOverflow,
-        overflow: style.overflow,
-        clientWidth: element.clientWidth,
-        fullWidth,
+        color: style.color,
+        background: `rgba(${background.map((part, index) => (index === 3 ? part.toFixed(2) : Math.round(part))).join(", ")})`,
+        ratio: (light + 0.05) / (dark + 0.05),
       };
     });
-    expect(truncation.whiteSpace, `roles description stays on one line at ${width}px`).toBe("nowrap");
-    expect(truncation.textOverflow).toBe("ellipsis");
-    expect(truncation.overflow).toBe("hidden");
-    expect(
-      truncation.fullWidth,
-      `roles description content is wider than the clamped row at ${width}px`,
-    ).toBeGreaterThan(truncation.clientWidth + 1);
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-    expect(overflow, `no horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
 
-    const tooltip = page.locator('[role="tooltip"]').filter({ hasText: "custom roles can be deleted." });
+  const colorsByTheme: Record<string, Awaited<ReturnType<typeof tooltipColors>>> = {};
 
-    // Hover opens a body-level portal tooltip that the admin card cannot clip.
-    await description.hover();
-    await expect(tooltip).toBeVisible();
-    await expect(tooltip).toContainText(fullCopy);
-    const portal = await tooltip.evaluate((element) => ({
-      insideLayout: Boolean(element.closest("[data-admin-tab-layout]")),
-      insideTable: Boolean(element.closest("table")),
-    }));
-    expect(portal.insideLayout).toBe(false);
-    expect(portal.insideTable).toBe(false);
-    const tooltipBox = await tooltip.boundingBox();
-    expect(tooltipBox).not.toBeNull();
-    expect(tooltipBox!.x).toBeGreaterThanOrEqual(0);
-    expect(tooltipBox!.x + tooltipBox!.width).toBeLessThanOrEqual(width + 1);
-    await page.keyboard.press("Escape");
-    await expect(tooltip).toBeHidden();
+  for (const width of [1024, 1280]) {
+    for (const theme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/admin?tab=roles");
+      await setTheme(theme);
+      const description = page.locator('[data-admin-tab-description="true"]');
+      await expect(description).toBeVisible();
+      await expect(description).toHaveAttribute("data-truncated", "true");
+      await expect(description).toHaveText(fullCopy);
+      const truncation = await description.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const probe = document.createElement("span");
+        probe.style.position = "absolute";
+        probe.style.visibility = "hidden";
+        probe.style.whiteSpace = "nowrap";
+        probe.style.fontFamily = style.fontFamily;
+        probe.style.fontSize = style.fontSize;
+        probe.style.fontWeight = style.fontWeight;
+        probe.style.letterSpacing = style.letterSpacing;
+        probe.textContent = element.textContent;
+        document.body.appendChild(probe);
+        const fullWidth = probe.getBoundingClientRect().width;
+        probe.remove();
+        return {
+          whiteSpace: style.whiteSpace,
+          textOverflow: style.textOverflow,
+          overflow: style.overflow,
+          clientWidth: element.clientWidth,
+          fullWidth,
+        };
+      });
+      expect(truncation.whiteSpace, `roles description stays on one line at ${width}px`).toBe("nowrap");
+      expect(truncation.textOverflow).toBe("ellipsis");
+      expect(truncation.overflow).toBe("hidden");
+      expect(
+        truncation.fullWidth,
+        `roles description content is wider than the clamped row at ${width}px`,
+      ).toBeGreaterThan(truncation.clientWidth + 1);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow, `no horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
 
-    // Keyboard focus exposes the same full description without a pointer.
-    await description.focus();
-    await expect(tooltip).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(tooltip).toBeHidden();
+      const tooltip = page.locator('[role="tooltip"]').filter({ hasText: "custom roles can be deleted." });
+
+      // Hover opens a body-level portal tooltip that the admin card cannot clip.
+      await description.hover();
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(fullCopy);
+      const portal = await tooltip.evaluate((element) => ({
+        insideLayout: Boolean(element.closest("[data-admin-tab-layout]")),
+        insideTable: Boolean(element.closest("table")),
+      }));
+      expect(portal.insideLayout).toBe(false);
+      expect(portal.insideTable).toBe(false);
+      const tooltipBox = await tooltip.boundingBox();
+      expect(tooltipBox).not.toBeNull();
+      expect(tooltipBox!.x).toBeGreaterThanOrEqual(0);
+      expect(tooltipBox!.x + tooltipBox!.width).toBeLessThanOrEqual(width + 1);
+      const colors = await tooltipColors(tooltip);
+      expect(colors.ratio, `tooltip contrast in ${theme} theme at ${width}px`).toBeGreaterThanOrEqual(4.5);
+      if (width === 1024) colorsByTheme[theme] = colors;
+      await page.mouse.move(1, 1);
+      await page.keyboard.press("Escape");
+      await expect(tooltip).toBeHidden();
+
+      // A real Tab traversal reaches the truncated description and opens the same tooltip.
+      await page.evaluate(() => {
+        (document.activeElement as HTMLElement | null)?.blur();
+      });
+      let reachedByTab = false;
+      for (let step = 0; step < 40; step += 1) {
+        await page.keyboard.press("Tab");
+        if (await description.evaluate((element) => document.activeElement === element)) {
+          reachedByTab = true;
+          break;
+        }
+      }
+      expect(reachedByTab, `Tab reaches the roles description at ${width}px in ${theme} theme`).toBe(true);
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(fullCopy);
+      await page.keyboard.press("Escape");
+      await expect(tooltip).toBeHidden();
+    }
   }
+
+  expect(colorsByTheme.dark.color).not.toBe(colorsByTheme.light.color);
+  expect(colorsByTheme.dark.background).not.toBe(colorsByTheme.light.background);
 });
 
 test("tasks explorer uses clean SaaS sizing, soft-blue active pills, truncation, and collapse", async ({

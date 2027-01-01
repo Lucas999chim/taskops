@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
-const SHOTS_DIR = process.env.W8_PR3_SHOTS_DIR ?? "";
+const SHOTS_DIR = process.env.USERS_APPEARANCE_SHOTS_DIR ?? "";
 
 async function signIn(page: Page) {
   await page.goto("/login");

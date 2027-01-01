@@ -73,17 +73,20 @@ export function TimeRangeField<T extends string = TimeRange>({
   onToChange,
   fromLabel = "Started from",
   toLabel = "Started to",
+  customContent,
 }: {
   value: T;
-  from: string;
-  to: string;
+  from?: string;
+  to?: string;
   options?: readonly TimeRangeOption<T>[];
   error?: string | null;
   onChange: (value: T) => void;
-  onFromChange: (value: string) => void;
-  onToChange: (value: string) => void;
+  onFromChange?: (value: string) => void;
+  onToChange?: (value: string) => void;
   fromLabel?: string;
   toLabel?: string;
+  /** Page-specific custom window inputs (for example date-only pickers). */
+  customContent?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -110,20 +113,26 @@ export function TimeRangeField<T extends string = TimeRange>({
         ))}
       </div>
       {value === "custom" ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-1 text-[11px] text-fg-muted">
-            <span>From</span>
-            <DateTimePicker
-              ariaLabel={fromLabel}
-              value={from}
-              onChange={onFromChange}
-            />
+        customContent ?? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1 text-[11px] text-fg-muted">
+              <span>From</span>
+              <DateTimePicker
+                ariaLabel={fromLabel}
+                value={from ?? ""}
+                onChange={(next) => onFromChange?.(next)}
+              />
+            </div>
+            <div className="flex items-center gap-1 text-[11px] text-fg-muted">
+              <span>To</span>
+              <DateTimePicker
+                ariaLabel={toLabel}
+                value={to ?? ""}
+                onChange={(next) => onToChange?.(next)}
+              />
+            </div>
           </div>
-          <div className="flex items-center gap-1 text-[11px] text-fg-muted">
-            <span>To</span>
-            <DateTimePicker ariaLabel={toLabel} value={to} onChange={onToChange} />
-          </div>
-        </div>
+        )
       ) : null}
       {error ? (
         <span role="alert" className="text-[11px] text-destructive">

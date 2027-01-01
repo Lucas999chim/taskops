@@ -1,12 +1,23 @@
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+
 export const MACAU_ZONE = "Asia/Macau";
 
-export type DashboardRangeKind = "24h" | "7d" | "custom";
+export type DashboardRangeKind = "24h" | "7d" | "30d" | "custom";
+
+export const DEFAULT_DASHBOARD_RANGE: DashboardRangeKind = "24h";
 
 export const DASHBOARD_RANGES: { value: DashboardRangeKind; label: string }[] = [
   { value: "24h", label: "24h" },
   { value: "7d", label: "7d" },
-  { value: "custom", label: "Custom range" },
+  { value: "30d", label: "30d" },
+  { value: "custom", label: "Custom" },
 ];
+
+export type DashboardTimeSelection = {
+  range: DashboardRangeKind;
+  from: string;
+  to: string;
+};
 
 /** Calendar day in Macau (UTC+8) as YYYY-MM-DD. */
 export function macauDate(now: number = Date.now()): string {
@@ -26,7 +37,7 @@ export function macauDateDaysAgo(days: number, now: number = Date.now()): string
   return macauDate(now - days * 24 * 60 * 60 * 1000);
 }
 
-export const MAX_CUSTOM_RANGE_DAYS = 366;
+export const MAX_CUSTOM_RANGE_DAYS = 90;
 
 export function customRangeError(from: string, to: string): string | null {
   if (!from || !to) return "Choose both a start and an end date";
@@ -63,6 +74,87 @@ export function dashboardQuery(
   return params.toString();
 }
 
+/** Default empty selection: the 24h preset on today's Macau calendar date. */
+export function defaultDashboardTimeSelection(now: number = Date.now()): DashboardTimeSelection {
+  const today = macauDate(now);
+  return { range: DEFAULT_DASHBOARD_RANGE, from: today, to: today };
+}
+
+/** Read the dashboard time range from the URL, keeping custom from/to aliases. */
+export function dashboardTimeFromSearch(
+  search: string,
+  now: number = Date.now(),
+): DashboardTimeSelection {
+  const params = new URLSearchParams(search);
+  const today = macauDate(now);
+  const rawRange = params.get("range");
+  const rawFrom = params.get("from") ?? params.get("date_from") ?? "";
+  const rawTo = params.get("to") ?? params.get("date_to") ?? "";
+  if (rawRange === "custom" || (rawRange === null && (rawFrom || rawTo))) {
+    return { range: "custom", from: rawFrom || today, to: rawTo || today };
+  }
+  if (rawRange === "24h" || rawRange === "7d" || rawRange === "30d") {
+    return { range: rawRange, from: rawFrom || today, to: rawTo || today };
+  }
+  return defaultDashboardTimeSelection(now);
+}
+
+/** Preserve unrelated query parameters while syncing the dashboard time window. */
+export function dashboardTimeSearch(search: string, selection: DashboardTimeSelection): string {
+  const params = new URLSearchParams(search);
+  for (const key of ["range", "from", "to", "date_from", "date_to"]) params.delete(key);
+  if (selection.range !== DEFAULT_DASHBOARD_RANGE) params.set("range", selection.range);
+  const today = macauDate();
+  const from = selection.from.trim();
+  const to = selection.to.trim();
+  // Presets keep a previously chosen custom window as hidden query state so
+  // toggling 24h/7d/30d and back to Custom does not discard the dates.
+  if (from && (selection.range === "custom" || from !== today)) params.set("from", from);
+  if (to && (selection.range === "custom" || to !== today)) params.set("to", to);
+  return params.toString();
+}
+
+const DASHBOARD_TIME_EVENT = "taskops:dashboardtimechange";
+
+function subscribeDashboardTime(callback: () => void): () => void {
+  window.addEventListener("popstate", callback);
+  window.addEventListener(DASHBOARD_TIME_EVENT, callback);
+  return () => {
+    window.removeEventListener("popstate", callback);
+    window.removeEventListener(DASHBOARD_TIME_EVENT, callback);
+  };
+}
+
+function currentSearch(): string {
+  return window.location.search;
+}
+
+function serverSearch(): string {
+  return "";
+}
+
+/**
+ * Keep the dashboard range in the URL so deep links such as
+ * `/?range=30d` or `/?range=custom&from=...&to=...` survive reloads.
+ */
+export function useDashboardTimeSelection(): readonly [
+  DashboardTimeSelection,
+  (next: DashboardTimeSelection) => void,
+] {
+  const search = useSyncExternalStore(subscribeDashboardTime, currentSearch, serverSearch);
+  const selection = useMemo(() => dashboardTimeFromSearch(search), [search]);
+  const update = useCallback((next: DashboardTimeSelection) => {
+    const current = new URLSearchParams(window.location.search).toString();
+    const nextSearch = dashboardTimeSearch(window.location.search, next);
+    if (nextSearch === current) return;
+    const url = new URL(window.location.href);
+    url.search = nextSearch ? `?${nextSearch}` : "";
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(new Event(DASHBOARD_TIME_EVENT));
+  }, []);
+  return [selection, update] as const;
+}
+
 /** Runs and Node Runs refuse a Custom window longer than this many days. */
 export const MAX_RUN_RANGE_DAYS = 90;
 
@@ -78,7 +170,7 @@ function parseUtc(value: string): number {
 /**
  * Link to the Runs page pre-filtered to the dashboard's failed runs.
  *
- * The dashboard's own Custom range allows up to 366 days, so a long window is
+ * The dashboard's own Custom range allows up to 90 days, so a long window is
  * clamped to its last 90 days here instead of producing a link the Runs page
  * must reject. The extra minute covers the Runs form's minute-precision end
  * rounding: a dashboard end such as ``23:59:59.999`` is rounded up to the next

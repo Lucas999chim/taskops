@@ -47,7 +47,7 @@ test("drawer tests unsaved drafts without closing and updates JDBC URL hints by 
   await chooseSelect(driverSelect, "postgresql");
   await expect(hint).toContainText("jdbc:postgresql://host:5432/dbname");
 
-  const name = `E2E w8 draft ${Date.now()}`;
+  const name = `E2E connection draft ${Date.now()}`;
   await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
   await jdbcInput.fill("jdbc:postgresql://postgres:1/orchestrator");
   await dialog.getByRole("textbox", { name: "Username", exact: true }).fill("orchestrator");
@@ -95,7 +95,7 @@ test("tasks log console auto-expands nodes and shows bottom Run Artifacts downlo
   test.setTimeout(120_000);
   await signIn(page);
 
-  const name = `E2E w8 artifacts ${Date.now()}`;
+  const name = `E2E connection artifacts ${Date.now()}`;
   const created = await page.request.post("/api/dags", {
     data: { name, concurrency: 2 },
   });
@@ -106,8 +106,8 @@ test("tasks log console auto-expands nodes and shows bottom Run Artifacts downlo
     "import os",
     "from pathlib import Path",
     "root = Path(os.environ['TASKOPS_RUN_DIR'])",
-    "(root / 'summary.csv').write_text('k,v\\nw8,ok\\n', encoding='utf-8')",
-    "print('artifact-created-w8')",
+    "(root / 'summary.csv').write_text('k,v\\nlocal,ok\\n', encoding='utf-8')",
+    "print('artifact-created-connection')",
   ].join("\n");
 
   const version = await page.request.post(`/api/dags/${dagId}/versions`, {
@@ -156,7 +156,7 @@ test("tasks log console auto-expands nodes and shows bottom Run Artifacts downlo
   // Nodes are automatically expanded without clicking Expand all.
   const exportBtn = page.getByRole("button", { name: /make-artifact/ });
   await expect(exportBtn).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".attempt-log").last()).toContainText("artifact-created-w8", {
+  await expect(page.locator(".attempt-log").last()).toContainText("artifact-created-connection", {
     timeout: 30_000,
   });
 
@@ -173,7 +173,7 @@ test("tasks log console auto-expands nodes and shows bottom Run Artifacts downlo
   await expect(link).toHaveAttribute("href", `/api/runs/${runId}/artifacts/summary.csv`);
   const downloaded = await page.request.get(`/api/runs/${runId}/artifacts/summary.csv`);
   expect(downloaded.status()).toBe(200);
-  expect(await downloaded.text()).toBe("k,v\nw8,ok\n");
+  expect(await downloaded.text()).toBe("k,v\nlocal,ok\n");
 });
 
 test("run snapshot diagram connects both true and false edges for boolean sql_branch", async ({
@@ -182,7 +182,7 @@ test("run snapshot diagram connects both true and false edges for boolean sql_br
   test.setTimeout(120_000);
   await signIn(page);
 
-  const dsName = `E2E w8 branch pg ${Date.now()}`;
+  const dsName = `E2E branch pg ${Date.now()}`;
   const ds = await page.request.post("/api/data-sources", {
     data: {
       name: dsName,
@@ -194,7 +194,7 @@ test("run snapshot diagram connects both true and false edges for boolean sql_br
   });
   expect([200, 201]).toContain(ds.status());
 
-  const dagName = `E2E w8 sql_branch ${Date.now()}`;
+  const dagName = `E2E sql_branch ${Date.now()}`;
   const dag = await page.request.post("/api/dags", {
     data: { name: dagName, concurrency: 2 },
   });

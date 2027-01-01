@@ -179,7 +179,7 @@ describe("operator guide plain-language hygiene", () => {
     }
   });
 
-  it("reflects W7-PR1 Start node Run Inputs and Task Variables", () => {
+  it("reflects Start node Run Inputs and Task Variables", () => {
     const startText = entryText(OPERATOR_GUIDE.start);
     expect(startText).toContain("Run Inputs");
     expect(startText).toContain("Task Variables");

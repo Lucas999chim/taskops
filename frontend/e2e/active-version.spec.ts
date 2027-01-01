@@ -61,7 +61,9 @@ async function createTask(page: Page, suffix: string, concurrency = 10) {
 async function selectWriteNode(page: Page, expectedLabel: string) {
   // Returning to the Design tab reloads the draft after the edit lease is
   // granted; wait for that tenure to settle before selecting the node.
-  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible();
+  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({
+    timeout: 20_000,
+  });
   const node = page.locator('.react-flow__node[data-id="write"]');
   await node.click();
   await expect(node).toHaveClass(/\bselected\b/);

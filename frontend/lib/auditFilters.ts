@@ -13,9 +13,9 @@ export type AuditTimeSelection = {
 export const DEFAULT_AUDIT_TIME_RANGE: AuditTimeRange = "7d";
 
 export const AUDIT_TIME_RANGE_OPTIONS: { label: string; value: AuditTimeRange }[] = [
-  { label: "Last 24 hours", value: "24h" },
-  { label: "Last 7 days", value: "7d" },
-  { label: "Last 30 days", value: "30d" },
+  { label: "24h", value: "24h" },
+  { label: "7d", value: "7d" },
+  { label: "30d", value: "30d" },
   { label: "Custom", value: "custom" },
 ];
 
