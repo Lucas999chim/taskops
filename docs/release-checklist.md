@@ -3,7 +3,7 @@
 **English** | [繁體中文](release-checklist.zh-Hant.md)
 
 Repo: https://github.com/Lucas999chim/taskops · `main` · public
-Status: release verification for the current platform, aligned with `main@446d907` on 2026-12-31. Every step below is executable against the running stack from section A.
+Status: release verification for the current platform, aligned with `main@19cba2bf` on 2027-01-01. Every step below is executable against the running stack from section A.
 Decisions (agreed by Lucas): roles are the four system roles `Viewer`, `Runner`, `Operator`, and `Editor` plus the local emergency admin; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm."
 API and UI copy is English; commands assume the stack from section A is running and `$TOKEN` is a bearer token from a Global Admin login (see README Exercise).
 
@@ -796,4 +796,4 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | Task master switch | `PATCH /dags/{id}` accepts `is_enabled`; disabled tasks are hidden from non-editors and formal triggers return 409 `Task is disabled.`; historical runs stay readable for `task.view` holders | See UC-34 |
 | Brand icon | Global Admin uploads PNG/WebP/JPEG/ICO up to 512 KB or resets in Admin → Branding; `/system/env` exposes the 12-hex `brand_icon_version` | See UC-13 |
 
-*QA · executable release checklist · aligned with `main@446d907` on 2026-12-31*
+*QA · executable release checklist · aligned with `main@19cba2bf` on 2027-01-01*

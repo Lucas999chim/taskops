@@ -6,3 +6,6 @@ pytest>=8
 pytest-timeout>=2.3,<3
 pytest-xdist>=3.8,<4
 PyYAML>=6
+# Starlette's TestClient prefers httpx2 and deprecates the legacy httpx
+# fallback; install it for the test suite only, not the runtime image.
+httpx2>=2.18,<3

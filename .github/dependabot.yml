@@ -1,14 +1,17 @@
 version: 2
 updates:
-  # Group minor and patch updates into one PR per ecosystem and run monthly.
-  # Major upgrades are ignored here and evaluated manually; GitHub Security
-  # Alerts remain a separate channel for real vulnerabilities.
+  # Version updates run monthly and are grouped explicitly for
+  # `version-updates` only. Security updates stay ungrouped so every advisory
+  # gets its own immediate pull request instead of waiting for the monthly run.
+  # Major version bumps are ignored for version updates and evaluated manually;
+  # GitHub Security Alerts remain a separate channel for real vulnerabilities.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
     groups:
       github-actions-minor-patch:
+        applies-to: "version-updates"
         patterns:
           - "*"
         update-types:
@@ -24,7 +27,32 @@ updates:
     schedule:
       interval: "monthly"
     groups:
-      pip-minor-patch:
+      # SemVer 0.x and framework-critical packages may ship breaking changes in
+      # minor releases. Isolate their minor bumps for explicit review instead
+      # of mixing them into the routine production group. Patch bumps still
+      # fall through to pip-production-minor-patch.
+      pip-zero-major-minor:
+        applies-to: "version-updates"
+        patterns:
+          - "fastapi"
+          - "starlette"
+          - "uvicorn"
+          - "httpx"
+          - "httpx2"
+          - "python-multipart"
+        update-types:
+          - "minor"
+      pip-production-minor-patch:
+        applies-to: "version-updates"
+        dependency-type: "production"
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      pip-development-minor-patch:
+        applies-to: "version-updates"
+        dependency-type: "development"
         patterns:
           - "*"
         update-types:
@@ -34,19 +62,39 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+      # Exact-pinned runtime dependencies in requirements-runtime.txt; bump
+      # them only through a reviewed manifest change.
+      - dependency-name: "nh3"
+      - dependency-name: "google-re2"
+      # Intentionally capped below 1.46 until FastAPI stops using the removed
+      # logging provider positional-argument signature.
+      - dependency-name: "opentelemetry-api"
 
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "monthly"
     groups:
-      npm-minor-patch:
+      npm-production-minor-patch:
+        applies-to: "version-updates"
+        dependency-type: "production"
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-development-minor-patch:
+        applies-to: "version-updates"
+        dependency-type: "development"
         patterns:
           - "*"
         update-types:
           - "minor"
           - "patch"
     ignore:
+      # This also keeps eslint on 9.x: eslint-config-next 16.5.3 still depends
+      # on eslint-plugin-react/import/jsx-a11y whose peer ranges stop at
+      # ESLint 9, so ESLint 10 waits for upstream compatibility.
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"

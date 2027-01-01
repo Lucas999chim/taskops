@@ -3,7 +3,7 @@
 [English](release-checklist.md) | **繁體中文**
 
 倉：https://github.com/Lucas999chim/taskops · `main` · public
-狀態：現行平台的發佈驗證清單，已按 `main@446d907`（2026-12-31）對齊。以下每一步均可直接對 A 節已啟動的 stack 執行。
+狀態：現行平台的發佈驗證清單，已按 `main@19cba2bf`（2027-01-01）對齊。以下每一步均可直接對 A 節已啟動的 stack 執行。
 口徑（Lucas 已拍板）：角色為四個系統角色 `Viewer`、`Runner`、`Operator`、`Editor` 加本地應急 admin；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。
 API 與介面文案為英文；指令假設 A 節的 stack 已啟動，`$TOKEN` 為 Global Admin 登入取得的 bearer token（見 README Exercise）。
 
@@ -796,4 +796,4 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | 任務總開關 | `PATCH /dags/{id}` 接受 `is_enabled`；停用任務對非編輯者隱藏，正式 trigger 回 409 `Task is disabled.`；持有 `task.view` 者仍可讀歷史 run | 見 UC-34 |
 | 品牌圖示 | Global Admin 在 Admin → Branding 上傳 PNG／WebP／JPEG／ICO（最多 512 KB）或重置；`/system/env` 暴露 12 位 hex `brand_icon_version` | 見 UC-13 |
 
-*品質驗證 · 可執行檢查清單 · 已按 `main@446d907`（2026-12-31）對齊*
+*品質驗證 · 可執行檢查清單 · 已按 `main@19cba2bf`（2027-01-01）對齊*

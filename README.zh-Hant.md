@@ -39,7 +39,7 @@ docker compose up --build
 
 ## Production PostgreSQL
 
-應用程式資料庫為 PostgreSQL 16，透過 `DATABASE_URL` 設定，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。Schema 由 Alembic 管理，版本鏈自 `0001_baseline` 至 `0011_mark_success_metadata`（`0010_service_account_role_id` 將 API Client 綁定至 RBAC Role，`0011_mark_success_metadata` 記錄手動 Mark Success 的執行者與時間）。所有 API 與 Next.js 回應均帶有基礎 HTTP 安全標頭 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 與 `Referrer-Policy: strict-origin-when-cross-origin`（包含未處理的 500 回應）；整數路徑參數與 id 欄位受 PostgreSQL INT4 邊界限制，超出範圍會回傳 422；排程的 session retention 掃描亦會清除過期的 service token 與失效的登入失敗計數。Transaction-scoped advisory lock 會序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。連線池使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）。
+應用程式資料庫為 PostgreSQL 16，透過 `DATABASE_URL` 設定，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。Schema 由 Alembic 管理，版本鏈自 `0001_baseline` 至 `0011_mark_success_metadata`（`0010_service_account_role_id` 將 API Client 綁定至 RBAC Role，`0011_mark_success_metadata` 記錄手動 Mark Success 的執行者與時間）。所有 API 與 Next.js 回應均帶有基礎 HTTP 安全標頭 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 與 `Referrer-Policy: strict-origin-when-cross-origin`（包含未處理的 500 回應）；整數路徑參數與 id 欄位受 PostgreSQL INT4 邊界限制（`1..2147483647`），`0`、負數或超出範圍的值會回傳 422；排程的 session retention 掃描亦會清除過期的 service token 與失效的登入失敗計數。Transaction-scoped advisory lock 會序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。連線池使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）。
 
 停止並保留資料庫與 log：
 
@@ -325,6 +325,8 @@ Run 以最新者優先（`id` 倒序）。Audit 亦以最新者優先（`id` 倒
 在這些列表路由中，`offset` 為 row 跳過數。`GET /runs/{id}/attempts/{attempt_id}/log` 仍然使用 `offset` 作為單一 log 檔案的 byte index。
 
 `GET /audits` 與 `GET /audits/facets` 接受 `from` 與 `to` 時間界線。兩者皆省略時預設為最近 7 日，而非掃描整張表；僅提供 `from` 的預設範圍在回顧不超過 90 日時會被接受，明確範圍允許恰好 90 日，而僅提供 `to`、起訖反轉或超過 90 日的範圍會回傳 422。Audit Log 介面會將所選預設或自訂範圍保存在 URL，並阻擋超過 90 日的自訂範圍。
+
+驗證契約：路徑參數與整數 id 查詢參數（`folder_id`、`version_id`、`dag_version_id`）中的正整數資源 id 採用 PostgreSQL INT4 範圍 `1 .. 2,147,483,647`（查詢參數 `offset` 允許 `0 .. 2,147,483,647`）；路徑 id 為 `0`、負數或超過 `2,147,483,647` 時一律回傳 HTTP 422。`GET /runs`、`GET /node-runs`、`POST /node-runs/batch-clear` 的 `started_from`／`started_to` 範圍，以及 `GET /audits`、`GET /audits/facets` 的 `from`／`to` 範圍，於僅提供 `to`、起訖反轉、超過 90 日或極端時區偏移導致 UTC 轉換溢位時，一律回傳 HTTP 422；省略界線時維持各自既有的預設行為。
 
 `pass_output_to_downstream` 預設為 false。Clear 不會讀取它，也不會執行算子。成功 node 的 XCom 值會寫入該 run 的 `attempt_xcom` 表。Clear 會保留其未重新規劃的 node 的 row，因此僅重跑下游時仍然可以讀取已成功的上游 attempt 的 `{{ xcom.<upstream>.<key> }}`。被重新規劃的 node 的 row 會在再次執行之前刪除，因此新的發佈會取代舊值，不再發佈的 key 亦不會殘留。
 
