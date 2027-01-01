@@ -49,10 +49,30 @@ def _clean(entries: list[dict]) -> list[dict]:
             "subject_type": entry["subject_type"],
             "subject_id": entry["subject_id"],
             "role_id": entry["role_id"],
-            "effect": entry["effect"],
         }
         for entry in entries
     ]
+
+
+def _put_subject(
+    client, path: str, subject_type: str, subject_id: str, role_id_value: int
+) -> None:
+    current = client.get(path)
+    assert current.status_code == 200, current.text
+    entries = [
+        entry
+        for entry in _clean(current.json()["entries"])
+        if (entry["subject_type"], entry["subject_id"]) != (subject_type, subject_id)
+    ]
+    entries.append(
+        {
+            "subject_type": subject_type,
+            "subject_id": subject_id,
+            "role_id": role_id_value,
+        }
+    )
+    saved = client.put(path, json={"entries": entries})
+    assert saved.status_code == 200, saved.text
 
 
 def grant_task_acl(
@@ -62,21 +82,11 @@ def grant_task_acl(
     role_name: str = "Editor",
     *,
     subject_type: str = "user",
-    effect: str = "allow",
 ) -> None:
-    current = client.get(f"/dags/{dag_id}/acls")
-    assert current.status_code == 200, current.text
-    entries = _clean(current.json()["entries"])
-    entries.append(
-        {
-            "subject_type": subject_type,
-            "subject_id": str(subject_id),
-            "role_id": role_id(client, role_name),
-            "effect": effect,
-        }
+    # One allow role per subject in each layer: granting again replaces it.
+    _put_subject(
+        client, f"/dags/{dag_id}/acls", subject_type, str(subject_id), role_id(client, role_name)
     )
-    saved = client.put(f"/dags/{dag_id}/acls", json={"entries": entries})
-    assert saved.status_code == 200, saved.text
 
 
 def grant_folder_acl(
@@ -86,21 +96,14 @@ def grant_folder_acl(
     role_name: str = "Viewer",
     *,
     subject_type: str = "user",
-    effect: str = "allow",
 ) -> None:
-    current = client.get(f"/folders/{folder_id}/acls")
-    assert current.status_code == 200, current.text
-    entries = _clean(current.json()["entries"])
-    entries.append(
-        {
-            "subject_type": subject_type,
-            "subject_id": str(subject_id),
-            "role_id": role_id(client, role_name),
-            "effect": effect,
-        }
+    _put_subject(
+        client,
+        f"/folders/{folder_id}/acls",
+        subject_type,
+        str(subject_id),
+        role_id(client, role_name),
     )
-    saved = client.put(f"/folders/{folder_id}/acls", json={"entries": entries})
-    assert saved.status_code == 200, saved.text
 
 
 def create_folder(client, name: str) -> int:

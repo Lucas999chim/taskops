@@ -587,16 +587,16 @@ Login and service-token exchange commit the session row before the response is s
 
 ---
 
-### UC-25 Alembic 0001 → 0011 upgrade on PostgreSQL 16
+### UC-25 Alembic 0001 → 0012 upgrade on PostgreSQL 16
 
-The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch` → `0009_users_admin_drop_mappings` → `0010_service_account_role_id` → `0011_mark_success_metadata`; `init_db` runs `alembic upgrade head` at API/worker startup.
+The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch` → `0009_users_admin_drop_mappings` → `0010_service_account_role_id` → `0011_mark_success_metadata` → `0012_simplify_acls`; `init_db` runs `alembic upgrade head` at API/worker startup.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0011` in order with no error; `alembic current` prints `0011_mark_success_metadata (head)`; the inserted row survives |
-| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, `sla_seconds` with its minimum check, and `is_enabled` boolean not null default true with index `ix_dags_is_enabled`; `service_accounts` has `role_id`; `runs` has `sla_alerted_at`, `parent_run_id`, `trigger_depth`, `marked_success_by`, and `marked_success_at`; `attempts` has `marked_success_by` and `marked_success_at`; `alembic_version.version_num` is `0011_mark_success_metadata` |
+| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0012` in order with no error; `alembic current` prints `0012_simplify_acls (head)`; the inserted row survives |
+| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, `sla_seconds` with its minimum check, and `is_enabled` boolean not null default true with index `ix_dags_is_enabled`; `service_accounts` has `role_id`; `runs` has `sla_alerted_at`, `parent_run_id`, `trigger_depth`, `marked_success_by`, and `marked_success_at`; `attempts` has `marked_success_by` and `marked_success_at`; `alembic_version.version_num` is `0012_simplify_acls`, and `folder_acls`/`task_acls` have no `effect` column with one-role-per-subject unique constraints |
 | 3 | Run `alembic check` on the upgraded database | Exits 0 (`No new upgrade operations detected`) |
-| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0011_mark_success_metadata`; a second start is a no-op and keeps existing rows |
+| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0012_simplify_acls`; a second start is a no-op and keeps existing rows |
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -768,7 +768,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 2. The B4 constant self-check
 3. UC-01, the full UC-02 table, UC-03, UC-04, UC-05, UC-06, UC-11, UC-12, UC-13, UC-15
 4. Record the result: date / commit SHA / machine / all green or not / failing item numbers
-5. Before a Production/UAT release, run the platform checks: UC-09 (23 built-in operators), UC-13 (Admin Branding tab + custom brand icon upload/reset), UC-25 (Alembic 0001 → 0011), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge + `brand_icon_version`), UC-34 (Task Master Enable/Disable Switch)
+5. Before a Production/UAT release, run the platform checks: UC-09 (23 built-in operators), UC-13 (Admin Branding tab + custom brand icon upload/reset), UC-25 (Alembic 0001 → 0012), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge + `brand_icon_version`), UC-34 (Task Master Enable/Disable Switch)
 
 ---
 

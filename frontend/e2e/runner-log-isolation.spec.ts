@@ -141,7 +141,6 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
             subject_type: "user",
             subject_id: runnerUser,
             role_id: runnerRole.id,
-            effect: "allow",
           },
         ],
       },

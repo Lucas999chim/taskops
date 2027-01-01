@@ -587,16 +587,16 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ---
 
-### UC-25 PostgreSQL 16 上 Alembic 0001 → 0011 升級
+### UC-25 PostgreSQL 16 上 Alembic 0001 → 0012 升級
 
-Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch` → `0009_users_admin_drop_mappings` → `0010_service_account_role_id` → `0011_mark_success_metadata`；`init_db` 在 API/worker 啟動時執行 `alembic upgrade head`。
+Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch` → `0009_users_admin_drop_mappings` → `0010_service_account_role_id` → `0011_mark_success_metadata` → `0012_simplify_acls`；`init_db` 在 API/worker 啟動時執行 `alembic upgrade head`。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，執行 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再執行 `alembic upgrade head` 與 `alembic current` | 依序套用 `0002`–`0011` 且無錯誤；`alembic current` 輸出 `0011_mark_success_metadata (head)`；先前插入的 row 仍然存在 |
-| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check，以及 `is_enabled` boolean not null default true 與索引 `ix_dags_is_enabled`；`service_accounts` 有 `role_id`；`runs` 有 `sla_alerted_at`、`parent_run_id`、`trigger_depth`、`marked_success_by` 與 `marked_success_at`；`attempts` 有 `marked_success_by` 與 `marked_success_at`；`alembic_version.version_num` 為 `0011_mark_success_metadata` |
+| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，執行 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再執行 `alembic upgrade head` 與 `alembic current` | 依序套用 `0002`–`0012` 且無錯誤；`alembic current` 輸出 `0012_simplify_acls (head)`；先前插入的 row 仍然存在 |
+| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check，以及 `is_enabled` boolean not null default true 與索引 `ix_dags_is_enabled`；`service_accounts` 有 `role_id`；`runs` 有 `sla_alerted_at`、`parent_run_id`、`trigger_depth`、`marked_success_by` 與 `marked_success_at`；`attempts` 有 `marked_success_by` 與 `marked_success_at`；`alembic_version.version_num` 為 `0012_simplify_acls`，且 `folder_acls`／`task_acls` 沒有 `effect` 欄位並具備每個主體僅一 Role 的唯一約束 |
 | 3 | 對升級後資料庫執行 `alembic check` | 退出碼 0（`No new upgrade operations detected`） |
-| 4 | 對全新資料庫不手動執行 `alembic`，直接啟動 API 與 worker | 啟動建立 schema 至 `0011_mark_success_metadata`；第二次啟動無副作用並保留既有 row |
+| 4 | 對全新資料庫不手動執行 `alembic`，直接啟動 API 與 worker | 啟動建立 schema 至 `0012_simplify_acls`；第二次啟動無副作用並保留既有 row |
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -768,7 +768,7 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 2. B4 常量自檢
 3. UC-01、UC-02 全表、UC-03、UC-04、UC-05、UC-06、UC-11、UC-12、UC-13、UC-15
 4. 記錄結果：日期 / commit SHA / 機器 / 是否全綠 / 失敗項編號
-5. 上 Production/UAT 前，執行平台檢查：UC-09（23 個內建算子）、UC-13（Admin Branding 分頁 + 自訂品牌圖示上傳／重置）、UC-25（Alembic 0001 → 0011）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge + `brand_icon_version`）、UC-34（Task Master Enable/Disable Switch）
+5. 上 Production/UAT 前，執行平台檢查：UC-09（23 個內建算子）、UC-13（Admin Branding 分頁 + 自訂品牌圖示上傳／重置）、UC-25（Alembic 0001 → 0012）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge + `brand_icon_version`）、UC-34（Task Master Enable/Disable Switch）
 
 ---
 

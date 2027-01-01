@@ -34,13 +34,11 @@ async function grantTask(page: Page, dagId: number, username: string, roleName: 
           subject_type: entry.subject_type,
           subject_id: entry.subject_id,
           role_id: entry.role_id,
-          effect: entry.effect,
         })),
         {
           subject_type: "user",
           subject_id: username,
           role_id: await roleId(page, roleName),
-          effect: "allow",
         },
       ],
     },

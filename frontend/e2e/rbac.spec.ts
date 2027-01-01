@@ -122,13 +122,11 @@ async function seed(page: Page): Promise<Seed> {
             subject_type: "user",
             subject_id: viewer,
             role_id: viewerRole!.id,
-            effect: "allow",
           },
           {
             subject_type: "user",
             subject_id: folderEditor,
             role_id: editorRole!.id,
-            effect: "allow",
           },
         ],
       },
@@ -370,7 +368,6 @@ async function putFolderAcl(
         subject_type: "user",
         subject_id: entry.subject_id,
         role_id: entry.role_id,
-        effect: "allow",
       })),
     },
   });
@@ -388,7 +385,6 @@ async function putTaskAcl(
         subject_type: "user",
         subject_id: entry.subject_id,
         role_id: entry.role_id,
-        effect: "allow",
       })),
     },
   });

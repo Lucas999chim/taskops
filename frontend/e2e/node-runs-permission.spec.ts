@@ -81,13 +81,11 @@ async function grantTaskRole(
     subject_type: entry.subject_type,
     subject_id: entry.subject_id,
     role_id: entry.role_id,
-    effect: entry.effect,
   }));
   entries.push({
     subject_type: "user",
     subject_id: username,
     role_id: roleId,
-    effect: "allow",
   });
   await json(
     await page.request.put(`/api/dags/${dagId}/acls`, { data: { entries } }),

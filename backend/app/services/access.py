@@ -6,9 +6,10 @@ Every protected route funnels through this module:
   task lists, run lists, node runs, and logs;
 * ``require_task_perm`` loads the task and checks one atomic permission, which
   closes IDOR holes where a stale list filter let a detail endpoint through;
-* the five anti-bug rules from the product spec are encoded here: global admin
-  precedence, task ACL over folder ACL, deny over allow, real-time PostgreSQL
-  lookups, and explicit delete protection helpers.
+* the anti-bug rules from the product spec are encoded here: global admin
+  precedence, task ACL over folder ACL, per-layer allow union (one role per
+  subject), real-time PostgreSQL lookups, and explicit delete protection
+  helpers.
 
 Nothing is cached in a token or a session row.
 """
@@ -174,7 +175,6 @@ _VIEW_NODE_RUNS_BACKFILL_SOURCES: frozenset[str] = frozenset(
 _VIEW_NODE_RUNS_SYSTEM_ROLE_UPGRADES = ("Operator", "Editor")
 
 SubjectType = Literal["user", "team"]
-Effect = Literal["allow", "deny"]
 
 logger = logging.getLogger("task_orchestrator.access")
 
@@ -460,18 +460,14 @@ def _permissions_from_entries(
     session: Session, entries: list, role_cache: dict[int, RbacRole]
 ) -> frozenset[str]:
     granted: set[str] = set()
-    denied: set[str] = set()
     for entry in entries:
         role = role_cache.get(entry.role_id)
         if role is None:
             continue
-        permissions = role_permission_set(role)
-        if str(entry.effect).lower() == "deny":
-            denied.update(permissions)
-        else:
-            granted.update(permissions)
-    # Rule 1: inside one layer, allow is a union and deny wins.
-    return frozenset(granted - denied)
+        granted.update(role_permission_set(role))
+    # Inside one layer every matching entry is an allow grant, and a person
+    # plus their team entries combine as a union. Each entry holds one role.
+    return frozenset(granted)
 
 
 def task_permissions_many(
@@ -480,10 +476,10 @@ def task_permissions_many(
     """Effective atomic permissions for many tasks in a fixed number of queries.
 
     It applies exactly the same rules as :func:`task_permissions`, so a task
-    ACL still replaces folder inheritance and deny still wins inside one layer.
-    The only difference is that team memberships, roles and ACL rows are loaded
-    once instead of once per task, which keeps task lists and the dashboard
-    free of N+1 permission lookups.
+    ACL still replaces folder inheritance and all matching entries in that
+    layer combine as a union. The only difference is that team memberships,
+    roles and ACL rows are loaded once instead of once per task, which keeps
+    task lists and the dashboard free of N+1 permission lookups.
     """
     tasks = list(dags)
     if not tasks:
@@ -571,8 +567,8 @@ def folder_permissions(
 ) -> frozenset[str]:
     """Effective permissions from a folder ACL only.
 
-    A folder has no parent layer, so a matching folder ACL decides on its own;
-    a deny still wins over an allow inside that layer.
+    A folder has no parent layer, so its matching ACL entries decide on their
+    own and combine as a union.
     """
     return folder_permissions_many(session, actor, [folder_id]).get(
         folder_id, frozenset()
@@ -703,8 +699,7 @@ def visible_dag_ids_with_permission(
     It powers read surfaces gated by one extra capability rather than plain
     visibility, such as Node Runs requiring ``task.view_node_runs``. The result is
     resolved live from PostgreSQL on every call and respects hidden built-in
-    examples, disabled tasks, task/folder ACL precedence, and deny winning
-    inside one layer.
+    examples, disabled tasks, and task/folder ACL precedence.
     """
     examples_visible = show_builtin_examples(session)
     if is_global_admin(actor):

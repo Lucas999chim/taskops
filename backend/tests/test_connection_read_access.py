@@ -219,25 +219,27 @@ def test_task_acl_editor_reads_refs_and_revocation_applies_immediately(client):
         assert response.status_code == 403, (path, response.text)
 
 
-def test_folder_editor_keeps_access_when_task_acl_denies(client):
+def test_folder_editor_keeps_access_when_task_acl_is_viewer(client):
     ids = _seed_connections(client)
     folder_id = create_folder(client, "Folder with denied task")
     task_id = publish_task(client, "denied-task", folder_id=folder_id)
     create_local_user(client, "denied-editor")
     grant_folder_acl(client, folder_id, "denied-editor", "Editor")
-    grant_task_acl(client, task_id, "denied-editor", "Editor", effect="deny")
+    grant_task_acl(client, task_id, "denied-editor", "Viewer")
     headers = login(client, "denied-editor")
 
-    # Task ACL deny makes the task uneditable, but the folder ACL still grants
-    # task.edit on the folder itself, so connection references stay readable.
-    assert client.get(f"/dags/{task_id}", headers=headers).status_code in {403, 404}
+    # The task ACL replaces folder inheritance and makes the task uneditable,
+    # but the folder ACL still grants task.edit on the folder itself, so
+    # connection references stay readable.
+    assert client.get(f"/dags/{task_id}", headers=headers).status_code == 200
+    assert "task.edit" not in client.get(f"/dags/{task_id}", headers=headers).json()["permissions"]
     assert client.get("/auth/me", headers=headers).json()["can_read_connections"] is True
     _assert_minimal_refs(
         client.get("/hosts", headers=headers), {"id": ids["hosts"], "name": "edge-ssh"}
     )
 
-    # A deny entry inside the same folder layer wins over the folder allow.
-    grant_folder_acl(client, folder_id, "denied-editor", "Editor", effect="deny")
+    # Replacing the folder role with Viewer also removes folder task.edit.
+    grant_folder_acl(client, folder_id, "denied-editor", "Viewer")
     assert client.get("/auth/me", headers=headers).json()["can_read_connections"] is False
     assert client.get("/hosts", headers=headers).status_code == 403
 

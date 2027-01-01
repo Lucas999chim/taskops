@@ -588,7 +588,6 @@ def role_usage(
             "subject_type": acl.subject_type,
             "subject_id": acl.subject_id,
             "subject_label": subject_label(acl.subject_type, acl.subject_id),
-            "effect": acl.effect,
         }
         for acl, dag_name, folder_name in task_rows
     ]
@@ -605,7 +604,6 @@ def role_usage(
             "subject_type": acl.subject_type,
             "subject_id": acl.subject_id,
             "subject_label": subject_label(acl.subject_type, acl.subject_id),
-            "effect": acl.effect,
         }
         for acl, folder_name in folder_rows
     ]

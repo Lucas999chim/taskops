@@ -110,13 +110,11 @@ test("API clients bind to roles and roles show searchable usage details", async 
             subject_type: "user",
             subject_id: alice,
             role_id: role.id,
-            effect: "allow",
           },
           {
             subject_type: "team",
             subject_id: String(team.id),
             role_id: role.id,
-            effect: "deny",
           },
         ],
       },
@@ -129,7 +127,6 @@ test("API clients bind to roles and roles show searchable usage details", async 
             subject_type: "user",
             subject_id: `e2e-bob-${suffix}`,
             role_id: role.id,
-            effect: "allow",
           },
         ],
       },
@@ -142,13 +139,11 @@ test("API clients bind to roles and roles show searchable usage details", async 
             subject_type: "user",
             subject_id: `e2e-carol-${suffix}`,
             role_id: role.id,
-            effect: "allow",
           },
           {
             subject_type: "team",
             subject_id: String(team.id),
             role_id: role.id,
-            effect: "deny",
           },
         ],
       },
@@ -232,8 +227,8 @@ test("API clients bind to roles and roles show searchable usage details", async 
     await expect(tasksSection).toContainText(`Folder: ${folderName}`);
     await expect(tasksSection).toContainText(`User: ${alice}`);
     await expect(tasksSection).toContainText(`Team: ${teamName}`);
-    await expect(tasksSection).toContainText("Allow");
-    await expect(tasksSection).toContainText("Deny");
+    await expect(tasksSection).not.toContainText("Allow");
+    await expect(tasksSection).not.toContainText("Deny");
     const foldersSection = usageDialog.getByTestId("role-usage-folders");
     await expect(foldersSection).toContainText(folderName);
     await expect(foldersSection).toContainText(`Team: ${teamName}`);

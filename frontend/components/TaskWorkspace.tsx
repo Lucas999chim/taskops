@@ -1847,6 +1847,7 @@ export function TaskWorkspace() {
       {folderAccess ? (
         <TaskAccessDialog
           folderId={folderAccess.id}
+          folderName={folderAccess.name}
           open
           onOpenChange={(open) => {
             if (!open) setFolderAccess(null);

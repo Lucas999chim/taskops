@@ -163,7 +163,6 @@ async function grantViewer(page: Page, dagId: number, username: string) {
           subject_type: "user",
           subject_id: username,
           role_id: await roleId(page, "Viewer"),
-          effect: "allow",
         },
       ],
     },
@@ -459,7 +458,8 @@ test("a viewer without task.view_dag cannot open version diff, while task.view_d
     expect(deniedDetail.status()).toBe(200);
     expect((await deniedDetail.json()).definition).toBeUndefined();
 
-    // Granting task.view_dag through a second role restores version diff.
+    // Single-role ACLs: replace the viewer's role with one that grants
+    // task.view_dag, instead of appending a duplicate subject entry.
     const dagRole = await json(
       await page.request.post("/api/roles", {
         data: {
@@ -475,16 +475,12 @@ test("a viewer without task.view_dag cannot open version diff, while task.view_d
       (entry) => ({
         subject_type: entry.subject_type,
         subject_id: entry.subject_id,
-        role_id: entry.role_id,
-        effect: entry.effect,
+        role_id:
+          entry.subject_type === "user" && entry.subject_id === viewer
+            ? dagRole.id
+            : entry.role_id,
       }),
     );
-    entries.push({
-      subject_type: "user",
-      subject_id: viewer,
-      role_id: dagRole.id,
-      effect: "allow",
-    });
     const savedAcl = await page.request.put(`/api/dags/${task.dagId}/acls`, {
       data: { entries },
     });

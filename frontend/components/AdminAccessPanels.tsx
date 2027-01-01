@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AdminTabLayout } from "@/components/admin/AdminTabLayout";
 import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
+import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { ListPager } from "@/components/ListPager";
 import { UserPicker } from "@/components/UserPicker";
 import { ListSearch } from "@/components/ListSearch";
@@ -52,7 +53,6 @@ type RoleUsageTask = {
   subject_type: "user" | "team";
   subject_id: string;
   subject_label: string;
-  effect: "allow" | "deny";
 };
 type RoleUsageFolder = {
   folder_id: number;
@@ -60,7 +60,6 @@ type RoleUsageFolder = {
   subject_type: "user" | "team";
   subject_id: string;
   subject_label: string;
-  effect: "allow" | "deny";
 };
 type RoleUsageAccount = { id: number; name: string; client_id: string; enabled: boolean };
 type RoleUsage = {
@@ -99,21 +98,6 @@ type UserRow = {
   whitelist_entry_id?: number | null;
   pending_allowlist?: boolean;
 };
-type AclRow = {
-  id?: number;
-  subject_type: "user" | "team";
-  subject_id: string;
-  role_id: number;
-  role_name?: string;
-  effect: "allow" | "deny";
-};
-type AclDraft = {
-  subject_type: "user" | "team";
-  subject_id: string;
-  role_id: number;
-  effect: "allow" | "deny";
-};
-
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
@@ -1598,7 +1582,6 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           task.subject_label,
           task.subject_id,
           task.subject_type,
-          task.effect,
         ),
       )
     : [];
@@ -1609,7 +1592,6 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           folder.subject_label,
           folder.subject_id,
           folder.subject_type,
-          folder.effect,
         ),
       )
     : [];
@@ -1791,7 +1773,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                   <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
                     {usageTasks.map((task) => (
                       <div
-                        key={`${task.dag_id}-${task.subject_type}-${task.subject_id}-${task.effect}-${task.dag_name}`}
+                        key={`${task.dag_id}-${task.subject_type}-${task.subject_id}-${task.dag_name}`}
                         className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
                       >
                         <div className="min-w-0 flex-1">
@@ -1802,9 +1784,6 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                         </div>
                         <Tag color={task.subject_type === "team" ? "blue" : "default"}>
                           {task.subject_type === "team" ? "Team" : "User"}: {task.subject_label}
-                        </Tag>
-                        <Tag color={task.effect === "deny" ? "red" : "green"}>
-                          {task.effect === "deny" ? "Deny" : "Allow"}
                         </Tag>
                       </div>
                     ))}
@@ -1824,7 +1803,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                   <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
                     {usageFolders.map((folder) => (
                       <div
-                        key={`${folder.folder_id}-${folder.subject_type}-${folder.subject_id}-${folder.effect}-${folder.folder_name}`}
+                        key={`${folder.folder_id}-${folder.subject_type}-${folder.subject_id}-${folder.folder_name}`}
                         className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
                       >
                         <div className="min-w-0 flex-1 truncate font-medium text-foreground">
@@ -1832,9 +1811,6 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
                         </div>
                         <Tag color={folder.subject_type === "team" ? "blue" : "default"}>
                           {folder.subject_type === "team" ? "Team" : "User"}: {folder.subject_label}
-                        </Tag>
-                        <Tag color={folder.effect === "deny" ? "red" : "green"}>
-                          {folder.effect === "deny" ? "Deny" : "Allow"}
                         </Tag>
                       </div>
                     ))}
@@ -1884,80 +1860,29 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [folders, setFolders] = useState<FolderRow[]>(
     () => getQueryCache<FolderRow[]>("folders:list") ?? [],
   );
-  const [roles, setRoles] = useState<RoleRow[]>(
-    () => getQueryCache<RoleRow[]>("admin:roles") ?? [],
-  );
-  const [teams, setTeams] = useState<TeamRow[]>(
-    () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
-  );
-  const [users, setUsers] = useState<UserRow[]>(() =>
-    (getQueryCache<UserRow[]>("admin:users") ?? []).filter((row) => row && row.is_active === true),
-  );
-  const [loading, setLoading] = useState(
-    () => getQueryCache<FolderRow[]>("folders:list") === undefined,
-  );
   const [name, setName] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [renameFolder, setRenameFolder] = useState<FolderRow | null>(null);
   const [renameFolderName, setRenameFolderName] = useState("");
   const [renameFolderSaving, setRenameFolderSaving] = useState(false);
-  const [acls, setAcls] = useState<AclRow[]>([]);
   const [aclFolder, setAclFolder] = useState<FolderRow | null>(null);
-  const [draft, setDraft] = useState<AclDraft>({
-    subject_type: "user",
-    subject_id: "",
-    role_id: 1,
-    effect: "allow",
-  });
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     const epoch = getQueryCacheEpoch();
-    if (getQueryCache("folders:list") === undefined) setLoading(true);
-    try {
-      const [folderResponse, roleResponse, teamResponse, userResponse] = await Promise.all([
-        apiFetch("/folders"),
-        apiFetch("/roles"),
-        apiFetch("/teams"),
-        apiFetch("/users"),
-      ]);
-      const folderBody = await readJson(folderResponse);
-      const roleBody = await readJson(roleResponse);
-      const teamBody = await readJson(teamResponse);
-      const userBody = await readJson(userResponse);
-      if (!folderResponse.ok) {
-        invalidateQueryCacheForStatus("folders:list", folderResponse.status);
-        setError(explain(folderBody, folderResponse.status));
-        return;
-      }
-      setError(null);
-      const nextFolders = Array.isArray(folderBody) ? (folderBody as FolderRow[]) : [];
-      setQueryCache("folders:list", nextFolders, { epoch });
-      setFolders(nextFolders);
-      const roleRows = roleResponse.ok && Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
-      if (roleResponse.ok && Array.isArray(roleBody)) {
-        setQueryCache("admin:roles", roleRows, { epoch });
-        setRoles(roleRows);
-      }
-      if (teamResponse.ok && Array.isArray(teamBody)) {
-        setQueryCache("admin:teams", teamBody, { epoch });
-        setTeams(teamBody as TeamRow[]);
-      }
-      if (userResponse.ok && Array.isArray(userBody)) {
-        setQueryCache("admin:users", userBody, { epoch });
-        setUsers((userBody as UserRow[]).filter((row) => row && row.is_active === true));
-      }
-      setDraft((current) => ({
-        ...current,
-        role_id: roleRows.some((row) => row.id === current.role_id)
-          ? current.role_id
-          : (roleRows[0]?.id ?? 1),
-      }));
-    } finally {
-      setLoading(false);
+    const folderResponse = await apiFetch("/folders");
+    const folderBody = await readJson(folderResponse);
+    if (!folderResponse.ok) {
+      invalidateQueryCacheForStatus("folders:list", folderResponse.status);
+      setError(explain(folderBody, folderResponse.status));
+      return;
     }
+    setError(null);
+    const nextFolders = Array.isArray(folderBody) ? (folderBody as FolderRow[]) : [];
+    setQueryCache("folders:list", nextFolders, { epoch });
+    setFolders(nextFolders);
   }, []);
 
   useEffect(() => {
@@ -2032,51 +1957,6 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     await load();
   }
 
-  async function openAcls(row: FolderRow) {
-    const response = await apiFetch(`/folders/${row.id}/acls`);
-    const body = await readJson(response);
-    if (!response.ok) {
-      message.error(explain(body, response.status));
-      return;
-    }
-    const entries = body && typeof body === "object" && "entries" in body ? (body as { entries: AclRow[] }).entries : [];
-    setAcls(entries);
-    setAclFolder(row);
-  }
-
-  async function saveAcls() {
-    if (!aclFolder) return;
-    const response = await apiFetch(`/folders/${aclFolder.id}/acls`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ entries: acls }),
-    });
-    if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
-      return;
-    }
-    message.success("Folder access saved");
-    setAclFolder(null);
-    await load();
-  }
-
-  function addDraft() {
-    if (!draft.subject_id.trim()) {
-      message.error("Subject is required");
-      return;
-    }
-    setAcls((current) => [
-      ...current,
-      {
-        subject_type: draft.subject_type,
-        subject_id: draft.subject_id.trim(),
-        role_id: draft.role_id,
-        effect: draft.effect,
-      },
-    ]);
-    setDraft((current) => ({ ...current, subject_id: "" }));
-  }
-
   const columns: TableColumnsType<FolderRow> = [
     { title: "Folder", dataIndex: "name" },
     {
@@ -2096,7 +1976,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
           <RowActionsMenu
             label={`Actions for ${row.name}`}
             items={[
-              { key: "access", label: "Access", onSelect: () => void openAcls(row) },
+              { key: "access", label: "Access", onSelect: () => setAclFolder(row) },
               { key: "rename", label: "Rename", onSelect: () => openRenameFolder(row) },
               {
                 key: "delete",
@@ -2166,123 +2046,17 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
         />
       </div>
 
-      <Modal
-        title={aclFolder ? `Access · ${aclFolder.name}` : "Folder access"}
-        open={aclFolder !== null}
-        width={680}
-        okText="Save access"
-        cancelText="Cancel"
-        onCancel={() => setAclFolder(null)}
-        onOk={() => void saveAcls()}
-        destroyOnHidden
-      >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-2">
-            {acls.length === 0 ? <span className="text-xs text-fg-muted">No entries. Default deny.</span> : null}
-            {acls.map((entry, index) => (
-              <div key={`${entry.subject_type}-${entry.subject_id}-${entry.role_id}-${index}`} className="flex flex-wrap items-center gap-2 text-xs">
-                <Tag>{entry.subject_type}</Tag>
-                <span className="font-mono">{entry.subject_id}</span>
-                <Select<number>
-                  loading={loading}
-                  value={entry.role_id}
-                  options={roles.map((role) => ({ value: role.id, label: role.name }))}
-                  onChange={(value) =>
-                    setAcls((current) =>
-                      current.map((item, itemIndex) =>
-                        itemIndex === index ? { ...item, role_id: value } : item,
-                      ),
-                    )
-                  }
-                  style={{ width: 150 }}
-                />
-                <Select<"allow" | "deny">
-                  value={entry.effect}
-                  options={[
-                    { value: "allow", label: "Allow" },
-                    { value: "deny", label: "Deny" },
-                  ]}
-                  onChange={(value) =>
-                    setAcls((current) =>
-                      current.map((item, itemIndex) =>
-                        itemIndex === index ? { ...item, effect: value } : item,
-                      ),
-                    )
-                  }
-                  style={{ width: 110 }}
-                />
-                <Button
-                  type="link"
-                  danger
-                  size="small"
-                  className="px-0"
-                  onClick={() => setAcls((current) => current.filter((_item, itemIndex) => itemIndex !== index))}
-                >
-                  Remove
-                </Button>
-              </div>
-            ))}
-          </div>
-          <div className="border-t border-border pt-3">
-            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-              <Select<"user" | "team">
-                value={draft.subject_type}
-                options={[
-                  { value: "user", label: "User" },
-                  { value: "team", label: "Team" },
-                ]}
-                onChange={(value) => setDraft((current) => ({ ...current, subject_type: value }))}
-                style={{ width: 88 }}
-              />
-              {draft.subject_type === "team" ? (
-                <Select<number>
-                  aria-label="ACL team"
-                  loading={loading}
-                  value={Number(draft.subject_id) || undefined}
-                  placeholder="Team"
-                  showSearch
-                  options={teams.map((team) => ({ value: team.id, label: team.name }))}
-                  onChange={(value) => setDraft((current) => ({ ...current, subject_id: String(value) }))}
-                  style={{ width: 164 }}
-                />
-              ) : (
-                <Select<string>
-                  aria-label="ACL username"
-                  loading={loading}
-                  value={draft.subject_id || undefined}
-                  placeholder="Enabled user"
-                  showSearch
-                  options={users.map((user) => ({
-                    value: user.username,
-                    label: user.username,
-                  }))}
-                  onChange={(value) => setDraft((current) => ({ ...current, subject_id: value ?? "" }))}
-                  style={{ width: 164 }}
-                />
-              )}
-              <Select<number>
-                loading={loading}
-                value={draft.role_id}
-                options={roles.map((role) => ({ value: role.id, label: role.name }))}
-                onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}
-                style={{ width: 132 }}
-              />
-              <Select<"allow" | "deny">
-                value={draft.effect}
-                options={[
-                  { value: "allow", label: "Allow" },
-                  { value: "deny", label: "Deny" },
-                ]}
-                onChange={(value) => setDraft((current) => ({ ...current, effect: value }))}
-                style={{ width: 92 }}
-              />
-              <Button size="small" className="shrink-0 whitespace-nowrap" onClick={addDraft}>
-                Add entry
-              </Button>
-            </div>
-          </div>
-        </div>
-      </Modal>
+      {aclFolder ? (
+        <TaskAccessDialog
+          folderId={aclFolder.id}
+          folderName={aclFolder.name}
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setAclFolder(null);
+          }}
+          onSaved={() => void load()}
+        />
+      ) : null}
 
       <Modal
         title="Create folder"

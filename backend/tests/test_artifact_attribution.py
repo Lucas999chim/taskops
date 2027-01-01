@@ -293,7 +293,6 @@ def test_artifact_producer_rbac_filter_and_allow_download_redline(client):
                         "subject_type": entry["subject_type"],
                         "subject_id": entry["subject_id"],
                         "role_id": entry["role_id"],
-                        "effect": entry["effect"],
                     }
                     for entry in entries
                 ],
@@ -301,7 +300,6 @@ def test_artifact_producer_rbac_filter_and_allow_download_redline(client):
                     "subject_type": "user",
                     "subject_id": "artifact-view-only",
                     "role_id": role["id"],
-                    "effect": "allow",
                 },
             ]
         },

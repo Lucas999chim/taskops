@@ -228,7 +228,6 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
             subject_type: "user",
             subject_id: editorUser,
             role_id: editorRole!.id,
-            effect: "allow",
           },
         ],
       },
