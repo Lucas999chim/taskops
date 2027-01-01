@@ -508,15 +508,20 @@ def test_failure_alert_rbac_and_team_scope(client):
     dag_id = _task(client, "Scoped Alert Task", folder_id=folder)
     _publish(client, dag_id)
 
-    create_local_user(client, "alerts-viewer")
-    create_local_user(client, "alerts-editor-a")
-    create_local_user(client, "alerts-editor-b")
-    grant_task_acl(client, dag_id, "alerts-viewer", "Viewer")
-    grant_task_acl(client, dag_id, "alerts-editor-a", "Editor")
-    grant_task_acl(client, dag_id, "alerts-editor-b", "Editor")
+    for username, role in (
+        ("alerts-viewer", "Viewer"),
+        ("alerts-runner", "Runner"),
+        ("alerts-operator", "Operator"),
+        ("alerts-editor-a", "Editor"),
+        ("alerts-editor-b", "Editor"),
+    ):
+        create_local_user(client, username)
+        grant_task_acl(client, dag_id, username, role)
     add_team_member(client, team_a, "alerts-editor-a")
     add_team_member(client, team_b, "alerts-editor-b")
     viewer = login(client, "alerts-viewer")
+    runner = login(client, "alerts-runner")
+    operator = login(client, "alerts-operator")
     editor_a = login(client, "alerts-editor-a")
     editor_b = login(client, "alerts-editor-b")
 
@@ -527,29 +532,70 @@ def test_failure_alert_rbac_and_team_scope(client):
     global_smtp = _smtp_connection(client, "Global SMTP", 2526)
     global_http = _http_connection(client, "Global Hook", "https://global.example/hook")
 
-    # Viewers read settings but can neither save nor send a test.
-    assert client.get(f"/dags/{dag_id}/failure-alerts", headers=viewer).status_code == 200
-    viewer_put = _put_alerts(
+    # Failure alert configuration is editor-only. Save a real configuration
+    # first so the non-editor assertions prove its connection ids and recipients
+    # never leak through either read endpoint.
+    saved = _put_alerts(
         client,
         dag_id,
-        headers=viewer,
+        headers=editor_a,
         alert_on_failure=True,
         email_enabled=True,
         email_to=["ops@example.com"],
-        smtp_connection_id=global_smtp["id"],
+        smtp_connection_id=smtp_a["id"],
+        webhook_enabled=True,
+        http_connection_id=http_a["id"],
+        webhook_path="/hook",
     )
-    assert viewer_put.status_code == 403, viewer_put.text
-    viewer_test = client.post(
-        f"/dags/{dag_id}/failure-alerts/test",
-        headers=viewer,
-        json=_alert_body(
+    assert saved.status_code == 200, saved.text
+
+    for headers in (viewer, runner, operator):
+        denied_get = client.get(f"/dags/{dag_id}/failure-alerts", headers=headers)
+        assert denied_get.status_code == 403, denied_get.text
+        denied_put = _put_alerts(
+            client,
+            dag_id,
+            headers=headers,
             alert_on_failure=True,
             email_enabled=True,
             email_to=["ops@example.com"],
             smtp_connection_id=global_smtp["id"],
-        ),
-    )
-    assert viewer_test.status_code == 403, viewer_test.text
+        )
+        assert denied_put.status_code == 403, denied_put.text
+        denied_test = client.post(
+            f"/dags/{dag_id}/failure-alerts/test",
+            headers=headers,
+            json=_alert_body(
+                alert_on_failure=True,
+                email_enabled=True,
+                email_to=["ops@example.com"],
+                smtp_connection_id=global_smtp["id"],
+            ),
+        )
+        assert denied_test.status_code == 403, denied_test.text
+        detail_response = client.get(f"/dags/{dag_id}", headers=headers)
+        assert detail_response.status_code == 200, detail_response.text
+        detail = detail_response.json()
+        assert "failure_alerts" not in detail
+        for sensitive in (
+            "failure_alerts",
+            "smtp_connection_id",
+            "http_connection_id",
+            "email_to",
+            "ops@example.com",
+            "team-a.example",
+            "/hook",
+        ):
+            assert sensitive not in detail_response.text
+
+    # Editors and global admins keep read access, including the detail field.
+    for headers in (editor_a, editor_b, None):
+        got = client.get(f"/dags/{dag_id}/failure-alerts", headers=headers)
+        assert got.status_code == 200, got.text
+        assert got.json() == saved.json()
+        detail = client.get(f"/dags/{dag_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["failure_alerts"] == got.json()
 
     # Team B cannot bind Team A's SMTP or HTTP connection, and the refusal
     # never leaks the hidden connection name.

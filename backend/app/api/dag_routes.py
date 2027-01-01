@@ -365,7 +365,7 @@ def get_dag_failure_alerts(
     dag_id: Int4Id, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     actor = current_actor(request)
-    dag, _permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.edit")
     return failure_alerts_payload(dag)
 
 
