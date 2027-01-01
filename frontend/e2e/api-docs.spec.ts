@@ -23,6 +23,22 @@ function operationLinks(page: Page) {
   );
 }
 
+async function returnToTaskOps(page: Page) {
+  const backLink = page.getByRole("link", { name: "Back to TaskOps" });
+  await expect(backLink).toBeVisible();
+  await expect(backLink).toBeEnabled();
+  await expect(backLink).toHaveAttribute("href", "/");
+  const navigation = page.waitForURL((url) => url.pathname === "/", {
+    timeout: 20_000,
+  });
+  await backLink.click();
+  await navigation;
+  await expect(page).toHaveURL(/\/$/, { timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible({
+    timeout: 20_000,
+  });
+}
+
 test("anonymous /api-docs renders the eight Integration operations in Scalar", async ({
   page,
 }) => {
@@ -85,8 +101,7 @@ test("a global admin sees the full API and can switch to the Integration subset"
   await expect(page.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
   await expect(operationLinks(page)).toHaveCount(8);
 
-  await backLink.click();
-  await expect(page).toHaveURL(/\/$/);
+  await returnToTaskOps(page);
 });
 
 test("a signed-in non-admin user sees Back to TaskOps on /api-docs and can return home", async ({
@@ -115,10 +130,7 @@ test("a signed-in non-admin user sees Back to TaskOps on /api-docs and can retur
     await userPage.goto("/api-docs");
     await expect(userPage.getByText(`Signed in as ${username}`)).toBeVisible();
     await expect(userPage.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
-    const backLink = userPage.getByRole("link", { name: "Back to TaskOps" });
-    await expect(backLink).toBeVisible();
-    await backLink.click();
-    await expect(userPage).toHaveURL(/\/$/);
+    await returnToTaskOps(userPage);
   } finally {
     await userContext.close();
     await page.request.delete(`/api/local-users/${user.id}`).catch(() => undefined);

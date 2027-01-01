@@ -338,6 +338,7 @@ test("Design tab is hidden from Viewer and Runner but shown to Editor", async ({
     await page.goto(`/tasks/${task.dagId}`);
     await expect(page.getByRole("heading", { name: task.name })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Design" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Task settings" })).toHaveCount(0);
     const runButton = page.getByRole("button", { name: "Run task" });
     if (canRun) await expect(runButton).toBeEnabled();
     else await expect(runButton).toBeDisabled();
@@ -350,6 +351,9 @@ test("Design tab is hidden from Viewer and Runner but shown to Editor", async ({
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.dagId}\\?tab=design$`));
   await expect(page.locator(".react-flow")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Task settings" })).toBeVisible({
+    timeout: 20_000,
+  });
 });
 
 async function dragTaskToFolder(page: Page, taskId: number, folderKey: string) {
@@ -602,6 +606,227 @@ test("workspace keeps the light and dark themes readable without console errors"
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await page.getByRole("tab", { name: "History" }).click();
   await expect(page.getByText("Formal runs for this task", { exact: false })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test("Task header uses unified lightweight metadata across themes and widths", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const errors = watchErrors(page);
+  await signIn(page);
+  const suffix = `${Date.now()}-header`;
+  const folder = (await json(
+    await page.request.post("/api/folders", {
+      data: { name: `E2E Header Folder ${suffix}` },
+    }),
+  )) as { id: number; name: string };
+  const task = await seedTask(page, suffix, folder.id);
+  const longName = `E2E header task ${suffix} with a deliberately long human readable title that wraps cleanly at narrow desktop widths`;
+  await json(
+    await page.request.patch(`/api/dags/${task.dagId}`, {
+      data: { name: longName },
+    }),
+  );
+  const cron = "0,15,30,45 8-18 * * 1-5";
+  const timezone = "America/Argentina/Buenos_Aires";
+  const schedule = await page.request.put(`/api/dags/${task.dagId}/schedule`, {
+    data: { enabled: true, cron, timezone, catch_up: true },
+  });
+  await json(schedule);
+  const scheduleText = `${cron} · ${timezone}`;
+
+  await page.goto(`/tasks/${task.dagId}`);
+  await expect(page.getByRole("heading", { name: longName })).toBeVisible({
+    timeout: 20_000,
+  });
+  const header = page.locator("header").filter({ has: page.getByTestId("task-header-tags") });
+  await expect(header.getByTestId("task-folder-badge")).toHaveText(folder.name);
+  await expect(header.getByTestId("task-schedule")).toContainText(scheduleText);
+  await expect(header.getByTestId("task-id")).toHaveText(`#${task.dagId}`);
+  await expect(header.getByText(`task ${task.dagId}`, { exact: true })).toHaveCount(0);
+
+  for (const theme of ["light", "dark"] as const) {
+    const isDark = await page
+      .locator("html")
+      .evaluate((element) => element.classList.contains("dark"));
+    if (isDark !== (theme === "dark")) {
+      await page
+        .getByRole("button", { name: theme === "dark" ? "Dark theme" : "Light theme" })
+        .click();
+      await expect
+        .poll(() =>
+          page.locator("html").evaluate((element) => element.classList.contains("dark")),
+        )
+        .toBe(theme === "dark");
+    }
+
+    for (const width of [1440, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(header.getByTestId("task-id")).toBeVisible();
+      await expect(header.getByTestId("task-schedule")).toContainText(scheduleText);
+
+      const meta = await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="task-header-meta"]');
+        const pick = (testId: string) => {
+          const element = document.querySelector(`[data-testid="${testId}"]`);
+          if (!(element instanceof HTMLElement)) throw new Error(`missing ${testId}`);
+          const style = getComputedStyle(element);
+          return {
+            fontSize: style.fontSize,
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+            borderTopWidth: style.borderTopWidth,
+            borderRightWidth: style.borderRightWidth,
+            borderBottomWidth: style.borderBottomWidth,
+            borderLeftWidth: style.borderLeftWidth,
+            borderRadius: style.borderRadius,
+            fontVariantNumeric: style.fontVariantNumeric,
+            text: element.textContent?.trim() ?? "",
+          };
+        };
+        return {
+          folder: pick("task-folder-badge"),
+          schedule: pick("task-schedule"),
+          id: pick("task-id"),
+          order: root
+            ? [...root.children].map(
+                (child) => (child as HTMLElement).dataset.testid ?? "unknown",
+              )
+            : [],
+        };
+      });
+      expect(meta.folder.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(meta.schedule.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      for (const value of [
+        meta.folder.borderTopWidth,
+        meta.folder.borderRightWidth,
+        meta.folder.borderBottomWidth,
+        meta.folder.borderLeftWidth,
+        meta.schedule.borderTopWidth,
+        meta.schedule.borderRightWidth,
+        meta.schedule.borderBottomWidth,
+        meta.schedule.borderLeftWidth,
+      ]) {
+        expect(value).toBe("0px");
+      }
+      expect(meta.folder.borderRadius).toBe("0px");
+      expect(meta.schedule.borderRadius).toBe("0px");
+      expect(meta.schedule.fontSize).toBe(meta.folder.fontSize);
+      expect(meta.schedule.color).toBe(meta.folder.color);
+      expect(meta.id.text).toBe(`#${task.dagId}`);
+      expect(meta.id.fontVariantNumeric).toContain("tabular-nums");
+      expect(meta.order).toEqual([
+        "task-folder-badge",
+        "task-meta-separator",
+        "task-schedule",
+        "task-meta-separator",
+        "task-id",
+      ]);
+
+      const panes = await page.evaluate(() => {
+        const pane = document.querySelector(".task-workspace-pane");
+        const tags = document.querySelector('[data-testid="task-header-tags"]');
+        const header = tags?.closest("header");
+        if (!(pane instanceof HTMLElement) || !(tags instanceof HTMLElement) || !header) {
+          throw new Error("task workspace header is missing");
+        }
+        const paneRect = pane.getBoundingClientRect();
+        const headerRect = header.getBoundingClientRect();
+        const tagsRect = tags.getBoundingClientRect();
+        return {
+          viewportWidth: window.innerWidth,
+          paneOverflow: pane.scrollWidth - pane.clientWidth,
+          headerLeft: headerRect.left,
+          headerRight: headerRect.right,
+          tagsLeft: tagsRect.left,
+          tagsRight: tagsRect.right,
+          paneLeft: paneRect.left,
+          paneRight: paneRect.right,
+        };
+      });
+      expect(panes.paneOverflow, `${theme} ${width}px pane overflow`).toBeLessThanOrEqual(1);
+      expect(panes.headerLeft, `${theme} ${width}px header left`).toBeGreaterThanOrEqual(0);
+      expect(panes.headerRight, `${theme} ${width}px header right`).toBeLessThanOrEqual(
+        panes.viewportWidth + 1,
+      );
+      expect(panes.tagsLeft).toBeGreaterThanOrEqual(panes.paneLeft - 1);
+      expect(panes.tagsRight).toBeLessThanOrEqual(panes.paneRight + 1);
+
+      const controlLocators = [
+        page.getByTestId("task-enabled-control"),
+        page.getByRole("button", { name: "Access", exact: true }),
+        page.getByRole("button", { name: "Refresh", exact: true }),
+        page.getByRole("button", { name: "Task actions", exact: true }),
+      ];
+      const boxes = [];
+      for (const locator of controlLocators) {
+        await expect(locator, `${theme} ${width}px control`).toBeVisible();
+        const box = await locator.boundingBox();
+        expect(box, `${theme} ${width}px control box`).not.toBeNull();
+        boxes.push(box!);
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+      }
+      const tagsBox = await page.getByTestId("task-header-tags").boundingBox();
+      expect(tagsBox, `${theme} ${width}px tags box`).not.toBeNull();
+      const overlaps = (
+        a: { x: number; y: number; width: number; height: number },
+        b: { x: number; y: number; width: number; height: number },
+      ) =>
+        a.x < b.x + b.width - 1 &&
+        a.x + a.width > b.x + 1 &&
+        a.y < b.y + b.height - 1 &&
+        a.y + a.height > b.y + 1;
+      for (let index = 0; index < boxes.length; index += 1) {
+        expect(
+          overlaps(tagsBox!, boxes[index]),
+          `${theme} ${width}px tags overlap control ${index}`,
+        ).toBe(false);
+        for (let other = index + 1; other < boxes.length; other += 1) {
+          expect(
+            overlaps(boxes[index], boxes[other]),
+            `${theme} ${width}px controls ${index}/${other} overlap`,
+          ).toBe(false);
+        }
+      }
+    }
+  }
+
+  // A task without a folder begins with the schedule, never an orphan separator.
+  const loose = await seedTask(page, `${Date.now()}-loose-header`);
+  await page.goto(`/tasks/${loose.dagId}`);
+  await expect(page.getByRole("heading", { name: loose.name })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByTestId("task-folder-badge")).toHaveCount(0);
+  await expect(page.getByTestId("task-schedule")).toContainText("Manual");
+  await expect(page.getByTestId("task-id")).toHaveText(`#${loose.dagId}`);
+  await expect(page.getByTestId("task-meta-separator")).toHaveCount(1);
+  const looseOrder = await page
+    .locator('[data-testid="task-header-meta"] > *')
+    .evaluateAll((children) =>
+      children.map((child) => (child as HTMLElement).dataset.testid ?? "unknown"),
+    );
+  expect(looseOrder).toEqual(["task-schedule", "task-meta-separator", "task-id"]);
+  for (const theme of ["light", "dark"] as const) {
+    const isDark = await page
+      .locator("html")
+      .evaluate((element) => element.classList.contains("dark"));
+    if (isDark !== (theme === "dark")) {
+      await page
+        .getByRole("button", { name: theme === "dark" ? "Dark theme" : "Light theme" })
+        .click();
+      await expect
+        .poll(() =>
+          page.locator("html").evaluate((element) => element.classList.contains("dark")),
+        )
+        .toBe(theme === "dark");
+    }
+    await expect(page.getByTestId("task-folder-badge")).toHaveCount(0);
+    await expect(page.getByTestId("task-id")).toHaveText(`#${loose.dagId}`);
+  }
 
   expect(errors).toEqual([]);
 });

@@ -255,9 +255,7 @@ test("Task Settings saves failure alerts and reports per-channel test results", 
   expect(errors).toEqual([]);
 });
 
-test("Viewer reads saved failure alerts from Task settings without edit or test controls", async ({
-  page,
-}) => {
+test("Viewer cannot see Task settings or read saved failure alerts", async ({ page }) => {
   test.setTimeout(120_000);
   const errors = watchErrors(page);
   await signIn(page);
@@ -314,24 +312,24 @@ test("Viewer reads saved failure alerts from Task settings without edit or test 
   await expect(page.getByRole("menuitem", { name: "Failure Alerts" })).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: "Export JSON" })).toBeVisible();
   await page.keyboard.press("Escape");
-  // Viewers open the same read-only Task Settings from the header.
-  await page.getByRole("button", { name: "Task settings" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Task Settings" })).toBeVisible();
-  await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText("Read-only.");
-  await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText("ops@example.com");
-  await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText(
-    "10 minutes (600 seconds)",
-  );
-  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "Send Test Alert" })).toHaveCount(0);
+  // Read-only Task settings was removed from the task header for non-editors.
+  await expect(page.getByRole("button", { name: "Task settings" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Task Settings" })).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  const forbiddenGet = await page.request.get(`/api/dags/${dagId}/failure-alerts`);
+  expect(forbiddenGet.status()).toBe(403);
   const forbiddenPut = await page.request.put(`/api/dags/${dagId}/failure-alerts`, {
     data: { alert_on_failure: false },
   });
   expect(forbiddenPut.status()).toBe(403);
   const forbiddenTest = await page.request.post(`/api/dags/${dagId}/failure-alerts/test`);
   expect(forbiddenTest.status()).toBe(403);
-  await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+  const viewerDetail = (await json(await page.request.get(`/api/dags/${dagId}`))) as Record<
+    string,
+    unknown
+  >;
+  expect(viewerDetail).not.toHaveProperty("failure_alerts");
+  expect(JSON.stringify(viewerDetail)).not.toContain("ops@example.com");
   expect(errors).toEqual([]);
 });

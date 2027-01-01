@@ -567,7 +567,7 @@ test("runs filters keep rows, delay progress, and never flash skeletons or # pre
   expect(dagId).not.toBe(otherDagId);
 });
 
-test("Tasks and History show full-year single-line times and numeric IDs without #", async ({
+test("Tasks and History show full-year single-line times and compact IDs", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -583,10 +583,10 @@ test("Tasks and History show full-year single-line times and numeric IDs without
   const explorer = page.locator('aside[aria-label="Task explorer"]');
   await explorer.getByRole("link", { name: taskName, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}$`));
-  await expect(page.getByText(`task ${dagId}`, { exact: true }).first()).toBeVisible({
+  await expect(page.getByTestId("task-id")).toHaveText(`#${dagId}`, {
     timeout: 20_000,
   });
-  await expect(page.getByText(`task #${dagId}`)).toHaveCount(0);
+  await expect(page.getByText(`task ${dagId}`, { exact: true })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "History" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=history$`));
