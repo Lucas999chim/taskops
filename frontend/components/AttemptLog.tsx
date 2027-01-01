@@ -15,31 +15,85 @@ type LogPalette = {
   timestamp: string;
   message: string;
   chip: (level: LogLevel) => { color: string; background: string; border: string };
-  match: { background: string; activeBackground: string };
+  errorBackground: string;
+  errorActiveBackground: string;
+  errorActiveBar: string;
+  match: { background: string; color: string; activeBackground: string; activeColor: string };
 };
 
-const TERMINAL_PALETTE: LogPalette = {
-  timestamp: "#64748b",
-  message: "#e5e7eb",
+const THEME_PALETTE: LogPalette = {
+  timestamp: "var(--log-console-muted)",
+  message: "var(--log-console-fg)",
   chip: (level) => {
     switch (level) {
       case "DEBUG":
-        return { color: "#94a3b8", background: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.35)" };
+        return {
+          color: "var(--log-level-debug-fg)",
+          background: "var(--log-level-debug-bg)",
+          border: "var(--log-level-debug-border)",
+        };
       case "INFO":
-        return { color: "#7dd3fc", background: "rgba(56, 189, 248, 0.12)", border: "rgba(56, 189, 248, 0.35)" };
+        return {
+          color: "var(--log-level-info-fg)",
+          background: "var(--log-level-info-bg)",
+          border: "var(--log-level-info-border)",
+        };
       case "WARN":
-        return { color: "#fcd34d", background: "rgba(251, 191, 36, 0.12)", border: "rgba(251, 191, 36, 0.4)" };
+        return {
+          color: "var(--log-level-warn-fg)",
+          background: "var(--log-level-warn-bg)",
+          border: "var(--log-level-warn-border)",
+        };
       case "ERROR":
-        return { color: "#fca5a5", background: "rgba(248, 113, 113, 0.14)", border: "rgba(248, 113, 113, 0.42)" };
+        return {
+          color: "var(--log-level-error-fg)",
+          background: "var(--log-level-error-bg)",
+          border: "var(--log-level-error-border)",
+        };
       default: {
         const unexpected: never = level;
         return unexpected;
       }
     }
   },
+  errorBackground: "var(--log-console-error-bg)",
+  errorActiveBackground: "var(--log-console-error-active-bg)",
+  errorActiveBar: "var(--log-console-error-bar)",
+  match: {
+    background: "var(--log-console-match-bg)",
+    color: "var(--log-console-match-fg)",
+    activeBackground: "var(--log-console-match-active-bg)",
+    activeColor: "var(--log-console-match-active-fg)",
+  },
+};
+
+const TERMINAL_PALETTE: LogPalette = {
+  timestamp: "#94a3b8",
+  message: "#e5e7eb",
+  chip: (level) => {
+    switch (level) {
+      case "DEBUG":
+        return { color: "#cbd5e1", background: "rgba(148, 163, 184, 0.16)", border: "rgba(148, 163, 184, 0.4)" };
+      case "INFO":
+        return { color: "#7dd3fc", background: "rgba(56, 189, 248, 0.16)", border: "rgba(56, 189, 248, 0.4)" };
+      case "WARN":
+        return { color: "#fcd34d", background: "rgba(251, 191, 36, 0.16)", border: "rgba(251, 191, 36, 0.4)" };
+      case "ERROR":
+        return { color: "#fca5a5", background: "rgba(248, 113, 113, 0.18)", border: "rgba(248, 113, 113, 0.42)" };
+      default: {
+        const unexpected: never = level;
+        return unexpected;
+      }
+    }
+  },
+  errorBackground: "rgba(248, 113, 113, 0.1)",
+  errorActiveBackground: "rgba(248, 113, 113, 0.24)",
+  errorActiveBar: "#f87171",
   match: {
     background: "rgba(250, 204, 21, 0.34)",
+    color: "#f8fafc",
     activeBackground: "#f59e0b",
+    activeColor: "#111827",
   },
 };
 
@@ -67,20 +121,14 @@ export function AttemptLog({
   const { token } = theme.useToken();
   const lines = useMemo(() => displayLines(text), [text]);
   const byLine = useMemo(() => groupMatchesByLine(matches), [matches]);
-  const palette: LogPalette = terminal
-    ? TERMINAL_PALETTE
-    : {
-        timestamp: token.colorTextTertiary,
-        message: token.colorText,
-        chip: (level) => tokenChip(level, token),
-        match: {
-          background: token.colorWarningBg,
-          activeBackground: token.colorWarning,
-        },
-      };
+  const palette: LogPalette = terminal ? TERMINAL_PALETTE : THEME_PALETTE;
   const shown = errorsOnly ? lines.filter((line) => line.isError) : lines;
   return (
-    <div className="attempt-log" data-variant={terminal ? "terminal" : "default"} style={{ minWidth: "max-content" }}>
+    <div
+      className="attempt-log"
+      data-variant={terminal ? "terminal" : "default"}
+      style={{ minWidth: "max-content" }}
+    >
       {errorsOnly && lines.length > 0 && shown.length === 0 ? (
         <p style={{ margin: 0, fontSize: 11, lineHeight: "20px", color: palette.timestamp }}>
           No error lines.
@@ -90,9 +138,9 @@ export function AttemptLog({
         const lineMatches = byLine.get(row.index) ?? [];
         const isActiveError = activeErrorLine === row.index;
         const errorBackground = isActiveError
-          ? "rgba(248, 113, 113, 0.22)"
-          : row.isError && errorsOnly
-            ? "rgba(248, 113, 113, 0.08)"
+          ? palette.errorActiveBackground
+          : row.isError
+            ? palette.errorBackground
             : undefined;
         const levelBase = row.timestamp === null ? null : 3 + row.timestamp.length;
         const messageBase =
@@ -115,7 +163,7 @@ export function AttemptLog({
               fontSize: 12,
               lineHeight: "20px",
               background: errorBackground,
-              boxShadow: isActiveError ? "inset 2px 0 0 #f87171" : undefined,
+              boxShadow: isActiveError ? `inset 3px 0 0 ${palette.errorActiveBar}` : undefined,
               borderRadius: isActiveError ? 3 : undefined,
             }}
           >
@@ -139,7 +187,7 @@ export function AttemptLog({
             <LevelChip
               level={row.level}
               paint={palette.chip(row.level)}
-              fontFamily={token.fontFamily}
+              fontFamily={token.fontFamilyCode}
               content={
                 levelBase === null ? undefined : (
                   <HighlightedText
@@ -189,7 +237,7 @@ function HighlightedText({
   baseOffset: number;
   matches: readonly LogMatch[];
   activeMatchIndex: number | null;
-  matchPalette: { background: string; activeBackground: string };
+  matchPalette: { background: string; color: string; activeBackground: string; activeColor: string };
 }) {
   if (matches.length === 0 || text === "") return <>{text}</>;
   const segments = highlightSegments(text, baseOffset, matches);
@@ -209,7 +257,10 @@ function HighlightedText({
                 : "log-match"
             }
             style={{
-              color: "inherit",
+              color:
+                segment.matchIndex === activeMatchIndex
+                  ? matchPalette.activeColor
+                  : matchPalette.color,
               background:
                 segment.matchIndex === activeMatchIndex
                   ? matchPalette.activeBackground
@@ -261,39 +312,4 @@ function LevelChip({
       {content ?? level}
     </span>
   );
-}
-
-type ThemeToken = ReturnType<typeof theme.useToken>["token"];
-
-function tokenChip(level: LogLevel, token: ThemeToken): { color: string; background: string; border: string } {
-  switch (level) {
-    case "DEBUG":
-      return {
-        color: token.colorTextTertiary,
-        background: token.colorFillTertiary,
-        border: token.colorBorder,
-      };
-    case "INFO":
-      return {
-        color: token.colorInfo,
-        background: token.colorInfoBg,
-        border: token.colorInfoBorder,
-      };
-    case "WARN":
-      return {
-        color: token.colorWarning,
-        background: token.colorWarningBg,
-        border: token.colorWarningBorder,
-      };
-    case "ERROR":
-      return {
-        color: token.colorError,
-        background: token.colorErrorBg,
-        border: token.colorErrorBorder,
-      };
-    default: {
-      const unexpected: never = level;
-      return unexpected;
-    }
-  }
 }

@@ -30,6 +30,31 @@
   --fg-secondary: #52525b;
   --fg-muted: #71717a;
 
+  /* Theme-aware log consoles shared by the aggregated and single-node views. */
+  --log-console-bg: #f6f7f9;
+  --log-console-fg: #18181b;
+  --log-console-muted: #52525b;
+  --log-console-border: #d4d4d8;
+  --log-console-error-bg: #fef2f2;
+  --log-console-error-active-bg: #fee2e2;
+  --log-console-error-bar: #dc2626;
+  --log-console-match-bg: #fde68a;
+  --log-console-match-fg: #18181b;
+  --log-console-match-active-bg: #1d4ed8;
+  --log-console-match-active-fg: #ffffff;
+  --log-level-debug-fg: #334155;
+  --log-level-debug-bg: #e2e8f0;
+  --log-level-debug-border: #cbd5e1;
+  --log-level-info-fg: #1d4ed8;
+  --log-level-info-bg: #dbeafe;
+  --log-level-info-border: #93c5fd;
+  --log-level-warn-fg: #92400e;
+  --log-level-warn-bg: #fef3c7;
+  --log-level-warn-border: #fcd34d;
+  --log-level-error-fg: #b91c1c;
+  --log-level-error-bg: #fee2e2;
+  --log-level-error-border: #fca5a5;
+
   --tone-success-bg: #ecfdf5;
   --tone-success-border: #a7f3d0;
   --tone-success-text: #047857;
@@ -127,6 +152,31 @@
   --sidebar: #0c0c0f;
   --fg-secondary: #a1a1aa;
   --fg-muted: #71717a;
+
+  /* Theme-aware log consoles shared by the aggregated and single-node views. */
+  --log-console-bg: #101216;
+  --log-console-fg: #e5e7eb;
+  --log-console-muted: #9ca3af;
+  --log-console-border: rgba(255, 255, 255, 0.12);
+  --log-console-error-bg: rgba(239, 68, 68, 0.13);
+  --log-console-error-active-bg: rgba(239, 68, 68, 0.26);
+  --log-console-error-bar: #f87171;
+  --log-console-match-bg: #713f12;
+  --log-console-match-fg: #fef3c7;
+  --log-console-match-active-bg: #60a5fa;
+  --log-console-match-active-fg: #0b1220;
+  --log-level-debug-fg: #cbd5e1;
+  --log-level-debug-bg: rgba(148, 163, 184, 0.16);
+  --log-level-debug-border: rgba(148, 163, 184, 0.4);
+  --log-level-info-fg: #93c5fd;
+  --log-level-info-bg: rgba(59, 130, 246, 0.16);
+  --log-level-info-border: rgba(59, 130, 246, 0.45);
+  --log-level-warn-fg: #fcd34d;
+  --log-level-warn-bg: rgba(245, 158, 11, 0.16);
+  --log-level-warn-border: rgba(245, 158, 11, 0.45);
+  --log-level-error-fg: #fca5a5;
+  --log-level-error-bg: rgba(239, 68, 68, 0.18);
+  --log-level-error-border: rgba(239, 68, 68, 0.45);
 
   --tone-success-bg: rgba(16, 185, 129, 0.12);
   --tone-success-border: rgba(16, 185, 129, 0.38);
@@ -3167,10 +3217,90 @@
   gap: 10px;
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 
 .run-detail-waiting {
   flex: 0 0 auto;
+}
+
+.run-detail-panes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.run-detail-panes.is-split {
+  display: grid;
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
+}
+
+.run-detail-panes.is-split .run-console {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: stretch;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.run-detail-panes.is-split .run-detail-canvas {
+  grid-column: 3;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.run-detail-panes.is-split .run-detail-canvas__bar {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 4px;
+}
+
+.run-detail-panes.is-split .run-detail-canvas__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  row-gap: 4px;
+}
+
+.run-detail-splitter {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: 10px;
+  min-width: 10px;
+  color: var(--fg-muted);
+  background: var(--surface-2);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.run-detail-splitter svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.run-detail-splitter:hover,
+.run-detail-splitter:focus-visible {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface-2));
+}
+
+.run-detail-splitter:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
 }
 
 .run-detail-canvas {
@@ -3344,15 +3474,81 @@
   padding: 10px;
 }
 
+.run-log-viewport,
+.run-console__log {
+  background: var(--log-console-bg);
+  color: var(--log-console-fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.run-log-viewport {
+  border-top: 1px solid var(--log-console-border);
+}
+
 .run-console__log {
   height: 100%;
   min-height: 90px;
   overflow: auto;
   padding: 10px 12px;
+  border: 1px solid var(--log-console-border);
   border-radius: 8px;
-  background: #0b0e14;
+  box-shadow: none;
+}
+
+.run-console__log-loading {
+  color: var(--log-console-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.attempt-log {
+  color: var(--log-console-fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.attempt-log[data-variant="terminal"] {
   color: #e5e7eb;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.run-log-segment {
+  border-color: var(--log-console-border);
+  background: var(--log-console-bg);
+}
+
+.run-log-segment.is-failed {
+  border-color: color-mix(in srgb, var(--destructive) 45%, var(--log-console-border));
+}
+
+.run-log-segment__header {
+  background: color-mix(in srgb, var(--surface-2) 72%, var(--log-console-bg));
+}
+
+.run-log-segment__header:hover {
+  background: var(--surface-2);
+}
+
+.run-log-segment__body {
+  border-top: 1px solid var(--log-console-border);
+  background: var(--log-console-bg);
+  overflow-x: auto;
+}
+
+.run-log-segment__body .attempt-log {
+  min-width: max-content;
+}
+
+.log-match {
+  color: var(--log-console-match-fg);
+  background: var(--log-console-match-bg);
+}
+
+.log-match--active {
+  color: var(--log-console-match-active-fg);
+  background: var(--log-console-match-active-bg);
 }
 
 /* The run-detail logs tab stacks the search toolbar, the log viewport and the
