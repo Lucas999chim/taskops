@@ -19,7 +19,6 @@ import {
   Power,
   RefreshCw,
   Search,
-  Settings,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -41,7 +40,6 @@ import {
 import { CloneTaskDialog } from "@/components/CloneTaskDialog";
 import { DesignView } from "@/components/DesignView";
 import { EmptyHint } from "@/components/EmptyHint";
-import { FailureAlertsSettings } from "@/components/FailureAlertsSettings";
 import { ImportTaskDialog } from "@/components/ImportTaskDialog";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { ListPager } from "@/components/ListPager";
@@ -307,7 +305,6 @@ export function TaskWorkspace() {
   const [designDirty, setDesignDirty] = useState(false);
   const [viewRunId, setViewRunId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
-  const [taskSettingsOpen, setTaskSettingsOpen] = useState(false);
   const [togglingEnabled, setTogglingEnabled] = useState(false);
   const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
   const [detailToken, setDetailToken] = useState(0);
@@ -446,7 +443,6 @@ export function TaskWorkspace() {
         // The reader either runs the task or opens a run from History.
         setViewRunId(null);
         setDesignDirty(false);
-        setTaskSettingsOpen(false);
         setDisableConfirmOpen(false);
         const nextTab = requestedTab;
         const nextCanDesign =
@@ -1512,7 +1508,10 @@ export function TaskWorkspace() {
               title={displayedDetail.name}
               description={displayedDetail.description ?? undefined}
               tags={
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  data-testid="task-header-tags"
+                  className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1.5"
+                >
                   {displayedDetail.is_enabled === false ? (
                     <Badge
                       variant="outline"
@@ -1523,25 +1522,53 @@ export function TaskWorkspace() {
                     </Badge>
                   ) : null}
                   {displayedDetail.published ? null : <Badge variant="outline">Unpublished</Badge>}
-                  {displayedDetail.folder_name ? (
-                    <span
-                      data-testid="task-folder-badge"
-                      className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary"
-                    >
-                      <Folder className="size-3" aria-hidden="true" />
-                      {displayedDetail.folder_name}
-                    </span>
-                  ) : null}
-                  <span className="font-mono text-[11px] tabular-nums text-fg-muted">
-                    task {displayedDetail.id}
-                  </span>
-                  <span
-                    data-testid="task-schedule"
-                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary"
+                  <div
+                    data-testid="task-header-meta"
+                    className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-5 text-fg-muted"
                   >
-                    <CalendarClock className="size-3" aria-hidden="true" />
-                    <span className="font-mono">{scheduleLabel(displayedSchedule)}</span>
-                  </span>
+                    {displayedDetail.folder_name ? (
+                      <>
+                        <span
+                          data-testid="task-folder-badge"
+                          className="inline-flex min-w-0 max-w-full items-center gap-1"
+                        >
+                          <Folder className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            {displayedDetail.folder_name}
+                          </span>
+                        </span>
+                        <span
+                          data-testid="task-meta-separator"
+                          aria-hidden="true"
+                          className="text-fg-muted/60"
+                        >
+                          ·
+                        </span>
+                      </>
+                    ) : null}
+                    <span
+                      data-testid="task-schedule"
+                      className="inline-flex min-w-0 max-w-full items-center gap-1"
+                    >
+                      <CalendarClock className="size-3 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {scheduleLabel(displayedSchedule)}
+                      </span>
+                    </span>
+                    <span
+                      data-testid="task-meta-separator"
+                      aria-hidden="true"
+                      className="text-fg-muted/60"
+                    >
+                      ·
+                    </span>
+                    <span
+                      data-testid="task-id"
+                      className="shrink-0 font-mono tabular-nums text-fg-muted/80"
+                    >
+                      #{displayedDetail.id}
+                    </span>
+                  </div>
                 </div>
               }
               extra={
@@ -1600,16 +1627,6 @@ export function TaskWorkspace() {
                   {canAccess ? (
                     <Button size="sm" variant="outline" onClick={() => setAccessOpen(true)}>
                       Access
-                    </Button>
-                  ) : null}
-                  {!canDesign ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setTaskSettingsOpen(true)}
-                    >
-                      <Settings className="size-3.5" aria-hidden="true" />
-                      Task settings
                     </Button>
                   ) : null}
                   <Button
@@ -1807,32 +1824,6 @@ export function TaskWorkspace() {
                     onClick={() => void setTaskEnabled(false)}
                   >
                     {togglingEnabled ? "Disabling…" : "Disable task"}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-
-            <Dialog
-              open={taskSettingsOpen && !canDesign}
-              onOpenChange={(open) => {
-                if (!open) setTaskSettingsOpen(false);
-              }}
-            >
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Task Settings</DialogTitle>
-                  <DialogDescription>Failure Alerts</DialogDescription>
-                </DialogHeader>
-                <DialogBody>
-                  <FailureAlertsSettings taskId={String(displayedDetail.id)} allowConfigure={false} />
-                </DialogBody>
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setTaskSettingsOpen(false)}
-                  >
-                    Close
                   </Button>
                 </DialogFooter>
               </DialogContent>
