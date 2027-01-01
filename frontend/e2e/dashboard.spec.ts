@@ -190,8 +190,30 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   );
   await expect(failRow).toBeVisible();
 
+  // 30d asks the API for the 30-day window and keeps the results visible.
+  const thirtyResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/dashboard/summary?") &&
+      new URL(response.url()).searchParams.get("range") === "30d" &&
+      response.ok(),
+  );
+  await page.getByRole("button", { name: "30d", exact: true }).click();
+  const thirtyBody = (await (await thirtyResponse).json()) as {
+    range: { kind: string; from: string; to: string };
+  };
+  expect(thirtyBody.range.kind).toBe("30d");
+  const thirtyDaysMs = Date.parse(thirtyBody.range.to) - Date.parse(thirtyBody.range.from);
+  expect(thirtyDaysMs).toBeGreaterThanOrEqual(29 * 86_400_000);
+  expect(thirtyDaysMs).toBeLessThanOrEqual(31 * 86_400_000);
+  await expect(page.getByRole("button", { name: "30d", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page).toHaveURL(/range=30d/);
+  await expect(failRow).toBeVisible();
+
   // Custom calendar picker uses Macau dates; today includes the new runs.
-  await page.getByRole("button", { name: "Custom range" }).click();
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
   await pickDate(page, "From date", macauToday());
   await pickDate(page, "To date", macauToday());
   await expect(failRow).toBeVisible();
@@ -207,6 +229,7 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
 
   // Back to 24h for the theme check.
   await page.getByRole("button", { name: "24h", exact: true }).click();
+  await expect(page).not.toHaveURL(/range=/);
   await page.getByRole("button", { name: "Dark theme" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(page.getByTestId("dashboard-task").filter({ hasText: failTask })).toBeVisible();
@@ -328,7 +351,9 @@ test("dashboard Run pre-fills configured parameter defaults", async ({ page }) =
 test.describe("dashboard long window in Macau", () => {
   test.use({ timezoneId: "Asia/Macau" });
 
-  test("dashboard window over 90 days still opens its failed runs", async ({ page }) => {
+  test("dashboard Custom rejects ranges over 90 days and opens failed runs for a valid window", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -337,9 +362,44 @@ test.describe("dashboard long window in Macau", () => {
     const runId = await triggerAndWait(page, dagId, "failed");
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Custom range" }).click();
+    await page.getByRole("button", { name: "Custom", exact: true }).click();
+    const invalidSummaryRequests: string[] = [];
+    const onRequest = (request: { url(): string }) => {
+      if (request.url().includes("/api/dashboard/summary?")) {
+        invalidSummaryRequests.push(request.url());
+      }
+    };
+    page.on("request", onRequest);
     await pickDate(page, "From date", macauDaysAgo(100));
     await pickDate(page, "To date", macauToday());
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" }).first(),
+    ).toBeVisible();
+    await expect(page.getByTestId("failure-banner")).toHaveCount(0);
+    await expect(page.getByTestId("dashboard-task").filter({ hasText: name })).toHaveCount(0);
+    expect(
+      invalidSummaryRequests.some((url) => new URL(url).searchParams.get("date_from") === macauDaysAgo(100)),
+    ).toBe(false);
+    page.off("request", onRequest);
+
+    // An inverted deep-linked custom range explains the error without querying.
+    await page.goto(
+      "/?range=custom&from=2026-01-10&to=2026-01-01",
+    );
+    await expect(
+      page.getByRole("alert").filter({ hasText: "The end date cannot be before the start date" }).first(),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Custom", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // A valid 30-day window still opens its failed runs (clamped inside the Runs 90-day cap).
+    await page.goto("/?range=custom&from=" + macauDaysAgo(30) + "&to=" + macauToday());
+    await expect(page.getByRole("button", { name: "Custom", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await expect(page.getByTestId("failure-banner")).toBeVisible();
     await page.getByRole("link", { name: "View failed runs" }).click();
 

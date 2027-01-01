@@ -710,6 +710,217 @@ test("Task Runs keeps skipped node counts on one compact line at 1440px", async 
   expect(pageOverflow).toBeLessThanOrEqual(1);
 });
 
+test("Task Runs Nodes column keeps multi-fragment counts on one line at 1280px and 1440px", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const name = `E2E task nodes fragments ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: chainDefinition() },
+  });
+  expect(version.status()).toBe(201);
+
+  const runIds: number[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, { data: {} });
+    expect(triggered.status()).toBe(201);
+    runIds.push((await triggered.json()).id as number);
+  }
+  await expect
+    .poll(
+      async () => {
+        const statuses = await Promise.all(
+          runIds.map(async (id) => (await (await page.request.get(`/api/runs/${id}`)).json()).status),
+        );
+        return statuses.every((status) => status === "success");
+      },
+      { timeout: 90_000 },
+    )
+    .toBe(true);
+
+  const scenarios = [
+    {
+      id: runIds[0]!,
+      total: 3,
+      succeeded: 2,
+      failed: 0,
+      skipped: 1,
+      running: 1,
+      fragments: ["2/3", "· 1 skipped", "· 1 running"],
+    },
+    {
+      id: runIds[1]!,
+      total: 3,
+      succeeded: 1,
+      failed: 1,
+      skipped: 1,
+      running: 0,
+      fragments: ["1 ok · 1 fail", "· 1 skipped"],
+    },
+    {
+      id: runIds[2]!,
+      total: 12,
+      succeeded: 10,
+      failed: 0,
+      skipped: 2,
+      running: 0,
+      fragments: ["10/12", "· 2 skipped"],
+    },
+  ] as const;
+
+  await page.route("**/api/runs?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (Array.isArray(body.items)) {
+      for (const scenario of scenarios) {
+        const item = body.items.find((row: { id: number }) => row.id === scenario.id);
+        if (!item) continue;
+        item.nodes_total = scenario.total;
+        item.nodes_succeeded = scenario.succeeded;
+        item.nodes_failed = scenario.failed;
+        item.nodes_skipped = scenario.skipped;
+        item.nodes_running = scenario.running;
+      }
+    }
+    await route.fulfill({ response, json: body });
+  });
+
+  for (const width of [1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/runs?tab=task-runs&dag_id=${dagId}`);
+    const panel = page.getByRole("tabpanel", { name: "Task Runs" });
+    for (const scenario of scenarios) {
+      const row = panel
+        .getByRole("link", { name: String(scenario.id), exact: true })
+        .locator("xpath=ancestor::tr");
+      await expect(row).toBeVisible({ timeout: 20_000 });
+      const nodesCell = row.getByRole("cell").nth(3);
+      for (const fragment of scenario.fragments) {
+        await expect(nodesCell.getByText(fragment, { exact: true })).toBeVisible();
+      }
+      const metrics = await nodesCell.evaluate((cell, fragments) => {
+        const container = cell.querySelector<HTMLElement>("span.inline-flex");
+        if (!container) return null;
+        const cellBox = cell.getBoundingClientRect();
+        const containerBox = container.getBoundingClientRect();
+        const lineHeight = parseFloat(getComputedStyle(container).lineHeight) || 16;
+        const leafSpans = Array.from(container.querySelectorAll<HTMLElement>("span")).filter(
+          (span) => span.children.length === 0,
+        );
+        const measured = fragments.map((fragment) => {
+          const span = leafSpans.find((item) => item.textContent?.trim() === fragment);
+          if (!span) {
+            return {
+              fragment,
+              found: false,
+              whiteSpace: "",
+              lineTops: [],
+              textLineSpread: 0,
+              rects: 0,
+              height: 0,
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+            };
+          }
+          const range = document.createRange();
+          range.selectNodeContents(span);
+          const textTops = Array.from(range.getClientRects()).map((rect) => rect.top);
+          const box = span.getBoundingClientRect();
+          return {
+            fragment,
+            found: true,
+            whiteSpace: getComputedStyle(span).whiteSpace,
+            lineTops: textTops,
+            textLineSpread:
+              textTops.length > 0 ? Math.max(...textTops) - Math.min(...textTops) : 0,
+            rects: span.getClientRects().length,
+            height: box.height,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+          };
+        });
+        return {
+          cellScrollWidth: cell.scrollWidth,
+          cellClientWidth: cell.clientWidth,
+          containerScrollWidth: container.scrollWidth,
+          containerClientWidth: container.clientWidth,
+          containerHeight: containerBox.height,
+          containerWhiteSpace: getComputedStyle(container).whiteSpace,
+          cellBox: {
+            left: cellBox.left,
+            right: cellBox.right,
+            top: cellBox.top,
+            bottom: cellBox.bottom,
+          },
+          lineHeight,
+          measured,
+        };
+      }, [...scenario.fragments]);
+
+      expect(metrics, `Nodes metrics at ${width}px for run ${scenario.id}`).not.toBeNull();
+      expect(metrics!.containerWhiteSpace).toBe("nowrap");
+      expect(metrics!.containerHeight).toBeLessThan(metrics!.lineHeight * 2);
+      expect(metrics!.containerScrollWidth).toBeLessThanOrEqual(metrics!.containerClientWidth + 1);
+      expect(metrics!.cellScrollWidth).toBeLessThanOrEqual(metrics!.cellClientWidth + 1);
+      expect(metrics!.measured[0]?.found).toBe(true);
+      const firstTop = metrics!.measured[0]!.top;
+      for (const fragment of metrics!.measured) {
+        expect(fragment.found, `${fragment.fragment} rendered at ${width}px`).toBe(true);
+        if (!fragment.found) continue;
+        expect(fragment.whiteSpace, `${fragment.fragment} nowrap at ${width}px`).toBe("nowrap");
+        expect(fragment.lineTops.length, `${fragment.fragment} has text rects at ${width}px`).toBeGreaterThan(0);
+        expect(
+          fragment.textLineSpread,
+          `${fragment.fragment} stays on one line at ${width}px`,
+        ).toBeLessThanOrEqual(1);
+        expect(fragment.rects, `${fragment.fragment} span stays one box at ${width}px`).toBe(1);
+        expect(fragment.height, `${fragment.fragment} line height at ${width}px`).toBeLessThan(
+          metrics!.lineHeight * 1.6,
+        );
+        expect(
+          Math.abs(fragment.top - firstTop),
+          `${fragment.fragment} shares the row with the first fragment at ${width}px`,
+        ).toBeLessThanOrEqual(2);
+        expect(fragment.left, `${fragment.fragment} inside cell left at ${width}px`).toBeGreaterThanOrEqual(
+          metrics!.cellBox.left - 1,
+        );
+        expect(fragment.right, `${fragment.fragment} inside cell right at ${width}px`).toBeLessThanOrEqual(
+          metrics!.cellBox.right + 1,
+        );
+        expect(fragment.top, `${fragment.fragment} inside cell top at ${width}px`).toBeGreaterThanOrEqual(
+          metrics!.cellBox.top - 1,
+        );
+        expect(fragment.bottom, `${fragment.fragment} inside cell bottom at ${width}px`).toBeLessThanOrEqual(
+          metrics!.cellBox.bottom + 1,
+        );
+      }
+    }
+
+    const tableSizes = await panel.locator('[data-slot="table-container"]').evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(
+      tableSizes.scrollWidth,
+      `Task Runs table horizontal overflow at ${width}px`,
+    ).toBeLessThanOrEqual(tableSizes.clientWidth + 1);
+    const pageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(pageOverflow, `page horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
+  }
+});
+
 test("Node Runs shows failure error summaries with terminal timestamps", async ({
   page,
 }) => {

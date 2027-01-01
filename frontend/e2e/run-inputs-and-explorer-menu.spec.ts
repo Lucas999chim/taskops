@@ -29,7 +29,7 @@ test("Start node Inspector edits Run Inputs & Task Variables and removes top-bar
   let dagId: number | null = null;
   try {
     const created = await page.request.post("/api/dags", {
-      data: { name: `E2E W7-PR1 Start Inputs ${suffix}`, concurrency: 1 },
+      data: { name: `E2E Start Inputs ${suffix}`, concurrency: 1 },
     });
     expect(created.status()).toBe(201);
     dagId = (await created.json()).id as number;
@@ -85,7 +85,7 @@ test("Start node Inspector edits Run Inputs & Task Variables and removes top-bar
     await inputsBlock.getByTestId("start-input-add").click();
     const inputCard = inputsBlock.getByTestId("start-input-card-0");
     await inputCard.getByLabel("Name").fill("greeting");
-    await inputCard.getByLabel("Default").fill("hello-w7");
+    await inputCard.getByLabel("Default").fill("hello-start-input");
 
     // Expand Task Variables and add a variable.
     await varsBlock.getByRole("button", { name: "Task Variables" }).click();
@@ -150,7 +150,7 @@ test("Start node Inspector edits Run Inputs & Task Variables and removes top-bar
     );
     expect(logResponse.ok()).toBeTruthy();
     const log = (await logResponse.json()).content as string;
-    expect(log).toContain("hello-w7 ops-core");
+    expect(log).toContain("hello-start-input ops-core");
   } finally {
     // Cleanup is best-effort: a DAG with run history returns 409, and CI uses a fresh disposable database.
     if (dagId !== null) await deleteBestEffort(page, `/api/dags/${dagId}`);
@@ -169,13 +169,13 @@ test("Explorer + New menu unifies actions across /tasks, /tasks/:id, and mobile 
   let taskId: number | null = null;
   try {
     const folderRes = await page.request.post("/api/folders", {
-      data: { name: `E2E W7 Folder ${suffix}` },
+      data: { name: `E2E inputs folder ${suffix}` },
     });
     expect(folderRes.status()).toBe(201);
     const folder = (await folderRes.json()) as { id: number; name: string };
     folderId = folder.id;
     const taskRes = await page.request.post("/api/dags", {
-      data: { name: `E2E W7 Task ${suffix}`, folder_id: folder.id, concurrency: 1 },
+      data: { name: `E2E inputs task ${suffix}`, folder_id: folder.id, concurrency: 1 },
     });
     expect(taskRes.status()).toBe(201);
     const task = (await taskRes.json()) as { id: number; name: string };

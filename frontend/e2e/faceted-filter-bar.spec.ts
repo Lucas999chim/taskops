@@ -113,13 +113,13 @@ test("audit faceted filters support multi-select, option search, chips, dates, a
 
     // The audit time-range presets sit in the filter bar with no All option.
     const timeRange = bar.getByRole("group", { name: "Time range" });
-    await expect(timeRange.getByRole("button", { name: "Last 7 days", exact: true })).toHaveAttribute(
+    await expect(timeRange.getByRole("button", { name: "7d", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     await expect(timeRange.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
-    await timeRange.getByRole("button", { name: "Last 24 hours", exact: true }).click();
-    await expect(timeRange.getByRole("button", { name: "Last 24 hours", exact: true })).toHaveAttribute(
+    await timeRange.getByRole("button", { name: "24h", exact: true }).click();
+    await expect(timeRange.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -133,7 +133,7 @@ test("audit faceted filters support multi-select, option search, chips, dates, a
     await expect(search).toHaveValue("");
     await chips.getByRole("button", { name: "Clear all" }).click();
     await expect(page.getByTestId("active-filter-chips")).toHaveCount(0);
-    await expect(timeRange.getByRole("button", { name: "Last 7 days", exact: true })).toHaveAttribute(
+    await expect(timeRange.getByRole("button", { name: "7d", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

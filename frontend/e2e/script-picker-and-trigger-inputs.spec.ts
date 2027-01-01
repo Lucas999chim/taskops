@@ -101,7 +101,7 @@ test("script file picker and Example 12 trigger_task auto-discovery work in ligh
 
   // Create a temp task to verify script file picker + manual templated path without mutating Example 12.
   const created = await page.request.post("/api/dags", {
-    data: { name: `W5-PR3 picker check ${Date.now()}`, concurrency: 1 },
+    data: { name: `E2E script picker check ${Date.now()}`, concurrency: 1 },
   });
   expect(created.status()).toBe(201);
   const pickerDagId = (await created.json()).id as number;

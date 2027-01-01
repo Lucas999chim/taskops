@@ -106,16 +106,16 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
 
     // 3. Admin Folders ACL Modal at 680px: Add entry row stays on a single line.
     const folderResp = await page.request.post(`${BASE}/api/folders`, {
-      data: { name: `E2E PR3 Folder ${stamp}` },
+      data: { name: `E2E toast folder ${stamp}` },
     });
     expect(folderResp.ok()).toBeTruthy();
     folderId = ((await folderResp.json()) as { id: number }).id;
 
     await page.goto(`${BASE}/admin?tab=folders`);
-    await page.getByLabel("Search folders").fill(`E2E PR3 Folder ${stamp}`);
-    const folderRow = page.locator("tr", { hasText: `E2E PR3 Folder ${stamp}` });
+    await page.getByLabel("Search folders").fill(`E2E toast folder ${stamp}`);
+    const folderRow = page.locator("tr", { hasText: `E2E toast folder ${stamp}` });
     await expect(folderRow).toBeVisible({ timeout: 15_000 });
-    await folderRow.getByRole("button", { name: `Actions for E2E PR3 Folder ${stamp}` }).click();
+    await folderRow.getByRole("button", { name: `Actions for E2E toast folder ${stamp}` }).click();
     await page.getByRole("menuitem", { name: "Access", exact: true }).click();
     const aclDialog = page.getByRole("dialog");
     await expect(aclDialog).toBeVisible();
@@ -129,7 +129,7 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
     await aclDialog.getByRole("button", { name: "Cancel" }).click();
 
     // 4. API Clients: rotate-secret toast copy + Asia/Macau timestamps in Manage secrets.
-    const clientName = `e2e-pr3-client-${stamp}`;
+    const clientName = `e2e-toast-client-${stamp}`;
     const clientResp = await page.request.post(`${BASE}/api/service-accounts`, {
       data: { name: clientName, dag_ids: [] },
     });
@@ -160,7 +160,7 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
     };
     origWorkspaceName = envBody.workspace_name;
     origWorkspaceTagline = envBody.workspace_tagline;
-    const customName = `PR3 Ops ${stamp}`;
+    const customName = `Toast Ops ${stamp}`;
     const appResp = await page.request.patch(`${BASE}/api/admin/settings/appearance`, {
       data: {
         workspace_name: customName,
@@ -199,7 +199,7 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
 
     // Create two tasks to test disabled Run tooltip + design-lock goBack dedupe.
     const tAResp = await page.request.post(`${BASE}/api/dags`, {
-      data: { name: `E2E PR3 Task A ${stamp}`, concurrency: 1 },
+      data: { name: `E2E toast task A ${stamp}`, concurrency: 1 },
     });
     expect(tAResp.ok()).toBeTruthy();
     taskId = ((await tAResp.json()) as { id: number }).id;
@@ -216,7 +216,7 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
       },
     });
     const tBResp = await page.request.post(`${BASE}/api/dags`, {
-      data: { name: `E2E PR3 Task B ${stamp}`, concurrency: 1 },
+      data: { name: `E2E toast task B ${stamp}`, concurrency: 1 },
     });
     expect(tBResp.ok()).toBeTruthy();
     taskBId = ((await tBResp.json()) as { id: number }).id;
@@ -275,11 +275,11 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
     });
     // Warm Task B into cache first.
     await page.goto(`${BASE}/tasks/${taskBId}`);
-    await expect(page.getByRole("heading", { name: `E2E PR3 Task B ${stamp}` })).toBeVisible({
+    await expect(page.getByRole("heading", { name: `E2E toast task B ${stamp}` })).toBeVisible({
       timeout: 15_000,
     });
     // Navigate in-app to Task A Design tab so Task B stays in queryCache.
-    await page.getByRole("link", { name: `E2E PR3 Task A ${stamp}`, exact: true }).click();
+    await page.getByRole("link", { name: `E2E toast task A ${stamp}`, exact: true }).click();
     await page.getByRole("tab", { name: "Design" }).click();
     await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 25_000 });
 
@@ -331,7 +331,7 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
 
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`/tasks/${taskBId}$`));
-    await expect(page.getByRole("heading", { name: `E2E PR3 Task B ${stamp}` })).toBeVisible({
+    await expect(page.getByRole("heading", { name: `E2E toast task B ${stamp}` })).toBeVisible({
       timeout: 15_000,
     });
     await page.waitForTimeout(800);

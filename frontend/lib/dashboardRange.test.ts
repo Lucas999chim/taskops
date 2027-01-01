@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DASHBOARD_RANGES,
+  DEFAULT_DASHBOARD_RANGE,
   customRangeError,
   dashboardQuery,
+  dashboardTimeFromSearch,
+  dashboardTimeSearch,
   failedRunsHref,
   isCalendarDate,
   macauDate,
@@ -37,9 +41,73 @@ describe("custom range validation", () => {
     expect(customRangeError("2026-1-1", "2026-01-10")).toMatch(/YYYY-MM-DD/);
   });
 
-  it("caps the span before asking the server", () => {
-    expect(customRangeError("2020-01-01", "2026-12-06")).toMatch(/366 days/);
-    expect(customRangeError("2025-01-01", "2026-01-01")).toBeNull();
+  it("caps the span at 90 days before asking the server", () => {
+    expect(customRangeError("2020-01-01", "2026-12-06")).toMatch(/90 days/);
+    expect(customRangeError("2026-01-01", "2026-04-02")).toMatch(/90 days/);
+    expect(customRangeError("2026-01-01", "2026-04-01")).toBeNull();
+    expect(customRangeError("2025-01-01", "2025-03-31")).toBeNull();
+  });
+});
+
+describe("dashboard ranges", () => {
+  it("offers compact 24h/7d/30d/Custom presets with 24h as the default", () => {
+    expect(DEFAULT_DASHBOARD_RANGE).toBe("24h");
+    expect(DASHBOARD_RANGES.map((option) => option.label)).toEqual([
+      "24h",
+      "7d",
+      "30d",
+      "Custom",
+    ]);
+    expect(DASHBOARD_RANGES.map((option) => option.value)).toEqual([
+      "24h",
+      "7d",
+      "30d",
+      "custom",
+    ]);
+  });
+
+  it("reads deep-linked ranges and preserves custom from/to aliases", () => {
+    const now = Date.parse("2026-01-11T16:30:00Z");
+    expect(dashboardTimeFromSearch("?range=7d", now)).toEqual({
+      range: "7d",
+      from: "2026-01-12",
+      to: "2026-01-12",
+    });
+    expect(dashboardTimeFromSearch("?range=30d", now).range).toBe("30d");
+    expect(
+      dashboardTimeFromSearch(
+        "?range=custom&from=2026-01-01&to=2026-01-10",
+        now,
+      ),
+    ).toEqual({ range: "custom", from: "2026-01-01", to: "2026-01-10" });
+    expect(
+      dashboardTimeFromSearch("?date_from=2026-01-02&date_to=2026-01-09", now),
+    ).toEqual({ range: "custom", from: "2026-01-02", to: "2026-01-09" });
+    expect(dashboardTimeFromSearch("", now)).toEqual({
+      range: "24h",
+      from: "2026-01-12",
+      to: "2026-01-12",
+    });
+  });
+
+  it("writes the selected range and custom dates to the URL without losing other params", () => {
+    expect(
+      dashboardTimeSearch("?foo=bar", { range: "30d", from: "", to: "" }),
+    ).toBe("foo=bar&range=30d");
+    expect(
+      dashboardTimeSearch("?foo=bar&range=7d", {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-10",
+      }),
+    ).toBe("foo=bar&range=custom&from=2026-01-01&to=2026-01-10");
+    expect(
+      dashboardTimeSearch("?range=custom&from=2026-01-01&to=2026-01-10", {
+        range: "24h",
+        from: "",
+        to: "",
+      }),
+    ).toBe("");
   });
 });
 
@@ -55,6 +123,7 @@ describe("dashboardQuery", () => {
       "range=24h&folder_id=3",
     );
     expect(dashboardQuery("7d", "", "", "all")).toBe("range=7d");
+    expect(dashboardQuery("30d", "", "", "all")).toBe("range=30d");
   });
 });
 

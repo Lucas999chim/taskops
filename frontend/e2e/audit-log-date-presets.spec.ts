@@ -47,7 +47,7 @@ function ymdOffset(days: number): string {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
-test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks custom ranges over 90 days", async ({
+test("Audit Log defaults to 7d, persists bounded presets, and blocks custom ranges over 90 days", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -70,17 +70,17 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
     const bar = page.getByTestId("audit-filter-bar");
     const range = bar.getByRole("group", { name: "Time range" });
     await expect(range).toBeVisible();
-    await expect(range.getByRole("button", { name: "Last 7 days", exact: true })).toHaveAttribute(
+    await expect(range.getByRole("button", { name: "7d", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    for (const label of ["Last 24 hours", "Last 30 days", "Custom"]) {
+    for (const label of ["24h", "30d", "Custom"]) {
       await expect(range.getByRole("button", { name: label, exact: true })).toBeVisible();
     }
     await expect(range.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
     await expect(page.getByText(/default Last 7 days|max 90-day range/i)).toHaveCount(0);
 
-    // Facet counts follow the default Last 7 days window instead of an unbounded request.
+    // Facet counts follow the default 7d window instead of an unbounded request.
     await expect.poll(() => facetRequests.length).toBeGreaterThan(0);
     const initialFacets = facetRequests.at(-1)!;
     expect(initialFacets.searchParams.get("to")).toBeNull();
@@ -93,9 +93,9 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
     const matchingRow = page.getByRole("row").filter({ hasText: key });
     await expect(matchingRow).toBeVisible();
 
-    // A record written moments ago stays visible in the Last 24 hours preset.
-    await range.getByRole("button", { name: "Last 24 hours", exact: true }).click();
-    await expect(range.getByRole("button", { name: "Last 24 hours", exact: true })).toHaveAttribute(
+    // A record written moments ago stays visible in the 24h preset.
+    await range.getByRole("button", { name: "24h", exact: true }).click();
+    await expect(range.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -115,7 +115,7 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
     await page.getByLabel("Search action options").fill("variable_created");
     await page.locator('[role="option"][data-value="variable_created"]').click();
     await page.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(range.getByRole("button", { name: "Last 24 hours", exact: true })).toHaveAttribute(
+    await expect(range.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -124,14 +124,14 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
 
     // Reloading keeps the preset from the URL instead of falling back to all data.
     await page.reload();
-    await expect(range.getByRole("button", { name: "Last 24 hours", exact: true })).toHaveAttribute(
+    await expect(range.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     await expect(page).toHaveURL(/audit_range=24h/);
 
-    await range.getByRole("button", { name: "Last 30 days", exact: true }).click();
-    await expect(range.getByRole("button", { name: "Last 30 days", exact: true })).toHaveAttribute(
+    await range.getByRole("button", { name: "30d", exact: true }).click();
+    await expect(range.getByRole("button", { name: "30d", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -195,7 +195,7 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
     await expect(page).toHaveURL(/audit_from=/);
 
     await bar.getByRole("button", { name: "Reset", exact: true }).click();
-    await expect(range.getByRole("button", { name: "Last 7 days", exact: true })).toHaveAttribute(
+    await expect(range.getByRole("button", { name: "7d", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -204,4 +204,114 @@ test("Audit Log defaults to Last 7 days, persists bounded presets, and blocks cu
   } finally {
     await page.request.delete(`/api/variables/${variableId}`);
   }
+});
+
+test("Audit facets keep the newest response when an earlier range request resolves last", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+
+  let mode: "pass" | "hold" | "waiting" | "fast" = "pass";
+  let freshServed = false;
+  let releaseHeld: (() => void) | null = null;
+  let markHeldSeen: (() => void) | null = null;
+  let markHeldFinished: (() => void) | null = null;
+  const heldSeen = new Promise<void>((resolve) => {
+    markHeldSeen = resolve;
+  });
+  const heldFinished = new Promise<void>((resolve) => {
+    markHeldFinished = resolve;
+  });
+  const staleFacets = {
+    actors: [{ value: "stale_ghost_actor", count: 88 }],
+    actions: [{ value: "trigger", count: 88 }],
+    resource_types: [{ value: "run", count: 88 }],
+  };
+  const freshFacets = {
+    actors: [{ value: "fresh_current_actor", count: 7 }],
+    actions: [{ value: "variable_created", count: 7 }],
+    resource_types: [{ value: "variable", count: 7 }],
+  };
+
+  await page.route("**/api/audits/facets*", async (route) => {
+    if (mode === "pass") {
+      await route.continue();
+      return;
+    }
+    if (mode === "hold") {
+      mode = "waiting";
+      markHeldSeen?.();
+      await new Promise<void>((resolve) => {
+        releaseHeld = resolve;
+      });
+      try {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(staleFacets),
+        });
+      } catch {
+        // Switching the range aborts the stale fetch before this body lands.
+      } finally {
+        markHeldFinished?.();
+      }
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(freshFacets),
+    });
+    freshServed = true;
+  });
+
+  const initialFacets = page.waitForResponse((response) =>
+    response.url().includes("/api/audits/facets"),
+  );
+  await page.goto("/admin?tab=audit");
+  await initialFacets;
+  const bar = page.getByTestId("audit-filter-bar");
+  const range = bar.getByRole("group", { name: "Time range" });
+  await expect(range.getByRole("button", { name: "7d", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // The 24h facets request is held open, then 30d resolves immediately.
+  mode = "hold";
+  await range.getByRole("button", { name: "24h", exact: true }).click();
+  await heldSeen;
+  mode = "fast";
+  await range.getByRole("button", { name: "30d", exact: true }).click();
+  await expect(range.getByRole("button", { name: "30d", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page).toHaveURL(/audit_range=30d/);
+  // The fresh facets request is fulfilled by the route mock without a delay.
+  await expect.poll(() => freshServed).toBe(true);
+  await bar.getByLabel("Filter by actor").click();
+  await expect(
+    page.locator('[role="option"][data-value="fresh_current_actor"]'),
+  ).toBeVisible();
+  await expect(page.locator('[role="option"][data-value="stale_ghost_actor"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Let the slower 24h response finish after the newer 30d facets are visible.
+  (releaseHeld as (() => void) | null)?.();
+  await heldFinished;
+  await page.waitForTimeout(150);
+
+  await bar.getByLabel("Filter by actor").click();
+  await expect(
+    page.locator('[role="option"][data-value="fresh_current_actor"]'),
+  ).toBeVisible();
+  await expect(page.locator('[role="option"][data-value="stale_ghost_actor"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(range.getByRole("button", { name: "30d", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page).toHaveURL(/audit_range=30d/);
 });

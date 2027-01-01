@@ -53,7 +53,7 @@ test("Designer persists retry delay/backoff and Run Detail shows the retry wait"
   const dagId = (await created.json()).id as number;
   const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
     data: {
-      definition: flakyDefinition(`/tmp/w3pr2-e2e-retry-${Date.now()}`),
+      definition: flakyDefinition(`/tmp/e2e-retry-backoff-${Date.now()}`),
     },
   });
   expect(draft.status()).toBe(200);

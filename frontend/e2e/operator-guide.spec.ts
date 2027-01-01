@@ -526,7 +526,7 @@ test("operator guide page supports search, category navigation, deep links, copy
   await expect(pluginDetail).toContainText("Custom plugin");
   await expect(pluginDetail).toContainText("message");
 
-  // Start node reflects W7-PR1 (Run Inputs & Task Variables, no stale "Inputs drawer").
+  // Start node reflects Run Inputs & Task Variables (no stale "Inputs drawer").
   await page.goto("/operator-guide?operator=start");
   const startDetail = page.getByTestId("guide-operator-detail");
   await expect(startDetail).toContainText("Run Inputs");

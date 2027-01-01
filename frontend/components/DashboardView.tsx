@@ -3,7 +3,6 @@
 import {
   AlertTriangle,
   ArrowRight,
-  CalendarDays,
   CheckCircle2,
   ChevronRight,
   Clock3,
@@ -22,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListPager } from "@/components/ListPager";
 import { ListSearch } from "@/components/ListSearch";
 import { PageHeader } from "@/components/PageHeader";
+import { TimeRangeField } from "@/components/RunFilterControls";
 import { StatusTag } from "@/components/StatusTag";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { Button } from "@/components/ui/button";
@@ -53,7 +53,7 @@ import {
   customRangeError,
   dashboardQuery,
   failedRunsHref,
-  macauDate,
+  useDashboardTimeSelection,
   type DashboardRangeKind,
 } from "@/lib/dashboardRange";
 import {
@@ -214,9 +214,8 @@ export function DashboardView() {
   const { me } = useSession();
   const admin = isGlobalAdmin(me);
   const schedulerPaused = me?.scheduler_paused?.paused === true;
-  const [kind, setKind] = useState<DashboardRangeKind>("24h");
-  const [from, setFrom] = useState(() => macauDate());
-  const [to, setTo] = useState(() => macauDate());
+  const [timeSelection, setTimeSelection] = useDashboardTimeSelection();
+  const { range: kind, from, to } = timeSelection;
   const [folderId, setFolderId] = useState("all");
   const queryKey = dashboardQuery(kind, from, to, folderId);
   const cacheKey = `dashboard:${queryKey}`;
@@ -242,7 +241,15 @@ export function DashboardView() {
   const load = useCallback(
     async (silent = false) => {
       if (isSessionEnding()) return;
-      if (kind === "custom" && customRangeError(from, to)) return;
+      if (kind === "custom" && customRangeError(from, to)) {
+        abortRef.current?.abort();
+        requestSeq.current += 1;
+        setData(null);
+        setLoading(false);
+        setRefreshing(false);
+        setError(null);
+        return;
+      }
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -386,56 +393,46 @@ export function DashboardView() {
         }
       />
 
-      <div
-        role="group"
-        aria-label="Dashboard time range"
-        className="mb-5 flex flex-col gap-3 rounded-xl border border-border bg-surface-2/60 p-2 sm:flex-row sm:items-center"
-      >
-        <div className="inline-flex items-center gap-1">
-          {DASHBOARD_RANGES.map((range) => (
-            <button
-              key={range.value}
-              type="button"
-              aria-pressed={kind === range.value}
-              onClick={() => setKind(range.value)}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/60",
-                kind === range.value
-                  ? "bg-surface text-foreground shadow-sm"
-                  : "text-fg-muted hover:text-foreground",
-              )}
-            >
-              {range.value === "custom" ? (
-                <CalendarDays className="size-3.5" aria-hidden="true" />
-              ) : (
-                <Clock3 className="size-3.5" aria-hidden="true" />
-              )}
-              {range.label}
-            </button>
-          ))}
-        </div>
-        {kind === "custom" ? (
-          <div className="flex flex-wrap items-center gap-2 sm:ml-1">
-            <div className="flex items-center gap-1.5 text-xs text-fg-muted">
-              <span id="dashboard-from-label">From</span>
-              <DatePicker
-                ariaLabel="From date"
-                value={from}
-                max={to || undefined}
-                onChange={setFrom}
-              />
+      <div className="mb-5 flex flex-col gap-3 rounded-xl border border-border bg-surface-2/60 p-2 sm:flex-row sm:items-center">
+        <TimeRangeField<DashboardRangeKind>
+          value={kind}
+          options={DASHBOARD_RANGES}
+          from={from}
+          to={to}
+          error={rangeError}
+          onChange={(nextRange) => {
+            setTaskPage(1);
+            setTimeSelection({ range: nextRange, from, to });
+          }}
+          customContent={
+            <div className="flex flex-wrap items-center gap-2 sm:ml-1">
+              <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+                <span id="dashboard-from-label">From</span>
+                <DatePicker
+                  ariaLabel="From date"
+                  value={from}
+                  max={to || undefined}
+                  onChange={(nextFrom) => {
+                    setTimeSelection({ range: "custom", from: nextFrom, to });
+                    setTaskPage(1);
+                  }}
+                />
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+                <span id="dashboard-to-label">To</span>
+                <DatePicker
+                  ariaLabel="To date"
+                  value={to}
+                  min={from || undefined}
+                  onChange={(nextTo) => {
+                    setTimeSelection({ range: "custom", from, to: nextTo });
+                    setTaskPage(1);
+                  }}
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-fg-muted">
-              <span id="dashboard-to-label">To</span>
-              <DatePicker
-                ariaLabel="To date"
-                value={to}
-                min={from || undefined}
-                onChange={setTo}
-              />
-            </div>
-          </div>
-        ) : null}
+          }
+        />
         <span className="text-[11px] text-fg-muted sm:ml-auto">
           {displayedData
             ? `Macau time · ${formatInMacau(displayedData.range.from)} → ${formatInMacau(displayedData.range.to)}`

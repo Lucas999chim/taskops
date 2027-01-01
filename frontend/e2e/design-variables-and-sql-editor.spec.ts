@@ -4,7 +4,7 @@ import { chooseSelect } from "./select";
 
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
-const SHOT_DIR = process.env.W8_PR2_SHOT_DIR ?? "";
+const SHOT_DIR = process.env.DESIGN_VARS_SHOT_DIR ?? "";
 
 async function signIn(page: Page, username = ADMIN_USERNAME, password = ADMIN_PASSWORD) {
   await page.goto("/login");
@@ -169,16 +169,16 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
 }) => {
   test.setTimeout(120_000);
   const suffix = `${Date.now()}`;
-  const editorUser = `w8ed_${suffix}`;
+  const editorUser = `scoped_editor_${suffix}`;
   const editorPass = `Pass-${suffix}!`;
-  const teamAName = `W8TeamA_${suffix}`;
-  const teamBName = `W8TeamB_${suffix}`;
-  const globalKey = `W8_GLOBAL_${suffix}`;
-  const teamAKey = `W8_TEAMA_${suffix}`;
-  const teamASecretKey = `W8_SECRET_${suffix}`;
-  const teamBKey = `W8_TEAMB_${suffix}`;
+  const teamAName = `ScopedTeamA_${suffix}`;
+  const teamBName = `ScopedTeamB_${suffix}`;
+  const globalKey = `SC_GLOBAL_${suffix}`;
+  const teamAKey = `SC_TEAMA_${suffix}`;
+  const teamASecretKey = `SC_SECRET_${suffix}`;
+  const teamBKey = `SC_TEAMB_${suffix}`;
   const secretValue = `top-secret-${suffix}-never-leak`;
-  const taskVarKey = `W8_TASK_${suffix}`;
+  const taskVarKey = `SC_TASK_${suffix}`;
 
   await signIn(page);
 
@@ -200,7 +200,7 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
 
     const folder = await json<{ id: number }>(
       await page.request.post("/api/folders", {
-        data: { name: `W8VarsFolder_${suffix}` },
+        data: { name: `ScopedVarsFolder_${suffix}` },
       }),
     );
     folderId = folder.id;
@@ -242,7 +242,7 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
 
     const dag = await json<{ id: number }>(
       await page.request.post("/api/dags", {
-        data: { name: `W8 Scoped Vars ${suffix}`, concurrency: 1, folder_id: folderId },
+        data: { name: `E2E Scoped Vars ${suffix}`, concurrency: 1, folder_id: folderId },
       }),
     );
     dagId = dag.id;
@@ -317,45 +317,61 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
       await editorPage.goto(`/tasks/${dagId}/design`);
       await expect(editorPage.locator(".react-flow__node")).toHaveCount(4);
 
-      // Start and Empty nodes do not show the Variables reference block.
+      // Start keeps its Task Variables editor; no non-Start node renders a duplicate
+      // read-only Variables block because each template field has its own {x} picker.
       await editorPage.getByTestId("operator-node-start").click();
+      await expect(editorPage.getByTestId("start-variables-block")).toBeVisible();
       await expect(editorPage.getByTestId("inspector-variables-block")).toHaveCount(0);
       await editorPage.getByTestId("operator-node-empty1").click();
       await expect(editorPage.getByTestId("inspector-variables-block")).toHaveCount(0);
 
-      // SQL node: collapsed by default with count (Task + Global + TeamA + TeamA secret = 4; TeamB hidden).
+      // SQL node: no bottom Variables block; the {x} picker lists scoped variables,
+      // shows the Secret lock and descriptions, hides Team B, and inserts {{ var.KEY }}.
       await editorPage.getByTestId("operator-node-sql1").click();
-      const varsBlock = editorPage.getByTestId("inspector-variables-block");
-      await expect(varsBlock).toHaveAttribute("data-expanded", "false");
-      await expect(varsBlock).toContainText("4 available");
-
-      await varsBlock.locator("button.inspector-block__header").click();
-      await expect(varsBlock).toHaveAttribute("data-expanded", "true");
-      await expect(editorPage.getByTestId("inspector-variables-tip")).toContainText(
-        "Use {{ var.KEY }} in SQL",
+      await expect(editorPage.getByTestId("inspector-variables-block")).toHaveCount(0);
+      await expect(editorPage.getByTestId("start-variables-block")).toHaveCount(0);
+      const sqlTrigger = editorPage.locator(
+        '#design-inspector [data-field="sql"] [data-testid="placeholder-picker-trigger"]',
       );
-      await expect(editorPage.getByTestId(`var-ref-item-${taskVarKey}`)).toContainText("Task");
-      await expect(editorPage.getByTestId(`var-ref-item-${globalKey}`)).toContainText("Global");
-      await expect(editorPage.getByTestId(`var-ref-item-${teamAKey}`)).toContainText(
-        `Team: ${teamAName}`,
-      );
-      await expect(editorPage.getByTestId(`var-ref-secret-${teamASecretKey}`)).toBeVisible();
-      await expect(editorPage.getByTestId(`var-ref-item-${teamBKey}`)).toHaveCount(0);
+      await expect(sqlTrigger).toBeVisible();
+      await editorPage.locator('#design-inspector [data-field="sql"] .cm-content').click();
+      await sqlTrigger.click();
+      const popover = editorPage.getByTestId("placeholder-picker-popover");
+      await expect(popover).toBeVisible();
+      const sqlVars = popover.getByTestId("placeholder-group-variables");
+      await expect(sqlVars).toContainText(`{{ var.${taskVarKey} }}`);
+      await expect(sqlVars).toContainText(`{{ var.${globalKey} }}`);
+      await expect(sqlVars).toContainText(`{{ var.${teamAKey} }}`);
+      await expect(sqlVars).toContainText(`Team: ${teamAName}`);
+      await expect(sqlVars).toContainText(teamASecretKey);
+      const sqlSecretItem = sqlVars
+        .locator("button.placeholder-picker-popover__item")
+        .filter({ hasText: teamASecretKey });
+      await expect(sqlSecretItem).toContainText(`{{ var.${teamASecretKey} }}`);
+      await expect(sqlSecretItem.getByText("Secret", { exact: true })).toBeVisible();
+      await expect(sqlSecretItem).toContainText("Team A secret");
+      await expect(sqlVars).toContainText("Global item");
+      await expect(popover).not.toContainText(teamBKey);
       await expect(editorPage.locator("body")).not.toContainText(secretValue);
 
-      // SQL copy button uses {{ var.<KEY> }} only.
+      const sqlSearch = popover.getByTestId("placeholder-picker-search");
+      await sqlSearch.fill(teamASecretKey);
+      await expect(sqlVars).toContainText(teamASecretKey);
+      await expect(sqlVars).not.toContainText(globalKey);
+      await sqlSearch.fill("");
+      await sqlVars
+        .locator("button.placeholder-picker-popover__item")
+        .filter({ hasText: `{{ var.${taskVarKey} }}` })
+        .click();
       await expect(
-        varsBlock.getByRole("button", { name: `Copy {{ var.${teamASecretKey} }}` }),
-      ).toBeVisible();
-      await expect(
-        varsBlock.getByRole("button", { name: `Copy taskops.variable("${teamASecretKey}")` }),
-      ).toHaveCount(0);
+        editorPage.locator('#design-inspector [data-field="sql"] .cm-content'),
+      ).toContainText(`{{ var.${taskVarKey} }}`);
 
-      // Capture Light & Dark screenshots of SQL Transaction mode + Variables panel.
+      // Capture Light & Dark screenshots of SQL Transaction mode.
       await setTheme(editorPage, "light");
-      await maybeShot(editorPage, "w8-pr2-design-vars-sql-light.png");
+      await maybeShot(editorPage, "design-vars-sql-light.png");
       await setTheme(editorPage, "dark");
-      await maybeShot(editorPage, "w8-pr2-design-vars-sql-dark.png");
+      await maybeShot(editorPage, "design-vars-sql-dark.png");
       await setTheme(editorPage, "light");
 
       // Autocomplete in SQL editor suggests Task, Team, and Global variables (never Team B).
@@ -375,23 +391,40 @@ test("Design shows scoped Global + own Team variables to an Editor, hides other 
       await assertAutocompleteContrast(editorPage, '#design-inspector [data-field="sql"]', "light");
       await setTheme(editorPage, "dark");
       await assertAutocompleteContrast(editorPage, '#design-inspector [data-field="sql"]', "dark");
-      await maybeShot(editorPage, "w8-pr2-design-vars-sql-autocomplete-dark.png");
+      await maybeShot(editorPage, "design-vars-sql-autocomplete-dark.png");
       await setTheme(editorPage, "light");
       await editorPage.keyboard.press("Escape");
 
-      // Python node: primary copy is taskops.variable("<KEY>") + secondary {{ var.<KEY> }}.
+      // Python node: no bottom Variables block; the {x} picker inserts the Python SDK
+      // taskops.variable("<KEY>") form and keeps the {{ var.<KEY> }} alternate action.
       await editorPage.getByTestId("operator-node-py1").click();
-      const pyVarsBlock = editorPage.getByTestId("inspector-variables-block");
-      await pyVarsBlock.locator("button.inspector-block__header").click();
-      await expect(editorPage.getByTestId("inspector-variables-tip")).toContainText(
-        'taskops.variable("KEY")',
+      await expect(editorPage.getByTestId("inspector-variables-block")).toHaveCount(0);
+      const pyTrigger = editorPage.locator(
+        '#design-inspector [data-field="code"] [data-testid="placeholder-picker-trigger"]',
       );
+      await expect(pyTrigger).toBeVisible();
+      await editorPage.locator('#design-inspector [data-field="code"] .cm-content').click();
+      await pyTrigger.click();
+      await expect(popover).toBeVisible();
+      const pyVars = popover.getByTestId("placeholder-group-variables");
+      await expect(pyVars).toContainText(`taskops.variable("${teamASecretKey}")`);
+      await expect(pyVars).toContainText(`taskops.variable("${taskVarKey}")`);
+      await expect(pyVars).toContainText(`taskops.variable("${teamAKey}")`);
+      await expect(pyVars).toContainText("Secret");
+      await expect(pyVars).toContainText("Team A secret");
+      await expect(pyVars).toContainText("Global item");
+      await expect(popover).not.toContainText(teamBKey);
+      await expect(editorPage.locator("body")).not.toContainText(secretValue);
       await expect(
-        pyVarsBlock.getByRole("button", { name: `Copy taskops.variable("${teamASecretKey}")` }),
+        pyVars.getByRole("button", { name: `Insert {{ var.${teamASecretKey} }}` }),
       ).toBeVisible();
+      await pyVars
+        .locator("button.placeholder-picker-popover__item")
+        .filter({ hasText: `taskops.variable("${taskVarKey}")` })
+        .click();
       await expect(
-        pyVarsBlock.getByRole("button", { name: `Copy {{ var.${teamASecretKey} }}` }),
-      ).toBeVisible();
+        editorPage.locator('#design-inspector [data-field="code"] .cm-content'),
+      ).toContainText(`taskops.variable("${taskVarKey}")`);
     } finally {
       await editorContext.close();
     }
@@ -412,7 +445,7 @@ test("sql_execute unifies Transaction mode across all 3 options and auto-syncs X
   await signIn(page);
   const created = await json<{ id: number }>(
     await page.request.post("/api/dags", {
-      data: { name: `W8 SQL UX ${Date.now()}`, concurrency: 1 },
+      data: { name: `E2E SQL UX ${Date.now()}`, concurrency: 1 },
     }),
   );
   const dagId = created.id;
@@ -525,7 +558,7 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
   await signIn(page);
   const created = await json<{ id: number }>(
     await page.request.post("/api/dags", {
-      data: { name: `W8 Modal ${Date.now()}`, concurrency: 1 },
+      data: { name: `E2E SQL Modal ${Date.now()}`, concurrency: 1 },
     }),
   );
   const dagId = created.id;
@@ -586,9 +619,9 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
 
     // Capture Light & Dark screenshots of the redesigned modal.
     await setTheme(page, "light");
-    await maybeShot(page, "w8-pr2-sql-modal-light.png");
+    await maybeShot(page, "sql-modal-light.png");
     await setTheme(page, "dark");
-    await maybeShot(page, "w8-pr2-sql-modal-dark.png");
+    await maybeShot(page, "sql-modal-dark.png");
 
     // Verify Dark mode SQL keyword & comment syntax highlighting contrast (>= 4.5:1).
     const syntaxContrast = await page.evaluate(() => {
@@ -690,7 +723,7 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
     await expect(modalCompletions).toContainText("modal_region");
     await setTheme(page, "dark");
     await assertAutocompleteContrast(page, "[data-source-editor-layer]", "dark");
-    await maybeShot(page, "w8-pr2-sql-modal-dark-autocomplete.png");
+    await maybeShot(page, "sql-modal-dark-autocomplete.png");
     await setTheme(page, "light");
     await assertAutocompleteContrast(page, "[data-source-editor-layer]", "light");
 
@@ -701,14 +734,14 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
 
     // Live edit sync inside modal + second Esc closes modal.
     await page.keyboard.press("Control+End");
-    await page.keyboard.type("\n-- w8-live-sync");
+    await page.keyboard.type("\n-- live-sync-check");
     await expect(dialog).toContainText("9 lines");
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-source-editor-layer]")).toBeHidden();
 
     // Verify synced value in inline editor and saved draft.
     await expect(page.locator('#design-inspector [data-field="sql"] .cm-content')).toContainText(
-      "-- w8-live-sync",
+      "-- live-sync-check",
     );
     await page.getByRole("button", { name: "Save draft" }).click();
     await expect(page.getByText("Draft saved")).toBeVisible();
@@ -716,7 +749,7 @@ test("expanded SQL editor modal supports maximize/restore, resize, Esc close, li
       await page.request.get(`/api/dags/${dagId}/draft`),
     );
     const savedSql = draft.definition.nodes.find((n) => n.id === "sql1")?.config.sql ?? "";
-    expect(savedSql).toContain("-- w8-live-sync");
+    expect(savedSql).toContain("-- live-sync-check");
   } finally {
     await cleanupById(page.request, `/api/dags/${dagId}`);
   }

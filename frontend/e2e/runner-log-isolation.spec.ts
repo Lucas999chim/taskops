@@ -41,7 +41,7 @@ test("Runner sees statuses and user output only while Admin can toggle All logs 
   await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
 
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const dagName = `E2E W9-PR4 log isolation ${suffix}`;
+  const dagName = `E2E log isolation ${suffix}`;
   const runnerUser = `e2e_runner_${suffix}`;
   const runnerPass = "RunnerPass123!";
 

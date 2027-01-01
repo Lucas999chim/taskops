@@ -13,13 +13,13 @@ import {
 const NOW = Date.parse("2026-12-31T00:00:00.000Z");
 
 describe("audit date presets", () => {
-  it("defaults to Last 7 days and offers only bounded presets plus Custom", () => {
+  it("defaults to 7d and offers only bounded presets plus Custom", () => {
     expect(DEFAULT_AUDIT_TIME_RANGE).toBe("7d");
     expect(defaultAuditTimeSelection()).toEqual({ range: "7d", from: "", to: "" });
     expect(AUDIT_TIME_RANGE_OPTIONS.map((option) => option.label)).toEqual([
-      "Last 24 hours",
-      "Last 7 days",
-      "Last 30 days",
+      "24h",
+      "7d",
+      "30d",
       "Custom",
     ]);
     expect(AUDIT_TIME_RANGE_OPTIONS.some((option) => option.value === ("all" as string))).toBe(
