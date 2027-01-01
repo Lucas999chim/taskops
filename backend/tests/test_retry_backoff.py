@@ -1,4 +1,4 @@
-"""W3-PR2: node retry delay and exponential backoff via non-blocking reschedule."""
+"""Node retry delay and exponential backoff via non-blocking reschedule."""
 
 from __future__ import annotations
 

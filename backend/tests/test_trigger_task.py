@@ -1,4 +1,4 @@
-"""W3-PR3: trigger_task cross-task orchestration operator."""
+"""trigger_task cross-task orchestration operator."""
 
 from __future__ import annotations
 

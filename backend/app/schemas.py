@@ -50,7 +50,7 @@ StrictPositiveInt = Annotated[int, Strict(), Field(ge=1, le=INT4_MAX)]
 class DagCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
-    concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1)
+    concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1, le=INT4_MAX)
     pass_output_to_downstream: bool = DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
     folder_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
 
@@ -60,7 +60,7 @@ class DagUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
-    concurrency: int | None = Field(default=None, ge=1)
+    concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     folder_id: int | None = Field(default=None, ge=1, le=INT4_MAX)
     is_enabled: StrictBool | None = None
 
@@ -151,7 +151,7 @@ class FailureAlertsWrite(BaseModel):
     alert_smtp_connection_id: StrictPositiveInt | None = None
     alert_http_connection_id: StrictPositiveInt | None = None
     alert_config: dict[str, Any] | None = None
-    sla_seconds: StrictInt | None = None
+    sla_seconds: StrictInt | None = Field(default=None, ge=1, le=INT4_MAX)
 
     @field_validator("alert_config", mode="before")
     @classmethod
@@ -230,10 +230,15 @@ class FailureAlertsWrite(BaseModel):
         if webhook_path is None:
             webhook_path = ""
         sla_seconds = pick("sla_seconds")
-        if sla_seconds is not None and (
-            isinstance(sla_seconds, bool) or not isinstance(sla_seconds, int)
-        ):
-            raise ValueError("sla_seconds must be an integer number of seconds or null")
+        if sla_seconds is not None:
+            if isinstance(sla_seconds, bool) or not isinstance(sla_seconds, int):
+                raise ValueError(
+                    "sla_seconds must be an integer number of seconds or null"
+                )
+            if not 1 <= sla_seconds <= INT4_MAX:
+                raise ValueError(
+                    f"sla_seconds must be between 1 and {INT4_MAX}"
+                )
         return {
             "alert_on_failure": pick_bool("alert_on_failure"),
             "sla_seconds": sla_seconds,
@@ -306,7 +311,7 @@ class DataSourceCreate(BaseModel):
     # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=1024)
     extra: DataSourceExtra = None
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
     @field_validator("jdbc_url")
@@ -329,7 +334,7 @@ class DataSourceUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=1024)
     extra: DataSourceExtra = None
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
     @field_validator("jdbc_url")
@@ -375,7 +380,7 @@ class HostCreate(BaseModel):
     password: str | None = Field(default=None, max_length=8192)
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
 
@@ -389,7 +394,7 @@ class HostUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=8192)
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
 
@@ -410,7 +415,7 @@ class HttpConnectionCreate(BaseModel):
     base_url: str = Field(min_length=1, max_length=1024)
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=8192)
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
     @field_validator("base_url")
@@ -424,7 +429,7 @@ class HttpConnectionUpdate(BaseModel):
     base_url: str | None = Field(default=None, min_length=1, max_length=1024)
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=8192)
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
     @field_validator("base_url")
@@ -464,7 +469,7 @@ class SmtpConnectionCreate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=8192)
     from_address: str = Field(min_length=1, max_length=320)
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
     @field_validator("host")
@@ -535,7 +540,7 @@ class SmtpConnectionUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=8192)
     from_address: str | None = Field(default=None, min_length=1, max_length=320)
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=INT4_MAX)
     team_id: StrictPositiveInt | None = None
 
     @field_validator("host")
@@ -694,7 +699,7 @@ class NodeBatchClearCreate(BaseModel):
 class PythonSyntaxHint(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    line: int = Field(ge=1)
+    line: int = Field(ge=1, le=INT4_MAX)
     message: str
 
 

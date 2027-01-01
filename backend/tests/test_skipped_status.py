@@ -379,33 +379,57 @@ def test_python_sensor_skip_exception(client, monkeypatch, node_mode):
 
 
 @pytest.mark.parametrize("node_mode", [False, True])
-@pytest.mark.parametrize("operator", ["python_branch", "python_sensor"])
-def test_python_branch_and_sensor_none_skip_message_uses_default(
-    client, monkeypatch, node_mode, operator
+@pytest.mark.parametrize(
+    ("operator", "mode"),
+    [
+        ("python_branch", "inline"),
+        ("python_branch", "file"),
+        ("python_sensor", "inline"),
+    ],
+)
+@pytest.mark.parametrize(
+    "argument",
+    ["None", '""', '"   "'],
+    ids=["none", "empty", "whitespace"],
+)
+def test_python_branch_and_sensor_blank_skip_message_uses_default(
+    client, script_root, monkeypatch, node_mode, operator, mode, argument
 ):
     _engine(monkeypatch, node_mode)
     if operator == "python_branch":
         node_id = "gate"
-        config = {
-            "code": (
-                "from taskops import TaskSkipException\n"
-                "raise TaskSkipException(None)\n"
-            ),
-            "max_retries": 2,
-        }
+        source = (
+            "from taskops import TaskSkipException\n"
+            f"raise TaskSkipException({argument})\n"
+        )
+        if mode == "file":
+            script = script_root / "branch_skip_message.py"
+            script.write_text(source, encoding="utf-8")
+            config = {
+                "mode": "file",
+                "script": "branch_skip_message.py",
+                "max_retries": 2,
+            }
+        else:
+            config = {"code": source, "max_retries": 2}
     else:
         node_id = "watch"
         config = {
             "code": (
                 "from taskops import TaskSkipException\n"
                 "def poke(context):\n"
-                "    raise TaskSkipException(None)\n"
+                f"    raise TaskSkipException({argument})\n"
             ),
             "poke_interval_seconds": 5,
             "max_retries": 3,
         }
     definition = {"nodes": [_node(node_id, operator, config)], "edges": []}
-    dag_id = _publish(client, f"none-skip-{operator}-{node_mode}", definition)
+    label = argument.replace('"', "q").replace(" ", "_")
+    dag_id = _publish(
+        client,
+        f"blank-skip-{operator}-{mode}-{node_mode}-{label}",
+        definition,
+    )
     run_id = _trigger(client, dag_id)
     body = _settle(client, run_id, node_mode=node_mode)
     assert body["status"] == "success", body
@@ -415,6 +439,7 @@ def test_python_branch_and_sensor_none_skip_message_uses_default(
     messages = _messages(client, run_id, skipped["id"])
     assert "skipped: skipped by operator" in messages
     assert "skipped: None" not in "\n".join(messages)
+    assert not any(line.strip() == "skipped:" for line in messages)
 
 
 def test_python_skip_in_debug_and_try_run_previews(client, monkeypatch):

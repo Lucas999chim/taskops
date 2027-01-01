@@ -1,4 +1,4 @@
-"""W4-PR1: Task Master Enable/Disable Switch."""
+"""Task master enable/disable switch."""
 
 from __future__ import annotations
 

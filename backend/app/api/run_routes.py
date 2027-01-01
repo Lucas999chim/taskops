@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.multi_query import parse_int_list, split_multi
 from app.api.deps import (
+    INT4_MAX,
     Int4Id,
     current_actor,
     forbid_run_read,
@@ -131,7 +132,7 @@ def list_runs(
     try:
         validate_started_range(started_from, started_to)
     except RangeError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     dag_ids = parse_int_list(
         split_multi([*(dag_id or []), *(task or [])]), name="dag_id"
     )
@@ -238,7 +239,7 @@ def list_node_runs(
     try:
         validate_started_range(started_from, started_to)
     except RangeError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     dag_ids = parse_int_list(
         split_multi([*(dag_id or []), *(task or [])]), name="dag_id"
     )
@@ -310,7 +311,7 @@ def batch_clear_node_runs(
                 body.filter.started_from, body.filter.started_to
             )
         except RangeError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+            raise HTTPException(status_code=422, detail=str(exc)) from None
         try:
             filters = node_run_filters(
                 kind=body.filter.kind,
@@ -800,7 +801,7 @@ def read_attempt_log(
     run_id: Int4Id,
     attempt_id: Int4Id,
     request: Request,
-    offset: int = 0,
+    offset: int = Query(default=0, le=INT4_MAX),
     download: bool = False,
     view: str | None = None,
     session: Session = Depends(get_db),

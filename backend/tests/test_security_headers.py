@@ -83,17 +83,17 @@ def test_brand_icon_keeps_existing_nosniff_header(client) -> None:
     _assert_security_headers(icon)
 
 
-def test_security_headers_cover_unhandled_500(client) -> None:
+def test_security_headers_cover_unhandled_500(client, monkeypatch) -> None:
     from fastapi.testclient import TestClient
 
-    from app.main import app
+    import app.main as main_module
 
-    headers = {"Authorization": client.headers["Authorization"]}
-    with TestClient(app, raise_server_exceptions=False) as no_raise:
-        response = no_raise.get(
-            "/audits?offset=9999999999999999999",
-            headers=headers,
-        )
+    def explode() -> bool:
+        raise RuntimeError("injected health failure")
+
+    monkeypatch.setattr(main_module, "database_health", explode)
+    with TestClient(main_module.app, raise_server_exceptions=False) as no_raise:
+        response = no_raise.get("/health")
     assert response.status_code == 500
     assert response.text == "Internal Server Error"
     _assert_security_headers(response)

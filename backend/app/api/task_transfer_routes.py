@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import Int4Id, current_actor
+from app.api.deps import INT4_MAX, Int4Id, current_actor
 from app.database import get_db
 from app.models.access import TaskFolder
 from app.models.dag import Dag
@@ -84,7 +84,7 @@ def export_dag(
     response: Response,
     session: Session = Depends(get_db),
     source: Literal["active", "draft", "version"] | None = Query(default=None),
-    version_id: int | None = Query(default=None, ge=1),
+    version_id: int | None = Query(default=None, ge=1, le=INT4_MAX),
 ) -> dict:
     """Download one task as portable, credential-free JSON.
 

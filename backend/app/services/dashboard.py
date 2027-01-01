@@ -10,8 +10,8 @@ filtered by them. A restricted identity therefore cannot see metadata about a
 task it may not view, and an identity with no visible task gets an empty
 payload instead of a 403.
 
-Time windows arrive as ``24h``, ``7d`` or ``custom``. Custom windows are
-calendar dates in the Macau time zone (UTC+8); the server translates their
+Time windows arrive as ``24h``, ``7d``, ``30d`` or ``custom``. Custom windows
+are calendar dates in the Macau time zone (UTC+8); the server translates their
 local midnight boundaries to UTC before querying, so a range never drifts with
 the browser's own time zone.
 """
@@ -51,8 +51,9 @@ from app.services.sql_driver import get_oracle_driver_mode
 MACAU_ZONE = "Asia/Macau"
 RANGE_24H = "24h"
 RANGE_7D = "7d"
+RANGE_30D = "30d"
 RANGE_CUSTOM = "custom"
-RANGE_KINDS = (RANGE_24H, RANGE_7D, RANGE_CUSTOM)
+RANGE_KINDS = (RANGE_24H, RANGE_7D, RANGE_30D, RANGE_CUSTOM)
 
 # Widget limits. The dashboard is a summary, not a list page.
 RECENT_RUNS_PER_TASK = 8
@@ -116,13 +117,15 @@ def resolve_window(
 ) -> Window:
     """Translate the requested range into naive UTC boundaries."""
     if kind not in RANGE_KINDS:
-        raise RangeRejected("range must be one of 24h, 7d, custom")
+        raise RangeRejected("range must be one of 24h, 7d, 30d, custom")
 
     moment = _utc_naive(now or datetime.now(timezone.utc))
     if kind == RANGE_24H:
         return Window(kind, moment - timedelta(hours=24), moment)
     if kind == RANGE_7D:
         return Window(kind, moment - timedelta(days=7), moment)
+    if kind == RANGE_30D:
+        return Window(kind, moment - timedelta(days=30), moment)
 
     start_day = _parse_date(date_from, "date_from")
     end_day = _parse_date(date_to, "date_to")

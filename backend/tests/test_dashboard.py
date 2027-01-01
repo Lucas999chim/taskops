@@ -278,12 +278,113 @@ def test_custom_range_uses_macau_calendar_boundaries(client):
     assert week.status_code == 200, week.text
     assert week.json()["kpis"]["total_runs"] == 0
 
+    month = client.get("/dashboard/summary?range=30d")
+    assert month.status_code == 200, month.text
+    assert month.json()["range"]["kind"] == "30d"
+    assert month.json()["kpis"]["total_runs"] == 0
+
     invalid = client.get(
         "/dashboard/summary?range=custom&date_from=2026-01-10&date_to=2026-01-09"
     )
     assert invalid.status_code == 422
-    unknown = client.get("/dashboard/summary?range=30d")
+    unknown = client.get("/dashboard/summary?range=90d")
     assert unknown.status_code == 422
+    assert unknown.json()["detail"] == "range must be one of 24h, 7d, 30d, custom"
+
+
+def test_dashboard_30d_window_counts_only_runs_inside_30_days(client):
+    folder = client.post("/folders", json={"name": "Last Month"})
+    assert folder.status_code == 201, folder.text
+    folder_id = folder.json()["id"]
+    inside = client.post(
+        "/dags", json={"name": "monthly-folder-task", "folder_id": folder_id}
+    )
+    assert inside.status_code == 201, inside.text
+    inside_id = inside.json()["id"]
+    version = client.post(
+        f"/dags/{inside_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "n",
+                        "display_name": "n",
+                        "operator": "bash",
+                        "config": {"command": "true"},
+                    }
+                ],
+                "edges": [],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+    outside_id = _dag(client, "monthly-other-task")
+    now = _now()
+
+    marked_id = _seed_run(
+        inside_id,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(days=20),
+        started_at=now - timedelta(days=20),
+        failed_node="job",
+    )
+    _seed_run(
+        inside_id,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(days=3),
+        started_at=now - timedelta(days=3),
+        failed_node="job",
+    )
+    _seed_run(
+        inside_id,
+        status=RunStatus.SUCCESS,
+        created_at=now - timedelta(days=31),
+        started_at=now - timedelta(days=31),
+    )
+    _seed_run(
+        outside_id,
+        status=RunStatus.SUCCESS,
+        created_at=now - timedelta(days=10),
+        started_at=now - timedelta(days=10),
+    )
+    with get_session_factory()() as session:
+        marked = session.get(Run, marked_id)
+        assert marked is not None
+        # A manually marked failed run is reported as succeeded.
+        marked.status = RunStatus.SUCCESS
+        marked.marked_success_by = "local-admin"
+        marked.marked_success_at = now - timedelta(days=1)
+        session.commit()
+
+    before = _now()
+    folder_response = client.get(
+        f"/dashboard/summary?range=30d&folder_id={folder_id}"
+    )
+    after = _now()
+    assert folder_response.status_code == 200, folder_response.text
+    payload = folder_response.json()
+    range_info = payload["range"]
+    assert range_info["kind"] == "30d"
+    start = datetime.fromisoformat(range_info["from"])
+    end = datetime.fromisoformat(range_info["to"])
+    assert end - start == timedelta(days=30)
+    assert before - timedelta(seconds=1) <= end <= after + timedelta(seconds=1)
+    assert payload["folder_id"] == folder_id
+    kpis = payload["kpis"]
+    assert kpis["total_runs"] == 2
+    assert kpis["succeeded"] == 1
+    assert kpis["failed"] == 1
+    assert kpis["marked_succeeded"] == 1
+    assert [row["name"] for row in payload["tasks"]] == ["monthly-folder-task"]
+    task = payload["tasks"][0]
+    assert task["runs_in_range"] == 2
+    assert task["marked_succeeded"] == 1
+
+    all_tasks = client.get("/dashboard/summary?range=30d")
+    assert all_tasks.status_code == 200, all_tasks.text
+    assert all_tasks.json()["kpis"]["total_runs"] == 3
+    names = {row["name"] for row in all_tasks.json()["tasks"]}
+    assert {"monthly-folder-task", "monthly-other-task"} <= names
 
 
 def test_restricted_user_only_sees_granted_task(client):

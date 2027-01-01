@@ -448,3 +448,135 @@ def test_login_failure_retention_uses_the_live_lockout_window(client, monkeypatc
         assert keys == {"inside-five-minute-window"}
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("count", [0, 500, 520])
+def test_purge_batches_stale_login_failures_and_service_tokens(client, count):
+    from app.models.login_failure import LoginFailure
+    from app.models.service_account import ServiceToken
+    from app.services.login_limits import login_failure_window
+
+    now = utcnow()
+    cutoff = now - login_failure_window()
+    account_id, secret_id = _create_service_account(client, f"batch-bot-{count}")
+    with get_session_factory()() as session:
+        for index in range(count):
+            session.add(
+                LoginFailure(
+                    scope="username",
+                    key=f"stale-login-{index:04d}",
+                    window_start=cutoff - timedelta(seconds=1),
+                    count=5,
+                )
+            )
+            session.add(
+                ServiceToken(
+                    service_account_id=account_id,
+                    secret_id=secret_id,
+                    token_hash=secrets.token_hex(32),
+                    expires_at=now - timedelta(seconds=1),
+                    created_at=now - timedelta(hours=2),
+                )
+            )
+        session.add_all(
+            [
+                LoginFailure(
+                    scope="username",
+                    key="active-login",
+                    window_start=cutoff + timedelta(seconds=1),
+                    count=5,
+                ),
+                LoginFailure(
+                    scope="ip",
+                    key="boundary-login",
+                    window_start=cutoff,
+                    count=5,
+                ),
+                ServiceToken(
+                    service_account_id=account_id,
+                    secret_id=secret_id,
+                    token_hash=secrets.token_hex(32),
+                    expires_at=now + timedelta(hours=1),
+                    created_at=now,
+                ),
+                ServiceToken(
+                    service_account_id=account_id,
+                    secret_id=secret_id,
+                    token_hash=secrets.token_hex(32),
+                    expires_at=now,
+                    created_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+        session.commit()
+
+    assert purge_expired_sessions(now=now) == count * 2
+    with get_session_factory()() as session:
+        keys = set(session.scalars(select(LoginFailure.key)).all())
+        assert keys == {"active-login", "boundary-login"}
+        tokens = session.scalars(select(ServiceToken)).all()
+        assert len(tokens) == 2
+        assert all(token.expires_at >= now for token in tokens)
+    assert purge_expired_sessions(now=now) == 0
+
+
+def test_login_failure_delete_keeps_row_refreshed_between_scan_and_delete(
+    client,
+):
+    """The DELETE predicate re-checks window_start after a concurrent refresh."""
+    from sqlalchemy import event
+
+    from app.database import get_engine
+    from app.models.login_failure import LoginFailure
+    from app.services.login_limits import login_failure_window
+
+    now = utcnow()
+    cutoff = now - login_failure_window()
+    with get_session_factory()() as session:
+        session.add_all(
+            [
+                LoginFailure(
+                    scope="username",
+                    key="a-refreshed",
+                    window_start=cutoff - timedelta(seconds=1),
+                    count=5,
+                ),
+                LoginFailure(
+                    scope="username",
+                    key="b-control",
+                    window_start=cutoff - timedelta(seconds=1),
+                    count=5,
+                ),
+            ]
+        )
+        session.commit()
+
+    fired: list[str] = []
+
+    def refresh_before_delete(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        if fired or not statement.lstrip().upper().startswith(
+            "DELETE FROM LOGIN_FAILURES"
+        ):
+            return
+        fired.append(connection.dialect.name)
+        with get_session_factory()() as other:
+            other.execute(
+                update(LoginFailure)
+                .where(LoginFailure.key == "a-refreshed")
+                .values(window_start=now)
+            )
+            other.commit()
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", refresh_before_delete)
+    try:
+        assert purge_expired_sessions(now=now) == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", refresh_before_delete)
+
+    assert fired, "the race hook never saw the DELETE"
+    with get_session_factory()() as session:
+        keys = set(session.scalars(select(LoginFailure.key)).all())
+    assert keys == {"a-refreshed"}

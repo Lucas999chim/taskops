@@ -50,13 +50,13 @@ def test_cross_team_connection_id_rejected_even_with_override_secret(
     client, monkeypatch
 ) -> None:
     """Item 1: all 4 draft-test endpoints enforce team scope when connection_id is given."""
-    team_a = create_team(client, "P2R5 Team A")
-    team_b = create_team(client, "P2R5 Team B")
+    team_a = create_team(client, "Hardening Team A")
+    team_b = create_team(client, "Hardening Team B")
 
     ds = client.post(
         "/data-sources",
         json={
-            "name": "p2r5-ds-a",
+            "name": "hardening-ds-a",
             "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/app",
             "driver": "postgresql",
             "password": "stored-ds-password",
@@ -66,7 +66,7 @@ def test_cross_team_connection_id_rejected_even_with_override_secret(
     host = client.post(
         "/hosts",
         json={
-            "name": "p2r5-host-a",
+            "name": "hardening-host-a",
             "hostname": "127.0.0.1",
             "port": 22,
             "password": "stored-host-password",
@@ -76,7 +76,7 @@ def test_cross_team_connection_id_rejected_even_with_override_secret(
     http_conn = client.post(
         "/http-connections",
         json={
-            "name": "p2r5-http-a",
+            "name": "hardening-http-a",
             "base_url": "https://team-a.example",
             "password": "stored-http-password",
             "team_id": team_a,
@@ -85,7 +85,7 @@ def test_cross_team_connection_id_rejected_even_with_override_secret(
     smtp_conn = client.post(
         "/smtp-connections",
         json={
-            "name": "p2r5-smtp-a",
+            "name": "hardening-smtp-a",
             "host": "smtp.team-a.example",
             "port": 587,
             "security": "starttls",
@@ -229,7 +229,7 @@ def test_probe_host_draft_and_saved_redact_private_key_lines(client, monkeypatch
     created = client.post(
         "/hosts",
         json={
-            "name": "p2r5-redact-host",
+            "name": "hardening-redact-host",
             "hostname": "127.0.0.1",
             "port": 22,
             "username": "ops",
@@ -315,7 +315,7 @@ def test_env_var_key_validation_in_string_env_and_version_publish(client) -> Non
         with pytest.raises(ValueError, match="A-Za-z_"):
             string_env({bad_key: "val"})
 
-    dag_id = _create_dag(client, "p2r5-env-validation")
+    dag_id = _create_dag(client, "hardening-env-validation")
     resp = client.post(
         f"/dags/{dag_id}/versions",
         json={
@@ -356,7 +356,7 @@ def test_env_var_key_validation_in_string_env_and_version_publish(client) -> Non
 
 def test_publish_rejects_sql_execute_multi_statement_with_autocommit(client) -> None:
     """Item 6: POST /dags/{id}/versions rejects allow_multi_statement + autocommit."""
-    dag_id = _create_dag(client, "p2r5-sql-exec-mutex")
+    dag_id = _create_dag(client, "hardening-sql-exec-mutex")
     bad = client.post(
         f"/dags/{dag_id}/versions",
         json={
@@ -431,7 +431,7 @@ def test_oracle_thick_init_does_not_rewrite_dpy_3010(
 
 def test_mint_secret_returns_explicit_secret_id(client) -> None:
     """Item 9: mint_secret returns (payload, secret_id) explicitly."""
-    dag_id = _create_dag(client, "p2r5-mint-secret")
+    dag_id = _create_dag(client, "hardening-mint-secret")
     assert (
         client.post(
             f"/dags/{dag_id}/versions",
@@ -452,7 +452,7 @@ def test_mint_secret_returns_explicit_secret_id(client) -> None:
         ).status_code
         == 201
     )
-    sa = client.post("/service-accounts", json={"name": "p2r5-sa", "dag_ids": [dag_id]})
+    sa = client.post("/service-accounts", json={"name": "hardening-sa", "dag_ids": [dag_id]})
     assert sa.status_code == 201, sa.text
     account_id = sa.json()["id"]
 
@@ -487,7 +487,7 @@ def test_cancel_run_computes_can_tech_before_transition(client, monkeypatch) -> 
     """Item 12: cancel_run evaluates can_view_technical_logs before _transition."""
     from app.api import run_routes
 
-    dag_id = _create_dag(client, "p2r5-cancel-order")
+    dag_id = _create_dag(client, "hardening-cancel-order")
     ver = client.post(
         f"/dags/{dag_id}/versions",
         json={
@@ -532,8 +532,8 @@ def test_cancel_run_computes_can_tech_before_transition(client, monkeypatch) -> 
 
 def test_dashboard_summary_hides_failure_cause_from_runner(client) -> None:
     """Item 13: Runner (no task.edit) sees failure_cause=None; Editor/Admin sees it."""
-    folder_id = create_folder(client, "P2R5 Dashboard Folder")
-    dag_id = _create_dag(client, "p2r5-dash-privacy", folder_id=folder_id)
+    folder_id = create_folder(client, "Dashboard Folder")
+    dag_id = _create_dag(client, "hardening-dash-privacy", folder_id=folder_id)
     ver = client.post(
         f"/dags/{dag_id}/versions",
         json={
@@ -586,13 +586,13 @@ def test_dashboard_summary_hides_failure_cause_from_runner(client) -> None:
         session.commit()
         run_id = run.id
 
-    create_local_user(client, "p2r5-runner", "secret")
-    grant_folder_acl(client, folder_id, "p2r5-runner", "Runner")
-    runner_headers = login(client, "p2r5-runner", "secret")
+    create_local_user(client, "hardening-runner", "secret")
+    grant_folder_acl(client, folder_id, "hardening-runner", "Runner")
+    runner_headers = login(client, "hardening-runner", "secret")
 
-    create_local_user(client, "p2r5-editor", "secret")
-    grant_task_acl(client, dag_id, "p2r5-editor", "Editor")
-    editor_headers = login(client, "p2r5-editor", "secret")
+    create_local_user(client, "hardening-editor", "secret")
+    grant_task_acl(client, dag_id, "hardening-editor", "Editor")
+    editor_headers = login(client, "hardening-editor", "secret")
 
     runner_dash = client.get("/dashboard/summary", headers=runner_headers)
     assert runner_dash.status_code == 200, runner_dash.text

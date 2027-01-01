@@ -28,6 +28,7 @@ from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
 from app.models.smtp_connection import SmtpConnection
+from app.schemas import INT4_MAX
 from app.services.access import visible_connection_team_ids
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.connection_kinds import canonical_kind
@@ -954,7 +955,12 @@ def prepare_import(
         raise TaskTransferError(422, "task.description must be a string or null")
 
     raw_concurrency = task.get("concurrency", 1)
-    if isinstance(raw_concurrency, bool) or not isinstance(raw_concurrency, int) or raw_concurrency < 1:
+    if (
+        isinstance(raw_concurrency, bool)
+        or not isinstance(raw_concurrency, int)
+        or raw_concurrency < 1
+        or raw_concurrency > INT4_MAX
+    ):
         raise TaskTransferError(422, "task.concurrency must be an integer of at least 1")
     raw_pass_output = task.get("pass_output_to_downstream", False)
     if not isinstance(raw_pass_output, bool):
