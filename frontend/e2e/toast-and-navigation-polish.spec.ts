@@ -116,9 +116,20 @@ test("toast placement, maintenance toggle, disabled Run tooltip, admin/dashboard
     const folderRow = page.locator("tr", { hasText: `E2E toast folder ${stamp}` });
     await expect(folderRow).toBeVisible({ timeout: 15_000 });
     await folderRow.getByRole("button", { name: `Actions for E2E toast folder ${stamp}` }).click();
+    const aclLoaded = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === `/api/folders/${folderId}/acls` &&
+        response.ok(),
+    );
     await page.getByRole("menuitem", { name: "Access", exact: true }).click();
     const aclDialog = page.getByRole("dialog");
     await expect(aclDialog).toBeVisible();
+    // The dialog loads ACL entries on open. Wait for that response and the
+    // settled empty state so the recentered dialog does not shift between the
+    // two bounding-box reads below.
+    await aclLoaded;
+    await expect(aclDialog.getByText("No folder entries. Default deny.")).toBeVisible();
     const addEntryBtn = aclDialog.getByRole("button", { name: "Add entry" });
     const userSelect = aclDialog.getByRole("combobox", { name: "ACL username" });
     const btnBox = await addEntryBtn.boundingBox();
