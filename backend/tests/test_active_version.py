@@ -491,7 +491,6 @@ def test_activate_requires_task_publish_permission(client):
                     "subject_type": "user",
                     "subject_id": "edit-only-publisher",
                     "role_id": edit_role.json()["id"],
-                    "effect": "allow",
                 }
             ]
         },

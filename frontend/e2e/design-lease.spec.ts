@@ -351,7 +351,6 @@ test("watch mode shows a read-only warning, blocks edits and claims once the hol
           subject_type: "user",
           subject_id: holderName,
           role_id: editorRole!.id,
-          effect: "allow",
         },
       ],
     },

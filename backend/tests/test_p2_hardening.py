@@ -91,7 +91,6 @@ def test_roles_are_hidden_from_plain_viewers_but_visible_to_access_managers(clie
                     "subject_type": "user",
                     "subject_id": "plain-viewer",
                     "role_id": custom.json()["id"],
-                    "effect": "allow",
                 }
             ]
         },
@@ -567,7 +566,6 @@ def test_auth_me_chunks_sixty_six_thousand_real_dags(client):
                     "subject_type": "user",
                     "subject_id": "wide-real-viewer",
                     "role_id": role_id(client, "Viewer"),
-                    "effect": "allow",
                 }
             ]
         },

@@ -455,7 +455,6 @@ test("restricted viewer only sees its granted task and no admin widgets", async 
           subject_type: "user",
           subject_id: viewer,
           role_id: viewerRole!.id,
-          effect: "allow",
         },
       ],
     },

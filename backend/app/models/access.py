@@ -103,9 +103,7 @@ class FolderAcl(Base):
             "folder_id",
             "subject_type",
             "subject_id",
-            "role_id",
-            "effect",
-            name="uq_folder_acls_subject_role_effect",
+            name="uq_folder_acls_folder_subject",
         ),
     )
 
@@ -124,8 +122,6 @@ class FolderAcl(Base):
         nullable=False,
         index=True,
     )
-    # "allow" or "deny"; deny wins inside the same layer.
-    effect: Mapped[str] = mapped_column(String(8), nullable=False, default="allow")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
@@ -136,9 +132,7 @@ class TaskAcl(Base):
             "dag_id",
             "subject_type",
             "subject_id",
-            "role_id",
-            "effect",
-            name="uq_task_acls_subject_role_effect",
+            name="uq_task_acls_dag_subject",
         ),
     )
 
@@ -155,7 +149,6 @@ class TaskAcl(Base):
         nullable=False,
         index=True,
     )
-    effect: Mapped[str] = mapped_column(String(8), nullable=False, default="allow")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 

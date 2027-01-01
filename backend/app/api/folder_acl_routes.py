@@ -40,22 +40,32 @@ from app.services.system_settings import show_builtin_examples
 router = APIRouter()
 
 
+INT4_MAX = 2_147_483_647
+
+
 def _acl_payload(session: Session, model, key_column, key_value: int) -> list[dict]:
     cache = {role.id: role for role in session.scalars(select(RbacRole)).all()}
+    teams = {team.id: team.name for team in session.scalars(select(Team)).all()}
     rows = session.scalars(
         select(model).where(key_column == key_value).order_by(model.id.asc())
     ).all()
     entries: list[dict] = []
     for row in rows:
         role = cache.get(row.role_id)
+        subject_label = row.subject_id
+        if row.subject_type == "team":
+            try:
+                subject_label = teams.get(int(row.subject_id), row.subject_id)
+            except (TypeError, ValueError):
+                subject_label = row.subject_id
         entries.append(
             {
                 "id": row.id,
                 "subject_type": row.subject_type,
                 "subject_id": row.subject_id,
+                "subject_label": subject_label,
                 "role_id": row.role_id,
                 "role_name": role.name if role is not None else "",
-                "effect": row.effect,
             }
         )
     return entries
@@ -66,39 +76,43 @@ def _replace_acls(session: Session, model, key_column, key_value: int, body: Acl
 
     ensure_system_roles(session)
     roles = {role.id: role for role in session.scalars(select(RbacRole)).all()}
-    team_ids = {
-        int(entry.subject_id.strip())
-        for entry in body.entries
-        if entry.subject_type == "team" and entry.subject_id.strip().isdigit()
-    }
-    known_teams = (
-        set(session.scalars(select(Team.id).where(Team.id.in_(team_ids))).all())
-        if team_ids
-        else set()
-    )
-    seen: set[tuple[str, str, int]] = set()
+    normalized: list[tuple[str, str, int]] = []
+    team_ids: set[int] = set()
+    seen: set[tuple[str, str]] = set()
     for entry in body.entries:
         subject = entry.subject_id.strip()
         if entry.subject_type == "team":
-            if not subject.isdigit() or int(subject) not in known_teams:
-                raise HTTPException(status_code=422, detail="unknown team")
+            if (
+                not subject
+                or not subject.isascii()
+                or not subject.isdigit()
+                or not (1 <= int(subject) <= INT4_MAX)
+            ):
+                raise HTTPException(status_code=422, detail="invalid team id")
+            team_ids.add(int(subject))
         elif not subject:
             raise HTTPException(status_code=422, detail="username is required")
         if entry.role_id not in roles:
             raise HTTPException(status_code=422, detail="unknown role")
-        key = (entry.subject_type, subject, entry.role_id, entry.effect)
+        key = (entry.subject_type, subject)
         if key in seen:
-            raise HTTPException(status_code=422, detail="duplicate ACL entry")
+            raise HTTPException(status_code=422, detail="duplicate subject entry")
         seen.add(key)
+        normalized.append((entry.subject_type, subject, entry.role_id))
+    if team_ids:
+        known_teams = set(
+            session.scalars(select(Team.id).where(Team.id.in_(team_ids))).all()
+        )
+        if any(team_id not in known_teams for team_id in team_ids):
+            raise HTTPException(status_code=422, detail="unknown team")
     session.execute(delete(model).where(key_column == key_value))
-    for entry in body.entries:
+    for subject_type, subject, role_id in normalized:
         session.add(
             model(
                 **{key_column.key: key_value},
-                subject_type=entry.subject_type,
-                subject_id=entry.subject_id.strip(),
-                role_id=entry.role_id,
-                effect=entry.effect,
+                subject_type=subject_type,
+                subject_id=subject,
+                role_id=role_id,
             )
         )
     session.flush()

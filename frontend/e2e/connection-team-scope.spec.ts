@@ -92,7 +92,6 @@ async function grantFolderEditor(
         subject_type: "user",
         subject_id: username,
         role_id: roleId,
-        effect: "allow",
       })),
     },
   });

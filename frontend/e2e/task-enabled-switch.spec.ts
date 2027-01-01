@@ -118,13 +118,11 @@ test("task master switch hides a disabled task from Runners while Editors keep i
             subject_type: "user",
             subject_id: runner,
             role_id: runnerRole,
-            effect: "allow",
           },
           {
             subject_type: "user",
             subject_id: editor,
             role_id: editorRole,
-            effect: "allow",
           },
         ],
       },

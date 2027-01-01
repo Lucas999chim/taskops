@@ -287,24 +287,22 @@ def test_role_usage_endpoint_returns_readable_task_folder_and_client_details(cli
     standalone = publish_task(client, "Standalone Task")
     role = _create_role(client, "Usage Inspector", ["task.view", "task.trigger"])
 
-    grant_task_acl(client, nightly, "alice", "Usage Inspector", effect="allow")
+    grant_task_acl(client, nightly, "alice", "Usage Inspector")
     grant_task_acl(
         client,
         nightly,
         str(team_id),
         "Usage Inspector",
         subject_type="team",
-        effect="deny",
     )
-    grant_task_acl(client, standalone, "bob", "Usage Inspector", effect="allow")
-    grant_folder_acl(client, folder_id, "carol", "Usage Inspector", effect="allow")
+    grant_task_acl(client, standalone, "bob", "Usage Inspector")
+    grant_folder_acl(client, folder_id, "carol", "Usage Inspector")
     grant_folder_acl(
         client,
         folder_id,
         str(team_id),
         "Usage Inspector",
         subject_type="team",
-        effect="deny",
     )
     billing = _create_account(client, "billing-sync", [], role_id_value=role["id"])
     etl = _create_account(client, "etl-bot", [], role_id_value=role["id"])
@@ -331,17 +329,14 @@ def test_role_usage_endpoint_returns_readable_task_folder_and_client_details(cli
         "subject_type": "user",
         "subject_id": "alice",
         "subject_label": "alice",
-        "effect": "allow",
     }
     team_task = next(row for row in tasks if row["subject_type"] == "team")
     assert team_task["dag_id"] == nightly
     assert team_task["subject_id"] == str(team_id)
     assert team_task["subject_label"] == "Data Platform"
-    assert team_task["effect"] == "deny"
     standalone_row = next(row for row in tasks if row["dag_id"] == standalone)
     assert standalone_row["folder_name"] is None
     assert standalone_row["subject_label"] == "bob"
-    assert standalone_row["effect"] == "allow"
 
     folders = body["folders"]
     assert len(folders) == 2
@@ -352,12 +347,10 @@ def test_role_usage_endpoint_returns_readable_task_folder_and_client_details(cli
         "subject_type": "user",
         "subject_id": "carol",
         "subject_label": "carol",
-        "effect": "allow",
     }
     team_folder = next(row for row in folders if row["subject_type"] == "team")
     assert team_folder["subject_id"] == str(team_id)
     assert team_folder["subject_label"] == "Data Platform"
-    assert team_folder["effect"] == "deny"
 
     assert body["service_accounts"] == [
         {

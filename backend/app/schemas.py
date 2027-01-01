@@ -746,7 +746,6 @@ class AclEntry(BaseModel):
     subject_type: Literal["user", "team"]
     subject_id: str = Field(min_length=1, max_length=255)
     role_id: int = Field(ge=1, le=2_147_483_647)
-    effect: Literal["allow", "deny"] = "allow"
 
 
 class AclWrite(BaseModel):

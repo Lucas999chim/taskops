@@ -1,6 +1,6 @@
 """The five anti-bug rules for the strict allow-list RBAC model.
 
-Rule 1  global admin > task ACL > folder ACL > default deny; deny wins.
+Rule 1  global admin > task ACL > folder ACL > default deny; one allow role per subject.
 Rule 2  a team admin manages members only; ACL, roles, folders, and teams stay
         with a global admin.
 Rule 3  every task-scoped read goes through one visibility check (no IDOR).
@@ -26,7 +26,7 @@ from tests.rbac_helpers import (
 )
 
 
-def test_task_acl_beats_folder_acl_and_deny_beats_allow(client):
+def test_task_acl_replaces_folder_acl(client):
     folder_id = create_folder(client, "Data")
     task = publish_task(client, "folder-task", folder_id=folder_id)
     create_local_user(client, "alice")
@@ -39,10 +39,10 @@ def test_task_acl_beats_folder_acl_and_deny_beats_allow(client):
     assert payload["permissions"] == ["task.download_artifacts", "task.view"]
     assert client.post(f"/dags/{task}/trigger", headers=headers, json={}).status_code == 403
 
-    # An explicit deny on the same layer removes a permission from the union.
-    grant_task_acl(client, task, "alice", "Viewer", effect="deny")
-    denied = client.get(f"/dags/{task}", headers=headers)
-    assert denied.status_code == 403
+    # Replacing the task entry with Runner grants trigger at the task layer.
+    grant_task_acl(client, task, "alice", "Runner")
+    allowed = client.post(f"/dags/{task}/trigger", headers=headers, json={})
+    assert allowed.status_code == 201
 
 
 def test_person_and_team_allow_entries_are_a_union(client):
@@ -127,9 +127,9 @@ def test_team_admin_manages_members_but_not_access(client):
     ).status_code == 403
 
 
-def test_global_admin_is_not_blocked_by_a_deny(client):
+def test_global_admin_keeps_full_access_with_acl_entries(client):
     task = publish_task(client, "admin-visible")
-    grant_task_acl(client, task, "local-admin", "Viewer", effect="deny")
+    grant_task_acl(client, task, "local-admin", "Viewer")
     # Rule 1: the global admin branch is evaluated first.
     assert client.get(f"/dags/{task}").status_code == 200
     assert "task.manage_access" in client.get(f"/dags/{task}").json()["permissions"]
@@ -181,7 +181,6 @@ def test_permission_changes_apply_on_the_next_request(client):
                     "subject_type": "user",
                     "subject_id": "dave",
                     "role_id": role_id(client, "Runner"),
-                    "effect": "allow",
                 }
             ]
         },
@@ -204,7 +203,6 @@ def test_permission_changes_apply_on_the_next_request(client):
                     "subject_type": "user",
                     "subject_id": "dave",
                     "role_id": role.json()["id"],
-                    "effect": "allow",
                 }
             ]
         },
@@ -301,7 +299,6 @@ def test_create_task_requires_task_edit_on_the_target_folder(client):
                     "subject_type": "user",
                     "subject_id": "creator",
                     "role_id": custom.json()["id"],
-                    "effect": "allow",
                 }
             ]
         },
@@ -322,8 +319,6 @@ def test_batch_task_permissions_preserve_acl_precedence(client):
     inherited = publish_task(client, "batch-inherited", folder_id=shared)
     overridden = publish_task(client, "batch-overridden", folder_id=shared)
     grant_task_acl(client, overridden, "erin", "Viewer")
-    denied = publish_task(client, "batch-denied", folder_id=shared)
-    grant_task_acl(client, denied, "erin", "Viewer", effect="deny")
     hidden = publish_task(client, "batch-hidden", folder_id=private)
 
     headers = login(client, "erin")
@@ -337,7 +332,6 @@ def test_batch_task_permissions_preserve_acl_precedence(client):
         "task.view",
     ]
     assert rows[overridden]["permissions"] == ["task.download_artifacts", "task.view"]
-    assert denied not in rows
     assert hidden not in rows
 
 
@@ -431,7 +425,6 @@ def test_acl_subject_validation(client, subject):
                     "subject_type": subject,
                     "subject_id": "9999" if subject == "team" else "",
                     "role_id": role_id(client, "Viewer"),
-                    "effect": "allow",
                 }
             ]
         },
@@ -599,3 +592,83 @@ def test_can_select_version_follows_task_select_version_permission(client):
     assert (
         client.get(f"/dags/{task}", headers=headers).json()["can_select_version"] is True
     )
+
+
+@pytest.mark.parametrize("target", ["folder", "task"])
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [
+            {"subject_type": "user", "subject_id": "alice", "role_id": 1},
+            {"subject_type": "user", "subject_id": " alice ", "role_id": 1},
+        ],
+        [
+            {"subject_type": "team", "subject_id": "42", "role_id": 1},
+            {"subject_type": "team", "subject_id": "42", "role_id": 1},
+        ],
+        [{"subject_type": "team", "subject_id": "0", "role_id": 1}],
+        [{"subject_type": "team", "subject_id": "-1", "role_id": 1}],
+        [{"subject_type": "team", "subject_id": "2147483648", "role_id": 1}],
+        [{"subject_type": "team", "subject_id": "9999999999999999999", "role_id": 1}],
+        [{"subject_type": "team", "subject_id": "not-a-team", "role_id": 1}],
+    ],
+)
+def test_acl_write_rejects_duplicate_subjects_and_bad_team_ids(client, target, entries):
+    viewer = role_id(client, "Viewer")
+    payload = {
+        "entries": [{**entry, "role_id": viewer} for entry in entries],
+    }
+    if target == "folder":
+        target_id = create_folder(client, "Validation folder")
+        path = f"/folders/{target_id}/acls"
+    else:
+        target_id = publish_task(client, "validation-task")
+        path = f"/dags/{target_id}/acls"
+    response = client.put(path, json=payload)
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("target", ["folder", "task"])
+def test_acl_write_rejects_removed_effect_field(client, target):
+    viewer = role_id(client, "Viewer")
+    if target == "folder":
+        target_id = create_folder(client, "Effect folder")
+        path = f"/folders/{target_id}/acls"
+    else:
+        target_id = publish_task(client, "effect-task")
+        path = f"/dags/{target_id}/acls"
+    denied = client.put(
+        path,
+        json={
+            "entries": [
+                {
+                    "subject_type": "user",
+                    "subject_id": "alice",
+                    "role_id": viewer,
+                    "effect": "deny",
+                }
+            ]
+        },
+    )
+    assert denied.status_code == 422
+    assert client.get(path).json()["entries"] == []
+
+
+def test_acl_payload_returns_team_name_label(client):
+    team_id = create_team(client, "Label Team")
+    folder_id = create_folder(client, "Label folder")
+    task = publish_task(client, "label-task", folder_id=folder_id)
+    grant_folder_acl(client, folder_id, str(team_id), "Viewer", subject_type="team")
+    grant_task_acl(client, task, str(team_id), "Viewer", subject_type="team")
+    for path in (f"/folders/{folder_id}/acls", f"/dags/{task}/acls"):
+        entries = client.get(path).json()["entries"]
+        assert entries == [
+            {
+                "id": entries[0]["id"],
+                "subject_type": "team",
+                "subject_id": str(team_id),
+                "subject_label": "Label Team",
+                "role_id": entries[0]["role_id"],
+                "role_name": "Viewer",
+            }
+        ]

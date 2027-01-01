@@ -163,7 +163,6 @@ async function grantViewer(page: Page, dagId: number, username: string) {
           subject_type: "user",
           subject_id: username,
           role_id: await roleId(page, "Viewer"),
-          effect: "allow",
         },
       ],
     },
@@ -476,14 +475,12 @@ test("a viewer without task.view_dag cannot open version diff, while task.view_d
         subject_type: entry.subject_type,
         subject_id: entry.subject_id,
         role_id: entry.role_id,
-        effect: entry.effect,
       }),
     );
     entries.push({
       subject_type: "user",
       subject_id: viewer,
       role_id: dagRole.id,
-      effect: "allow",
     });
     const savedAcl = await page.request.put(`/api/dags/${task.dagId}/acls`, {
       data: { entries },

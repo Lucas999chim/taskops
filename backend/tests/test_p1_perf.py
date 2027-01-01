@@ -72,17 +72,14 @@ def test_folder_list_query_count_does_not_grow_with_folders(client):
     assert len(large) == len(small), (len(small), len(large), large)
 
 
-def test_folder_list_keeps_deny_and_visibility_rules(client):
+def test_folder_list_keeps_visibility_rules(client):
     """The batched lookup must resolve the same ACL result as before."""
     visible = create_folder(client, "Visible")
     hidden = create_folder(client, "Hidden")
-    denied = create_folder(client, "Denied")
     task_in_visible = publish_task(client, "inside-visible", folder_id=visible)
     publish_task(client, "inside-hidden", folder_id=hidden)
     create_local_user(client, "folder-user")
     grant_folder_acl(client, visible, "folder-user", "Editor")
-    grant_folder_acl(client, denied, "folder-user", "Editor")
-    grant_folder_acl(client, denied, "folder-user", "Editor", effect="deny")
     # A task ACL without task.view does not make its folder visible.
     grant_task_acl(client, task_in_visible, "folder-user", "Viewer")
 
@@ -138,7 +135,6 @@ def test_acl_replace_batches_team_validation(client):
             "subject_type": "team",
             "subject_id": str(first_team),
             "role_id": viewer,
-            "effect": "allow",
         }
     ]
     with statements() as small:
@@ -151,7 +147,6 @@ def test_acl_replace_batches_team_validation(client):
             "subject_type": "team",
             "subject_id": str(team),
             "role_id": viewer,
-            "effect": "allow",
         }
         for team in more
     ]

@@ -258,19 +258,20 @@ def test_whitelist_does_not_enable_directory_login_without_ldap_url(client):
     assert denied.json()["detail"] == "invalid credentials"
 
 
-def test_task_acl_grants_and_deny_wins(client):
+def test_task_acl_grants_one_role_per_subject(client):
     task = publish_task(client, "acl-task")
     create_local_user(client, "reader")
-    payload = client.post(
-        "/roles", json={"name": "TriggerOnly", "permissions": ["task.trigger"]}
-    )
-    assert payload.status_code == 201, payload.text
     grant_task_acl(client, task, "reader", "Editor")
-    grant_task_acl(client, task, "reader", "TriggerOnly", effect="deny")
 
     headers = login(client, "reader")
-    # Editor allows view+trigger, and the TriggerOnly deny removes trigger.
-    # Deny wins inside the same layer; the rest of Editor survives.
+    payload = client.get(f"/dags/{task}", headers=headers)
+    assert payload.status_code == 200, payload.text
+    assert "task.view" in payload.json()["permissions"]
+    assert "task.trigger" in payload.json()["permissions"]
+    assert client.post(f"/dags/{task}/trigger", headers=headers, json={}).status_code == 201
+
+    # Granting the same subject again replaces its role instead of adding one.
+    grant_task_acl(client, task, "reader", "Viewer")
     payload = client.get(f"/dags/{task}", headers=headers)
     assert payload.status_code == 200, payload.text
     assert "task.view" in payload.json()["permissions"]

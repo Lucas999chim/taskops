@@ -81,7 +81,6 @@ const BILLING_USAGE = {
       subject_type: "user",
       subject_id: "alice",
       subject_label: "alice",
-      effect: "allow",
     },
     {
       dag_id: 5,
@@ -90,7 +89,6 @@ const BILLING_USAGE = {
       subject_type: "team",
       subject_id: "3",
       subject_label: "Data Platform",
-      effect: "deny",
     },
   ],
   folders: [
@@ -100,7 +98,6 @@ const BILLING_USAGE = {
       subject_type: "team",
       subject_id: "3",
       subject_label: "Data Platform",
-      effect: "allow",
     },
   ],
   service_accounts: [
@@ -195,8 +192,8 @@ describe("Admin role usage and API client role binding", () => {
     expect(tasks!.textContent).toContain("Folder: Finance");
     expect(tasks!.textContent).toContain("User: alice");
     expect(tasks!.textContent).toContain("Team: Data Platform");
-    expect(tasks!.textContent).toContain("Allow");
-    expect(tasks!.textContent).toContain("Deny");
+    expect(tasks!.textContent).not.toContain("Allow");
+    expect(tasks!.textContent).not.toContain("Deny");
     expect(folders!.textContent).toContain("Finance");
     expect(folders!.textContent).toContain("Team: Data Platform");
     expect(clients!.textContent).toContain("billing-sync");

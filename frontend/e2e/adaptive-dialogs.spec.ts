@@ -198,7 +198,6 @@ test("TaskAccessDialog scrolls a long ACL list and keeps its footer actions visi
         subject_type: "user",
         subject_id: subject,
         role_id: viewerRole!.id,
-        effect: "allow",
       })),
     },
   });
@@ -232,13 +231,17 @@ test("TaskAccessDialog scrolls a long ACL list and keeps its footer actions visi
 
     const body = dialog.locator('[data-slot="dialog-body"]');
     await expect(body).toBeVisible();
-    const scroll = await body.evaluate((element) => ({
+    const list = dialog.getByTestId("access-entry-list");
+    await expect(list).toBeVisible();
+    const listBox = await list.boundingBox();
+    expect(listBox?.height ?? 0).toBeLessThanOrEqual(296);
+    const scroll = await list.evaluate((element) => ({
       scrollHeight: element.scrollHeight,
       clientHeight: element.clientHeight,
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,
     }));
-    expect(scroll.scrollHeight, `ACL body should scroll at ${viewport.width}px`).toBeGreaterThan(
+    expect(scroll.scrollHeight, `ACL list should scroll at ${viewport.width}px`).toBeGreaterThan(
       scroll.clientHeight,
     );
     expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth + 1);
@@ -256,7 +259,7 @@ test("TaskAccessDialog scrolls a long ACL list and keeps its footer actions visi
       label: `Save access at ${viewport.width}x${viewport.height}`,
     });
 
-    await body.evaluate((element) => {
+    await list.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
     const cancelAfter = await cancel.boundingBox();
