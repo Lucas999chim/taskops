@@ -550,3 +550,102 @@ def test_failure_alert_int4_http_bounds(client) -> None:
         assert put.status_code == 422, (body, put.status_code, put.text)
         test = client.post(f"/dags/{dag_id}/failure-alerts/test", json=body)
         assert test.status_code == 422, (body, test.status_code, test.text)
+
+
+def test_dag_id_query_filters_reject_int4_overflow_with_422(client) -> None:
+    cases = [
+        f"/runs?dag_id={OVER_INT4}",
+        f"/runs?task={HUGE_INT}",
+        f"/node-runs?dag_id={OVER_INT4}",
+        f"/node-runs?task={HUGE_INT}",
+        f"/runs?dag_id=1,{OVER_INT4}",
+        f"/node-runs?dag_id=1,{OVER_INT4}",
+        "/runs?dag_id=0",
+        "/runs?dag_id=-1",
+        "/node-runs?dag_id=0",
+        "/node-runs?dag_id=-1",
+    ]
+    for url in cases:
+        response = client.get(url)
+        assert response.status_code == 422, (url, response.status_code, response.text)
+
+
+def test_dag_id_query_filters_accept_int4_max(client) -> None:
+    for url in (f"/runs?dag_id={INT4_MAX}", f"/node-runs?dag_id={INT4_MAX}"):
+        response = client.get(url)
+        assert response.status_code == 200, (url, response.status_code, response.text)
+        assert response.json()["items"] == []
+
+
+def test_import_task_concurrency_http_int4_bounds(client) -> None:
+    created = client.post("/dags", json={"name": "import-int4-source", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    source_id = created.json()["id"]
+    published = client.post(
+        f"/dags/{source_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "write",
+                        "display_name": "Write",
+                        "operator": "bash",
+                        "config": {"command": "echo ok"},
+                    }
+                ],
+                "edges": [],
+            }
+        },
+    )
+    assert published.status_code == 201, published.text
+    exported = client.get(f"/dags/{source_id}/export")
+    assert exported.status_code == 200, exported.text
+    document = exported.json()
+
+    for index, candidate in enumerate((OVER_INT4, HUGE_INT, 0, -1)):
+        bad_document = {
+            **document,
+            "task": {**document["task"], "concurrency": candidate},
+        }
+        for dry_run in (True, False):
+            response = client.post(
+                "/dags/import",
+                json={
+                    "document": bad_document,
+                    "name": f"bad-import-concurrency-{index}-{dry_run}",
+                    "dry_run": dry_run,
+                },
+            )
+            assert response.status_code == 422, (
+                candidate,
+                dry_run,
+                response.status_code,
+                response.text,
+            )
+
+    valid_document = {
+        **document,
+        "task": {**document["task"], "concurrency": 2},
+    }
+    preview = client.post(
+        "/dags/import",
+        json={
+            "document": valid_document,
+            "name": "good-import-concurrency-preview",
+            "dry_run": True,
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    commit = client.post(
+        "/dags/import",
+        json={
+            "document": valid_document,
+            "name": "good-import-concurrency-commit",
+            "dry_run": False,
+        },
+    )
+    assert commit.status_code == 201, commit.text
+    assert commit.json()["id"]
+    saved = client.get(f"/dags/{commit.json()['id']}")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["concurrency"] == 2

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
+from app.schemas import INT4_MAX
+
 
 def split_multi(values: list[str] | None) -> list[str]:
     """Split repeated and comma-separated values into one clean list."""
@@ -36,7 +38,7 @@ def parse_int_list(values: list[str], *, name: str) -> list[int]:
             number = int(item)
         except (TypeError, ValueError):
             raise HTTPException(status_code=422, detail=f"{name} must be an integer") from None
-        if number < 1:
+        if number < 1 or number > INT4_MAX:
             raise HTTPException(status_code=422, detail=f"{name} must be an integer")
         if number not in seen:
             seen.add(number)
