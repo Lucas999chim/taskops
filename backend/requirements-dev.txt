@@ -2,7 +2,7 @@
 # requirements.txt; the runtime image installs requirements-runtime.txt only.
 pytest>=8
 pytest-timeout>=2.3,<3
-pytest-xdist>=3.8,<4
+pytest-xdist>=3.9.0,<4
 PyYAML>=6
 # Starlette's TestClient prefers httpx2 and deprecates the legacy httpx
 # fallback; install it for the test suite only, not the runtime image.
