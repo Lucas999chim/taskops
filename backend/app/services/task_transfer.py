@@ -989,20 +989,31 @@ def _environment_notes(
             ):
                 draft_run_as_users.append(raw_node_user.strip())
 
-    configured_run_as = get_settings().operator_run_as_user.strip()
-    run_as_user = configured_run_as or (
-        ", ".join(draft_run_as_users) if draft_run_as_users else None
+    failure_alerts = {
+        "alert_on_failure": bool(alerts.alert_on_failure),
+        "email_to_count": len(alerts.config["email_to"]),
+        "email_cc_count": len(alerts.config["email_cc"]),
+        "email_bcc_count": len(alerts.config["email_bcc"]),
+        "has_webhook_path": bool(str(alerts.config.get("webhook_path", "")).strip()),
+    }
+    has_other_env_notes = bool(file_paths) or (
+        failure_alerts["alert_on_failure"]
+        or failure_alerts["email_to_count"] > 0
+        or failure_alerts["email_cc_count"] > 0
+        or failure_alerts["email_bcc_count"] > 0
+        or failure_alerts["has_webhook_path"]
     )
+    configured_run_as = get_settings().operator_run_as_user.strip()
+    if draft_run_as_users:
+        run_as_user = ", ".join(draft_run_as_users)
+    elif has_other_env_notes and configured_run_as:
+        run_as_user = configured_run_as
+    else:
+        run_as_user = None
     return {
         "file_paths": file_paths,
         "run_as_user": run_as_user,
-        "failure_alerts": {
-            "alert_on_failure": bool(alerts.alert_on_failure),
-            "email_to_count": len(alerts.config["email_to"]),
-            "email_cc_count": len(alerts.config["email_cc"]),
-            "email_bcc_count": len(alerts.config["email_bcc"]),
-            "has_webhook_path": bool(str(alerts.config.get("webhook_path", "")).strip()),
-        },
+        "failure_alerts": failure_alerts,
     }
 
 

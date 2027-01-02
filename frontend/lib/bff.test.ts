@@ -272,11 +272,15 @@ describe("upstream timeout and error handling", () => {
     expect(upstreamTimeoutMs()).toBe(DEFAULT_UPSTREAM_TIMEOUT_MS);
     expect(upstreamTimeoutMs(15_000)).toBe(15_000);
 
-    for (const invalid of ["", "   ", "0", "-100", "abc", "Infinity", "NaN"]) {
+    for (const invalid of ["", "   ", "0", "0.4", "0.49", "0.99", "-100", "abc", "Infinity", "NaN"]) {
       process.env.BFF_UPSTREAM_TIMEOUT_MS = invalid;
       expect(upstreamTimeoutMs()).toBe(DEFAULT_UPSTREAM_TIMEOUT_MS);
       expect(upstreamTimeoutMs(15_000)).toBe(15_000);
     }
+
+    process.env.BFF_UPSTREAM_TIMEOUT_MS = "1";
+    expect(upstreamTimeoutMs()).toBe(1);
+    expect(upstreamTimeoutMs(15_000)).toBe(1);
 
     process.env.BFF_UPSTREAM_TIMEOUT_MS = "1234.6";
     expect(upstreamTimeoutMs()).toBe(1235);

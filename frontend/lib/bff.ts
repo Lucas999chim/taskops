@@ -17,7 +17,7 @@ export function upstreamTimeoutMs(fallback = DEFAULT_UPSTREAM_TIMEOUT_MS): numbe
   const raw = process.env.BFF_UPSTREAM_TIMEOUT_MS?.trim();
   if (!raw) return fallback;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : fallback;
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.round(parsed) : fallback;
 }
 
 export class UpstreamTimeoutError extends Error {
@@ -45,7 +45,7 @@ export async function upstreamFetch(
   const timeoutMs =
     options.timeoutMs !== undefined &&
     Number.isFinite(options.timeoutMs) &&
-    options.timeoutMs > 0
+    options.timeoutMs >= 1
       ? Math.round(options.timeoutMs)
       : upstreamTimeoutMs();
   const controller = new AbortController();

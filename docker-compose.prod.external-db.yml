@@ -1,0 +1,20 @@
+# Override for docker-compose.prod.yml when running against an external
+# DBA-managed PostgreSQL 16 instance. Disables the bundled postgres container
+# and drops postgres from api/worker depends_on so POSTGRES_PASSWORD is not
+# required.
+# Usage:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.prod.external-db.yml up -d --no-build --pull=never
+
+services:
+  postgres:
+    profiles: ["bundled-db"]
+
+  api:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env when using external PostgreSQL}
+    depends_on: !reset {}
+
+  worker:
+    depends_on: !override
+      api:
+        condition: service_healthy

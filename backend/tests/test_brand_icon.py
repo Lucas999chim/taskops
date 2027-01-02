@@ -547,6 +547,18 @@ def _solid_png(width: int, height: int) -> bytes:
     )
 
 
+def _solid_rgba_png(width: int, height: int) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    row = b"\x00" + b"\x20\x40\x60\x80" * width
+    raw = row * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
 def test_accepts_valid_png_with_marker_like_binary_fields(client) -> None:
     palette_png = _palette_png_with_marker_palette()
     assert b"<%" in palette_png
@@ -585,6 +597,31 @@ def test_resize_clamps_dimensions_to_at_least_one_pixel(
         assert img.size == expected_size
         assert 1 <= img.width <= MAX_BRAND_ICON_DIMENSION
         assert 1 <= img.height <= MAX_BRAND_ICON_DIMENSION
+
+
+@pytest.mark.parametrize(
+    ("src_size", "expected_size"),
+    [
+        ((15397, 1), (MAX_BRAND_ICON_DIMENSION, 1)),
+        ((1, 15397), (1, MAX_BRAND_ICON_DIMENSION)),
+        ((257, 256), (MAX_BRAND_ICON_DIMENSION, 255)),
+        ((256, 257), (255, MAX_BRAND_ICON_DIMENSION)),
+        ((511, 1), (MAX_BRAND_ICON_DIMENSION, 1)),
+        ((512, 1), (MAX_BRAND_ICON_DIMENSION, 1)),
+    ],
+)
+def test_resize_rgba_extreme_aspect_ratios_and_rounding_boundaries(
+    client, src_size: tuple[int, int], expected_size: tuple[int, int]
+) -> None:
+    png_data = _solid_rgba_png(*src_size)
+    uploaded = _upload(client, png_data, f"rgba-{src_size[0]}x{src_size[1]}.png")
+    assert uploaded.status_code == 200, uploaded.text
+    served = _public_request(client, "GET", "/system/brand-icon").content
+    with Image.open(io.BytesIO(served)) as img:
+        assert img.size == expected_size
+        assert 1 <= img.width <= MAX_BRAND_ICON_DIMENSION
+        assert 1 <= img.height <= MAX_BRAND_ICON_DIMENSION
+        assert "A" in img.mode
 
 
 @pytest.mark.parametrize(

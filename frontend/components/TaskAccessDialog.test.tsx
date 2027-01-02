@@ -77,6 +77,10 @@ describe("TaskAccessDialog stable entries region", () => {
     expect(loadingRegion).toBeTruthy();
     expect(loadingRegion!.className).toContain("min-h-[168px]");
     expect(loadingRegion!.textContent).toContain("Loading…");
+    const loadingRoleSelect = document.querySelector('[aria-label="New ACL role"]');
+    expect(loadingRoleSelect).toBeTruthy();
+    expect(loadingRoleSelect!.textContent).toContain("Loading…");
+    expect(loadingRoleSelect!.textContent).not.toContain("1");
 
     await act(async () => {
       resolveAcls(jsonResponse({ entries: [] }));
@@ -87,5 +91,9 @@ describe("TaskAccessDialog stable entries region", () => {
     expect(emptyRegion).toBeTruthy();
     expect(emptyRegion!.className).toContain("min-h-[168px]");
     expect(emptyRegion!.textContent).toContain("No task entries. Folder access still applies.");
+    const loadedRoleSelect = document.querySelector('[aria-label="New ACL role"]');
+    expect(loadedRoleSelect).toBeTruthy();
+    expect(loadedRoleSelect!.textContent).toContain("Viewer");
+    expect(loadedRoleSelect!.textContent).not.toContain("1");
   });
 });

@@ -29,7 +29,7 @@ type AclRow = {
 type EntryDraft = {
   subject_type: SubjectType;
   subject_id: string;
-  role_id: number;
+  role_id: number | null;
 };
 
 function sameSubject(
@@ -86,7 +86,7 @@ export function TaskAccessDialog({
   const [draft, setDraft] = useState<EntryDraft>({
     subject_type: "user",
     subject_id: "",
-    role_id: 1,
+    role_id: null,
   });
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(false);
@@ -145,9 +145,10 @@ export function TaskAccessDialog({
       setFilter("");
       setDraft((current) => ({
         ...current,
-        role_id: roleRows.some((row) => row.id === current.role_id)
-          ? current.role_id
-          : (roleRows[0]?.id ?? 1),
+        role_id:
+          current.role_id !== null && roleRows.some((row) => row.id === current.role_id)
+            ? current.role_id
+            : (roleRows[0]?.id ?? null),
       }));
     } finally {
       setLoading(false);
@@ -241,6 +242,11 @@ export function TaskAccessDialog({
       message.error("Subject is required");
       return;
     }
+    if (draft.role_id === null) {
+      message.error("Role is required");
+      return;
+    }
+    const roleId = draft.role_id;
     if (acls.some((entry) => sameSubject(entry, { subject_type: draft.subject_type, subject_id: subject }))) {
       message.error(
         draft.subject_type === "team"
@@ -258,7 +264,7 @@ export function TaskAccessDialog({
         {
           subject_type: draft.subject_type,
           subject_id: subject,
-          role_id: draft.role_id,
+          role_id: roleId,
         },
       ];
     });
@@ -329,7 +335,8 @@ export function TaskAccessDialog({
               <Select<number>
                 aria-label="New ACL role"
                 loading={loading}
-                value={draft.role_id}
+                value={loading || roles.length === 0 || draft.role_id === null ? undefined : draft.role_id}
+                placeholder={loading ? "Loading…" : "Select role"}
                 options={roles.map((role) => ({ value: role.id, label: role.name }))}
                 onChange={(value: number) =>
                   setDraft((current) => ({ ...current, role_id: value }))
@@ -339,7 +346,7 @@ export function TaskAccessDialog({
               <Button
                 size="small"
                 className="shrink-0 whitespace-nowrap"
-                disabled={loading || !draft.subject_id.trim() || duplicateDraft}
+                disabled={loading || !draft.subject_id.trim() || draft.role_id === null || duplicateDraft}
                 onClick={addDraft}
               >
                 Add entry

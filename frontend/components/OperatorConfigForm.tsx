@@ -714,7 +714,7 @@ export function OperatorConfigForm({
                       </p>
                     ))}
                     {xcomHint.example ? (
-                      <code className="block overflow-x-auto whitespace-pre rounded bg-surface px-2 py-1 font-mono text-[11px] leading-4 text-foreground">
+                      <code className="block whitespace-pre-wrap break-words rounded bg-surface px-2 py-1 font-mono text-[11px] leading-4 text-foreground">
                         {xcomHint.example}
                       </code>
                     ) : null}

@@ -1668,3 +1668,60 @@ def test_import_preflight_missing_variables_python_sdk_plugins_and_env_notes(
     finally:
         monkeypatch.delenv("OPERATOR_RUN_AS_USER", raising=False)
         get_settings.cache_clear()
+
+
+def test_clean_import_hides_default_run_as_user_but_keeps_explicit_override(
+    client, monkeypatch
+) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("OPERATOR_RUN_AS_USER", "taskrunner")
+    get_settings.cache_clear()
+    try:
+        clean_doc = {
+            "schema_version": 1,
+            "task": {"name": "Clean No Env Notes"},
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "echo",
+                        "display_name": "Echo",
+                        "operator": "bash",
+                        "config": {"command": "echo hi"},
+                    }
+                ],
+                "edges": [],
+            },
+            "connection_refs": {},
+            "task_refs": {},
+        }
+        clean_preview = client.post(
+            "/dags/import",
+            json={"document": clean_doc, "dry_run": True},
+        )
+        assert clean_preview.status_code == 200, clean_preview.text
+        assert clean_preview.json()["environment_notes"] == {
+            "file_paths": [],
+            "run_as_user": None,
+            "failure_alerts": {
+                "alert_on_failure": False,
+                "email_to_count": 0,
+                "email_cc_count": 0,
+                "email_bcc_count": 0,
+                "has_webhook_path": False,
+            },
+        }
+
+        custom_user_doc = {
+            **clean_doc,
+            "task": {"name": "Explicit Run-As Task", "run_as_user": "etl_user"},
+        }
+        custom_preview = client.post(
+            "/dags/import",
+            json={"document": custom_user_doc, "dry_run": True},
+        )
+        assert custom_preview.status_code == 200, custom_preview.text
+        assert custom_preview.json()["environment_notes"]["run_as_user"] == "etl_user"
+    finally:
+        monkeypatch.delenv("OPERATOR_RUN_AS_USER", raising=False)
+        get_settings.cache_clear()

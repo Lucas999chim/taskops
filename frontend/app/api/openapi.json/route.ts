@@ -2,11 +2,13 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import {
+  DEFAULT_AUTH_PROBE_TIMEOUT_MS,
   SESSION_COOKIE,
   applyPrivateNoStore,
   backendBase,
   upstreamErrorResponse,
   upstreamFetch,
+  upstreamTimeoutMs,
 } from "@/lib/bff";
 
 const SCOPES = new Set(["full", "integration"]);
@@ -42,7 +44,7 @@ export async function GET(request: Request): Promise<Response> {
         cache: "no-store",
         redirect: "manual",
       },
-      { signal: request.signal },
+      { timeoutMs: upstreamTimeoutMs(DEFAULT_AUTH_PROBE_TIMEOUT_MS), signal: request.signal },
     );
   } catch (error) {
     return upstreamErrorResponse(error);
