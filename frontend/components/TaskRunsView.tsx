@@ -638,16 +638,16 @@ function NodeProgress({ row }: { row: RunRow }) {
             className="block w-full max-w-full truncate font-mono text-xs tabular-nums text-destructive"
           >
             <span>
-              {row.nodes_succeeded} ok · {row.nodes_failed} fail
+              {`${row.nodes_succeeded} ok · ${row.nodes_failed} fail`}
             </span>
             {row.nodes_skipped > 0 ? (
-              <span className="text-[var(--tone-skipped-text)]">
-                {" "}· {row.nodes_skipped} skipped
+              <span className="ml-1 text-[var(--tone-skipped-text)]">
+                {`· ${row.nodes_skipped} skipped`}
               </span>
             ) : null}
             {row.nodes_running > 0 ? (
-              <span className="text-amber-700 dark:text-amber-400">
-                {" "}· {row.nodes_running} running
+              <span className="ml-1 text-amber-700 dark:text-amber-400">
+                {`· ${row.nodes_running} running`}
               </span>
             ) : null}
           </span>
@@ -665,16 +665,16 @@ function NodeProgress({ row }: { row: RunRow }) {
           className="block w-full max-w-full truncate font-mono text-xs tabular-nums text-fg-secondary"
         >
           <span>
-            {row.nodes_succeeded}/{row.nodes_total}
+            {`${row.nodes_succeeded}/${row.nodes_total}`}
           </span>
           {row.nodes_skipped > 0 ? (
-            <span className="text-[var(--tone-skipped-text)]">
-              {" "}· {row.nodes_skipped} skipped
+            <span className="ml-1 text-[var(--tone-skipped-text)]">
+              {`· ${row.nodes_skipped} skipped`}
             </span>
           ) : null}
           {row.nodes_running > 0 ? (
-            <span className="text-amber-700 dark:text-amber-400">
-              {" "}· {row.nodes_running} running
+            <span className="ml-1 text-amber-700 dark:text-amber-400">
+              {`· ${row.nodes_running} running`}
             </span>
           ) : null}
         </span>
