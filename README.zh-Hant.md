@@ -13,6 +13,7 @@ Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_ex
 - `backend/` — FastAPI、SQLAlchemy models、worker 迴圈
 - `frontend/` — Next.js、Ant Design、React Flow 佔位
 - `docker-compose.yml` — Docker Desktop 一鍵啟動棧。沒有 nginx 容器
+- `docker-compose.prod.yml` — 僅使用預建映像的生產與無外網離線部署棧（見 [Air-gapped / Offline Ubuntu deployment](docs/deployment.md#air-gapped--offline-ubuntu-deployment)）
 - `docker-compose.live-sql.yml` — 僅供測試使用的 MySQL 8.4 與 PostgreSQL 16。`docker compose up` 不會啟動它
 - `examples/demo-db/` — 可選的 `--profile demo-db` 沙盒 PostgreSQL 種子 SQL 與可匯入的 SQL 算子範例任務 JSON
 - `docs/nginx.example.conf` — 可選的反向代理範例，應用程式本身不會讀取
@@ -38,6 +39,8 @@ docker compose up --build
 `bash`、`python`、`python_branch`、`timedelta` 與 `ssh` 節點會在專用的無特權帳號 `taskrunner`（uid 10001）下執行，而非以 api 或 worker 的身分執行。`OPERATOR_RUN_AS_USER` 指定該帳號，compose 預設為 `taskrunner`。算子子行程取得該帳號的 uid、主要 gid，且不附帶任何補充群組，因此無法讀取由 root 擁有、權限為 `0600` 且以原子方式建立的 `/app/data/credential.key`，也無法讀取 api／worker 的 `/proc/<pid>/environ`（其中包含 `DATABASE_URL`、`SECRET_KEY` 與 `CREDENTIAL_KEY`）。每次執行的工作目錄會先移交給該帳號，子行程才會啟動；掛載的 `PYTHON_SCRIPTS_DIR` 維持唯讀。若在 Docker 以外的本機環境開發，請將 `OPERATOR_RUN_AS_USER` 留空。
 
 ## Production PostgreSQL
+
+生產環境及無外網 Ubuntu 離線主機部署（含自動重啟、日誌輪轉、鎖定執行期依賴與離線映像打包步驟），請使用 `docker-compose.prod.yml` 並參閱 [Air-gapped / Offline Ubuntu deployment](docs/deployment.md#air-gapped--offline-ubuntu-deployment)。
 
 應用程式資料庫為 PostgreSQL 16，透過 `DATABASE_URL` 設定，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。Schema 由 Alembic 管理，版本鏈自 `0001_baseline` 至 `0012_simplify_acls`（`0010_service_account_role_id` 將 API Client 綁定至 RBAC Role，`0011_mark_success_metadata` 記錄手動 Mark Success 的執行者與時間，`0012_simplify_acls` 將 Folder 與 Task ACL 收斂為純 Allow、每個主體僅綁定一個 Role）。所有 API 與 Next.js 回應均帶有基礎 HTTP 安全標頭 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 與 `Referrer-Policy: strict-origin-when-cross-origin`（包含未處理的 500 回應）；整數路徑參數與 id 欄位受 PostgreSQL INT4 邊界限制（`1..2147483647`），`0`、負數或超出範圍的值會回傳 422；排程的 session retention 掃描亦會清除過期的 service token 與失效的登入失敗計數。Transaction-scoped advisory lock 會序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。連線池使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）。
 

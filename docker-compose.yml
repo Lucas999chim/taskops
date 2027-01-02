@@ -1,10 +1,79 @@
 # Docker Desktop: docker compose up --build
 # No nginx service. docs/nginx.example.conf stays outside this stack.
 
+x-backend-env: &backend-env
+  DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+  DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+  DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
+  CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:43123,http://localhost:43123}
+  LOG_DIR: ${LOG_DIR:-logs}
+  OPERATOR_TIMEOUT_SECONDS: ${OPERATOR_TIMEOUT_SECONDS:-0}
+  OPERATOR_TIMEOUT_MAX_SECONDS: ${OPERATOR_TIMEOUT_MAX_SECONDS:-86400}
+  OPERATOR_RLIMIT_AS_BYTES: ${OPERATOR_RLIMIT_AS_BYTES:-1073741824}
+  OPERATOR_RLIMIT_NOFILE: ${OPERATOR_RLIMIT_NOFILE:-256}
+  OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
+  OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
+  OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
+  OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
+  # file_compress extraction caps (uncompressed bytes and entry count).
+  OPERATOR_MAX_ARCHIVE_BYTES: ${OPERATOR_MAX_ARCHIVE_BYTES:-524288000}
+  OPERATOR_MAX_ARCHIVE_FILES: ${OPERATOR_MAX_ARCHIVE_FILES:-1000}
+  # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
+  OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
+  # http operator target guard. 1 allows internal hosts; the allowlist
+  # names hosts, IPs, or CIDRs that stay reachable either way.
+  HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS: ${HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS:-0}
+  HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
+  # Read-only script root for python / python_branch Script file mode.
+  PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
+  # Read-only root for custom operator plugins. Empty or missing means
+  # no custom operators; the catalog stays empty instead of failing.
+  TASKOPS_PLUGINS_DIR: ${TASKOPS_PLUGINS_DIR:-/plugins}
+  # Mirror across api and worker so both refuse a non-development deployment
+  # with an insecure SECRET_KEY.
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  SECRET_KEY: ${SECRET_KEY:-dev-secret}
+  # Optional public UI base URL for clickable /runs/<id> alert links.
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+  SESSION_ABSOLUTE_TTL_HOURS: ${SESSION_ABSOLUTE_TTL_HOURS:-12}
+  SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-60}
+  SESSION_PURGE_GRACE_DAYS: ${SESSION_PURGE_GRACE_DAYS:-7}
+  WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
+  WORKER_STALE_TIMEOUT_SECONDS: ${WORKER_STALE_TIMEOUT_SECONDS:-60}
+  NODE_LEVEL_CONCURRENCY: ${NODE_LEVEL_CONCURRENCY:-1}
+  NODE_MAX_PARALLEL_PER_RUN: ${NODE_MAX_PARALLEL_PER_RUN:-4}
+  WORKER_NODE_SLOTS: ${WORKER_NODE_SLOTS:-4}
+  NODE_MAX_PARALLEL_GLOBAL: ${NODE_MAX_PARALLEL_GLOBAL:-16}
+  NODE_LEASE_TTL_SECONDS: ${NODE_LEASE_TTL_SECONDS:-60}
+  NODE_HEARTBEAT_INTERVAL_SECONDS: ${NODE_HEARTBEAT_INTERVAL_SECONDS:-5}
+  NODE_CANCEL_POLL_MS: ${NODE_CANCEL_POLL_MS:-200}
+  CANCEL_KILL_GRACE_SECONDS: ${CANCEL_KILL_GRACE_SECONDS:-2}
+  TIMEOUT_KILL_GRACE_SECONDS: ${TIMEOUT_KILL_GRACE_SECONDS:-5}
+  NODE_DEFAULT_TIMEOUT_SECONDS: ${NODE_DEFAULT_TIMEOUT_SECONDS:-0}
+  NODE_DEFAULT_MAX_RETRIES: ${NODE_DEFAULT_MAX_RETRIES:-0}
+  NODE_DEFAULT_RETRY_DELAY_SECONDS: ${NODE_DEFAULT_RETRY_DELAY_SECONDS:-0}
+  NODE_RETRY_MAX_DELAY_SECONDS: ${NODE_RETRY_MAX_DELAY_SECONDS:-3600}
+  NODE_RUN_STALL_SECONDS: ${NODE_RUN_STALL_SECONDS:-300}
+  # Optional Oracle Instant Client paths for Oracle 11g Thick mode.
+  ORACLE_CLIENT_LIB_DIR: ${ORACLE_CLIENT_LIB_DIR:-}
+  ORACLE_CLIENT_CONFIG_DIR: ${ORACLE_CLIENT_CONFIG_DIR:-}
+
+x-backend-volumes: &backend-volumes
+  - app-data:/app/data
+  - attempt-logs:/app/logs
+  - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
+  - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
+  # Optional Oracle Instant Client (read-only) for Oracle 11g Thick mode:
+  # - ./instantclient:/opt/oracle/instantclient:ro
+
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16.16-bookworm
     init: true
+    stop_grace_period: 30s
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-orchestrator}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
@@ -23,56 +92,21 @@ services:
       start_period: 10s
 
   api:
+    image: ${TASKOPS_BACKEND_IMAGE:-taskops-backend:local}
     build:
       context: ./backend
     init: true
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8765}:8765"
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
-      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
-      DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
-      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:43123,http://localhost:43123}
-      LOG_DIR: ${LOG_DIR:-logs}
-      OPERATOR_TIMEOUT_SECONDS: ${OPERATOR_TIMEOUT_SECONDS:-0}
-      OPERATOR_TIMEOUT_MAX_SECONDS: ${OPERATOR_TIMEOUT_MAX_SECONDS:-86400}
-      OPERATOR_RLIMIT_AS_BYTES: ${OPERATOR_RLIMIT_AS_BYTES:-1073741824}
-      OPERATOR_RLIMIT_NOFILE: ${OPERATOR_RLIMIT_NOFILE:-256}
-      OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
-      OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
-      OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
-      OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
-      # file_compress extraction caps (uncompressed bytes and entry count).
-      OPERATOR_MAX_ARCHIVE_BYTES: ${OPERATOR_MAX_ARCHIVE_BYTES:-524288000}
-      OPERATOR_MAX_ARCHIVE_FILES: ${OPERATOR_MAX_ARCHIVE_FILES:-1000}
-      # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
-      OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
-      # http operator target guard. 1 allows internal hosts; the allowlist
-      # names hosts, IPs, or CIDRs that stay reachable either way.
-      HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS: ${HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS:-0}
-      HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
-      # Read-only script root for python / python_branch Script file mode.
-      PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
-      # Read-only root for custom operator plugins. Empty or missing means
-      # no custom operators; the catalog stays empty instead of failing.
-      TASKOPS_PLUGINS_DIR: ${TASKOPS_PLUGINS_DIR:-/plugins}
+      <<: *backend-env
       API_HOST: 0.0.0.0
       API_PORT: "8765"
-      ENVIRONMENT: ${ENVIRONMENT:-development}
       # Optional UI environment badge overrides; empty infers from ENVIRONMENT.
       ENV_BANNER_LABEL: ${ENV_BANNER_LABEL:-}
       ENV_BANNER_TONE: ${ENV_BANNER_TONE:-}
-      SECRET_KEY: ${SECRET_KEY:-dev-secret}
       # Optional dedicated bearer token for GET /metrics; empty disables it.
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
-      # Optional public UI base URL for clickable /runs/<id> alert links.
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
-      SESSION_ABSOLUTE_TTL_HOURS: ${SESSION_ABSOLUTE_TTL_HOURS:-12}
-      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-60}
-      SESSION_PURGE_GRACE_DAYS: ${SESSION_PURGE_GRACE_DAYS:-7}
       LOGIN_FAILURE_LIMIT: ${LOGIN_FAILURE_LIMIT:-5}
       LOGIN_FAILURE_WINDOW_MINUTES: ${LOGIN_FAILURE_WINDOW_MINUTES:-15}
       LOCAL_ADMIN_USERNAME: ${LOCAL_ADMIN_USERNAME:-admin}
@@ -85,39 +119,14 @@ services:
       LDAP_GROUP_ATTRIBUTE: ${LDAP_GROUP_ATTRIBUTE:-memberOf}
       LDAP_BIND_DN: ${LDAP_BIND_DN:-}
       LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
-      WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
-      WORKER_STALE_TIMEOUT_SECONDS: ${WORKER_STALE_TIMEOUT_SECONDS:-60}
-      NODE_LEVEL_CONCURRENCY: ${NODE_LEVEL_CONCURRENCY:-1}
-      NODE_MAX_PARALLEL_PER_RUN: ${NODE_MAX_PARALLEL_PER_RUN:-4}
-      WORKER_NODE_SLOTS: ${WORKER_NODE_SLOTS:-4}
-      NODE_MAX_PARALLEL_GLOBAL: ${NODE_MAX_PARALLEL_GLOBAL:-16}
-      NODE_LEASE_TTL_SECONDS: ${NODE_LEASE_TTL_SECONDS:-60}
-      NODE_HEARTBEAT_INTERVAL_SECONDS: ${NODE_HEARTBEAT_INTERVAL_SECONDS:-5}
-      NODE_CANCEL_POLL_MS: ${NODE_CANCEL_POLL_MS:-200}
-      CANCEL_KILL_GRACE_SECONDS: ${CANCEL_KILL_GRACE_SECONDS:-2}
-      TIMEOUT_KILL_GRACE_SECONDS: ${TIMEOUT_KILL_GRACE_SECONDS:-5}
-      NODE_DEFAULT_TIMEOUT_SECONDS: ${NODE_DEFAULT_TIMEOUT_SECONDS:-0}
-      NODE_DEFAULT_MAX_RETRIES: ${NODE_DEFAULT_MAX_RETRIES:-0}
-      NODE_DEFAULT_RETRY_DELAY_SECONDS: ${NODE_DEFAULT_RETRY_DELAY_SECONDS:-0}
-      NODE_RETRY_MAX_DELAY_SECONDS: ${NODE_RETRY_MAX_DELAY_SECONDS:-3600}
-      NODE_RUN_STALL_SECONDS: ${NODE_RUN_STALL_SECONDS:-300}
-      # Optional Oracle Instant Client paths for Oracle 11g Thick mode.
-      ORACLE_CLIENT_LIB_DIR: ${ORACLE_CLIENT_LIB_DIR:-}
-      ORACLE_CLIENT_CONFIG_DIR: ${ORACLE_CLIENT_CONFIG_DIR:-}
-    volumes:
-      - app-data:/app/data
-      - attempt-logs:/app/logs
-      - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
-      - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
-      # Optional Oracle Instant Client (read-only) for Oracle 11g Thick mode:
-      # - ./instantclient:/opt/oracle/instantclient:ro
+    volumes: *backend-volumes
     depends_on:
       postgres:
         condition: service_healthy
 
   worker:
-    build:
-      context: ./backend
+    # Reuse the image built by api instead of building backend twice.
+    image: ${TASKOPS_BACKEND_IMAGE:-taskops-backend:local}
     init: true
     command: ["python", "-m", "app.worker"]
     # Must stay above WORKER_SHUTDOWN_GRACE_SECONDS. If you raise that setting
@@ -125,80 +134,19 @@ services:
     # Docker sends SIGKILL while in-flight nodes are still finishing.
     stop_grace_period: 15s
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
-      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
-      DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
-      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:43123,http://localhost:43123}
-      # Mirror the API service so the worker also refuses to start a
-      # non-development deployment with an insecure SECRET_KEY.
-      ENVIRONMENT: ${ENVIRONMENT:-development}
-      SECRET_KEY: ${SECRET_KEY:-dev-secret}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
-      LOG_DIR: ${LOG_DIR:-logs}
-      OPERATOR_TIMEOUT_SECONDS: ${OPERATOR_TIMEOUT_SECONDS:-0}
-      OPERATOR_TIMEOUT_MAX_SECONDS: ${OPERATOR_TIMEOUT_MAX_SECONDS:-86400}
-      OPERATOR_RLIMIT_AS_BYTES: ${OPERATOR_RLIMIT_AS_BYTES:-1073741824}
-      OPERATOR_RLIMIT_NOFILE: ${OPERATOR_RLIMIT_NOFILE:-256}
-      OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
-      OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
-      OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
-      OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
-      # Same file_compress extraction caps as the API container.
-      OPERATOR_MAX_ARCHIVE_BYTES: ${OPERATOR_MAX_ARCHIVE_BYTES:-524288000}
-      OPERATOR_MAX_ARCHIVE_FILES: ${OPERATOR_MAX_ARCHIVE_FILES:-1000}
-      # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
-      OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
-      # Same http operator target guard as the API container.
-      HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS: ${HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS:-0}
-      HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
-      # Same read-only script root as the API container.
-      PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
-      # Same read-only plugin root as the API container. The worker scans it
-      # too, so a plugin edit is picked up without restarting either service.
-      TASKOPS_PLUGINS_DIR: ${TASKOPS_PLUGINS_DIR:-/plugins}
+      <<: *backend-env
       WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-2}
       # Idle run-directory sweep interval on the poll lane; 0 sweeps every poll.
       RUN_DIRECTORY_SWEEP_SECONDS: ${RUN_DIRECTORY_SWEEP_SECONDS:-60}
-      WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
-      WORKER_STALE_TIMEOUT_SECONDS: ${WORKER_STALE_TIMEOUT_SECONDS:-60}
       # Optional identity prefix; empty means socket.gethostname(). The compose
       # healthcheck reads the same value, so both sides scope the same rows.
       WORKER_HOSTNAME: ${WORKER_HOSTNAME:-}
       # SIGTERM/SIGINT grace for in-flight node slots before a forced exit.
       WORKER_SHUTDOWN_GRACE_SECONDS: ${WORKER_SHUTDOWN_GRACE_SECONDS:-10}
-      NODE_LEVEL_CONCURRENCY: ${NODE_LEVEL_CONCURRENCY:-1}
-      NODE_MAX_PARALLEL_PER_RUN: ${NODE_MAX_PARALLEL_PER_RUN:-4}
-      WORKER_NODE_SLOTS: ${WORKER_NODE_SLOTS:-4}
-      NODE_MAX_PARALLEL_GLOBAL: ${NODE_MAX_PARALLEL_GLOBAL:-16}
-      NODE_LEASE_TTL_SECONDS: ${NODE_LEASE_TTL_SECONDS:-60}
-      NODE_HEARTBEAT_INTERVAL_SECONDS: ${NODE_HEARTBEAT_INTERVAL_SECONDS:-5}
-      NODE_CANCEL_POLL_MS: ${NODE_CANCEL_POLL_MS:-200}
-      CANCEL_KILL_GRACE_SECONDS: ${CANCEL_KILL_GRACE_SECONDS:-2}
-      TIMEOUT_KILL_GRACE_SECONDS: ${TIMEOUT_KILL_GRACE_SECONDS:-5}
-      NODE_DEFAULT_TIMEOUT_SECONDS: ${NODE_DEFAULT_TIMEOUT_SECONDS:-0}
-      NODE_DEFAULT_MAX_RETRIES: ${NODE_DEFAULT_MAX_RETRIES:-0}
-      NODE_DEFAULT_RETRY_DELAY_SECONDS: ${NODE_DEFAULT_RETRY_DELAY_SECONDS:-0}
-      NODE_RETRY_MAX_DELAY_SECONDS: ${NODE_RETRY_MAX_DELAY_SECONDS:-3600}
-      NODE_RUN_STALL_SECONDS: ${NODE_RUN_STALL_SECONDS:-300}
-      SESSION_ABSOLUTE_TTL_HOURS: ${SESSION_ABSOLUTE_TTL_HOURS:-12}
-      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-60}
-      SESSION_PURGE_GRACE_DAYS: ${SESSION_PURGE_GRACE_DAYS:-7}
       ATTEMPT_XCOM_RETENTION_DAYS: ${ATTEMPT_XCOM_RETENTION_DAYS:-30}
       ATTEMPT_LOG_RETENTION_DAYS: ${ATTEMPT_LOG_RETENTION_DAYS:-30}
       RUN_HISTORY_RETENTION_DAYS: ${RUN_HISTORY_RETENTION_DAYS:-0}
-      # Optional Oracle Instant Client paths for Oracle 11g Thick mode.
-      ORACLE_CLIENT_LIB_DIR: ${ORACLE_CLIENT_LIB_DIR:-}
-      ORACLE_CLIENT_CONFIG_DIR: ${ORACLE_CLIENT_CONFIG_DIR:-}
-    volumes:
-      - app-data:/app/data
-      - attempt-logs:/app/logs
-      - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
-      - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
-      # Optional Oracle Instant Client (read-only) for Oracle 11g Thick mode:
-      # - ./instantclient:/opt/oracle/instantclient:ro
+    volumes: *backend-volumes
     depends_on:
       api:
         condition: service_healthy
@@ -232,7 +180,7 @@ services:
 
   demo-db:
     profiles: ["demo-db"]
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     init: true
     environment:
       POSTGRES_DB: ${DEMO_DB_NAME:-taskops_demo}

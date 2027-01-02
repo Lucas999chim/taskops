@@ -1254,6 +1254,127 @@ sudo ss -ltnp | grep -E ':(5432|8765|43123)\b'
 
 ---
 
+## Air-gapped / Offline Ubuntu deployment
+
+Use `docker-compose.prod.yml` when deploying prebuilt images to production or an Ubuntu host with no internet access. Unlike `docker-compose.yml`, it contains no `build:` blocks, enables `restart: unless-stopped`, `init: true`, and `json-file` log rotation (`10m` × `5`) on every service, shares one backend image between `api` and `worker`, and fails fast if `POSTGRES_PASSWORD`, `SECRET_KEY`, or `LOCAL_ADMIN_PASSWORD` is missing.
+
+All healthchecks in `docker-compose.prod.yml` use only standard Compose v2 keys (`test`, `interval`, `timeout`, `retries`, `start_period`) so older Compose v2 releases on Ubuntu 22.04 parse the file cleanly.
+
+### 1. Pre-install Docker on the offline Ubuntu host
+
+On an internet-connected Ubuntu machine matching the target Ubuntu release (22.04 or 24.04) and CPU architecture (`amd64`), download the official Docker Engine, CLI, containerd, and Compose plugin `.deb` packages (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`) and their dependencies, transfer them offline, and install them with:
+
+```bash
+sudo dpkg -i ./docker-debs/*.deb
+sudo systemctl enable --now docker
+docker --version && docker compose version
+```
+
+### 2. Build and bundle images on the online host
+
+Always build for the target host architecture (typically `linux/amd64`) and use explicit version tags so upgrades and rollbacks remain deterministic. Do **not** add `# syntax=docker/dockerfile:1` to the Dockerfiles; omitting it avoids outbound BuildKit frontend pulls during offline builds.
+
+```bash
+RELEASE_TAG="2027.01.02"
+
+docker build --platform linux/amd64 -t "taskops-backend:${RELEASE_TAG}" ./backend
+docker build --platform linux/amd64 -t "taskops-frontend:${RELEASE_TAG}" ./frontend
+docker pull --platform linux/amd64 postgres:16.16-bookworm
+
+mkdir -p ./offline-bundle
+docker save \
+  "taskops-backend:${RELEASE_TAG}" \
+  "taskops-frontend:${RELEASE_TAG}" \
+  postgres:16.16-bookworm \
+  | gzip -c > "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz"
+
+sha256sum "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz" \
+  > "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz.sha256"
+```
+
+Include `docker-compose.prod.yml`, `.env.example`, `docs/nginx.example.conf`, and any required `./python-scripts` or `./plugins` directories in the transfer bundle.
+
+> **PostgreSQL image OS / collation warning:** `docker-compose.prod.yml` defaults to `postgres:16.16-bookworm` (Debian 12 glibc). For a **brand-new** offline server with an empty database volume, you may set `POSTGRES_IMAGE=postgres:16.16-alpine` to shrink the database image by roughly 150–180 MB (musl libc). **Never** switch an existing `postgres-data` volume between Debian 12 (`bookworm`), Debian 13 (`trixie` — the current floating `postgres:16` tag), and Alpine (`musl`). Different glibc/musl collation versions can silently corrupt indexes; migrate across OS families only with a logical `pg_dump` / `pg_restore`.
+
+### 3. Load images and start on the offline host
+
+Verify the archive checksum, import the images, create a restricted `.env` file, and start the stack without attempting any build or registry pull:
+
+```bash
+cd /opt/taskops
+sha256sum -c "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz.sha256"
+docker load -i "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz"
+
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` to set at least:
+
+```dotenv
+ENVIRONMENT=production
+POSTGRES_IMAGE=postgres:16.16-bookworm
+TASKOPS_BACKEND_IMAGE=taskops-backend:2027.01.02
+TASKOPS_FRONTEND_IMAGE=taskops-frontend:2027.01.02
+POSTGRES_USER=orchestrator
+POSTGRES_PASSWORD=<strong-random-db-password>
+POSTGRES_DB=orchestrator
+SECRET_KEY=<at-least-32-random-characters>
+CREDENTIAL_KEY=<optional-fernet-key-from-secret-manager>
+LOCAL_ADMIN_USERNAME=admin
+LOCAL_ADMIN_PASSWORD=<strong-initial-admin-password>
+# Allow internal API/webhook targets reachable from the private network:
+HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS=0
+HTTP_OPERATOR_ALLOWED_HOSTS=internal-api.corp.local,10.0.0.0/8
+```
+
+Generate strong values with `openssl rand -hex 32` (for `SECRET_KEY` and passwords). You can also set `DATABASE_URL` in `.env` to point `api` and `worker` at an external DBA-managed PostgreSQL 16 instance instead of the bundled container.
+
+Start and verify health:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --no-build --pull=never
+docker compose -f docker-compose.prod.yml ps
+curl -fsS http://127.0.0.1:8765/health
+curl -fsS http://127.0.0.1:43123/login > /dev/null && echo "frontend ok"
+```
+
+All four services (`postgres`, `api`, `worker`, `frontend`) should report `healthy`.
+
+### 4. Oracle 11g Instant Client mount (optional)
+
+`python-oracledb` uses Thin mode by default (Oracle 12.1+). For legacy Oracle 11g databases, place the Linux x86-64 Oracle Instant Client binaries in `/opt/taskops/instantclient` on the offline host, uncomment the read-only bind mount under `x-backend-volumes` in `docker-compose.prod.yml`:
+
+```yaml
+- ./instantclient:/opt/oracle/instantclient:ro
+```
+
+and set `ORACLE_CLIENT_LIB_DIR=/opt/oracle/instantclient` (and optionally `ORACLE_CLIENT_CONFIG_DIR`) in `.env`. The backend image already includes `libaio1`.
+
+### 5. Adding extra Python packages
+
+The runtime image strips `pip`, `setuptools`, and `wheel` for a smaller attack surface and offline reproducibility. If custom scripts in `./python-scripts` or plugins in `./plugins` require extra packages, install them on the **online** build host into a derived image or update `backend/requirements-runtime.txt` and regenerate the lockfile:
+
+```bash
+bash backend/scripts/lock-runtime-deps.sh
+```
+
+Then rebuild, re-export, and transfer the new `taskops-backend:<new-tag>` image.
+
+### 6. External Nginx and internal TLS certificates
+
+`docker-compose.prod.yml` intentionally binds only `127.0.0.1:8765` and `127.0.0.1:43123` and ships no Nginx container. Deploy Nginx separately using `docs/nginx.example.conf`, install your internal CA-issued TLS certificate and private key on the Nginx host, restrict `GET /metrics` to your monitoring subnet, and set `PUBLIC_BASE_URL` in `.env` to the HTTPS URL users open.
+
+### 7. Upgrade and rollback
+
+1. Take a PostgreSQL backup (`pg_dump -Fc`) and record the previous `TASKOPS_BACKEND_IMAGE` and `TASKOPS_FRONTEND_IMAGE` tags.
+2. Transfer and verify the new `.tar.gz` and `.sha256` files, then run `docker load -i ...`.
+3. Update `TASKOPS_BACKEND_IMAGE` and `TASKOPS_FRONTEND_IMAGE` in `.env`.
+4. Run `docker compose -f docker-compose.prod.yml up -d --no-build --pull=never` and verify all four services report `healthy`.
+5. To roll back (when no incompatible schema change occurred), restore the previous image tags in `.env` and re-run `docker compose -f docker-compose.prod.yml up -d --no-build --pull=never`. If a database migration must be reverted, restore from the pre-upgrade backup before starting the older images.
+
+---
+
 ## Non-goals
 
 This guide intentionally does not cover:

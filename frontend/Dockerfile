@@ -1,9 +1,9 @@
-FROM node:22-alpine AS deps
+FROM node:22.24.0-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 
-FROM node:22-alpine AS builder
+FROM node:22.24.0-alpine AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
@@ -24,7 +24,7 @@ RUN rm -rf \
         .next/standalone/node_modules/next/dist/server/capsize-font-metrics.json \
     && find .next/standalone -type f -name '*.map' -delete
 
-FROM node:22-alpine AS runner
+FROM node:22.24.0-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
@@ -43,4 +43,6 @@ RUN rm -rf \
         /usr/local/bin/npx
 USER nextjs
 EXPOSE 43123
+HEALTHCHECK --interval=15s --timeout=3s --start-period=15s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:43123/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 CMD ["node", "server.js"]
