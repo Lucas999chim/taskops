@@ -492,22 +492,42 @@ def test_claim_alone_does_not_execute(client, tmp_path):
 
 
 def test_unknown_operator_fails_the_attempt(client, tmp_path):
+    from app.models.dag import Dag
+    from app.models.dag_version import DagVersion
+
     marker = tmp_path / "should-not-exist"
-    dag_id = _version(
-        client,
-        "unknown-op",
-        {
-            "nodes": [
-                {"id": "wait", "display_name": "wait", "operator": "nope", "config": {}},
-                {
-                    "id": "later", "display_name": "later",
-                    "operator": "bash",
-                    "config": {"command": f"echo ran > {marker}"},
-                },
-            ],
-            "edges": [{"source": "wait", "target": "later"}],
-        },
-    )
+    definition = {
+        "nodes": [
+            {"id": "wait", "display_name": "wait", "operator": "nope", "config": {}},
+            {
+                "id": "later",
+                "display_name": "later",
+                "operator": "bash",
+                "config": {"command": f"echo ran > {marker}"},
+            },
+        ],
+        "edges": [{"source": "wait", "target": "later"}],
+    }
+    created = client.post("/dags", json={"name": "unknown-op", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    refused = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert refused.status_code == 422, refused.text
+    assert "unknown operator: nope" in refused.json()["detail"]
+    # Simulate a plugin uninstalled after publish so worker refusal stays covered.
+    with get_session_factory()() as session:
+        version = DagVersion(
+            dag_id=dag_id,
+            version=1,
+            definition=definition,
+            published=True,
+            archived=False,
+        )
+        session.add(version)
+        session.flush()
+        dag = session.get(Dag, dag_id)
+        dag.active_version_id = version.id
+        session.commit()
     run_id = _trigger(client, dag_id)["id"]
     assert poll_once() == run_id
     body = client.get(f"/runs/{run_id}").json()

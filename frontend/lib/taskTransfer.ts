@@ -7,8 +7,47 @@ export type TransferWarning = {
   name: string;
 };
 
+export type MissingTaskWarning = {
+  node_id: string;
+  field: string;
+  name: string;
+};
+
+export type MissingVariableWarning = {
+  node_id: string;
+  key: string;
+};
+
+export type MissingPluginWarning = {
+  node_id: string;
+  operator: string;
+};
+
 export type TransferWarnings = {
   missing_connections: TransferWarning[];
+  missing_tasks: MissingTaskWarning[];
+  missing_variables: MissingVariableWarning[];
+  missing_plugins: MissingPluginWarning[];
+};
+
+export type EnvironmentFilePathNote = {
+  node_id: string;
+  field: string;
+  path: string;
+};
+
+export type EnvironmentFailureAlertsNote = {
+  alert_on_failure: boolean;
+  email_to_count: number;
+  email_cc_count: number;
+  email_bcc_count: number;
+  has_webhook_path: boolean;
+};
+
+export type EnvironmentNotes = {
+  file_paths: EnvironmentFilePathNote[];
+  run_as_user: string | null;
+  failure_alerts: EnvironmentFailureAlertsNote;
 };
 
 export type ImportPreview = {
@@ -26,6 +65,7 @@ export type ImportPreview = {
   matched_connections: number;
   permissions: string[];
   warnings: TransferWarnings;
+  environment_notes: EnvironmentNotes;
   definition: unknown;
 };
 
@@ -113,11 +153,14 @@ export function parseImportDocumentText(text: string): ParseImportResult {
 }
 
 export function readWarnings(value: unknown): TransferWarnings {
-  const missing: TransferWarning[] = [];
+  const missingConnections: TransferWarning[] = [];
+  const missingTasks: MissingTaskWarning[] = [];
+  const missingVariables: MissingVariableWarning[] = [];
+  const missingPlugins: MissingPluginWarning[] = [];
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    const raw = (value as { missing_connections?: unknown }).missing_connections;
-    if (Array.isArray(raw)) {
-      for (const item of raw) {
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.missing_connections)) {
+      for (const item of obj.missing_connections) {
         if (!item || typeof item !== "object") continue;
         const row = item as Record<string, unknown>;
         if (
@@ -126,7 +169,7 @@ export function readWarnings(value: unknown): TransferWarnings {
           typeof row.kind === "string" &&
           typeof row.name === "string"
         ) {
-          missing.push({
+          missingConnections.push({
             node_id: row.node_id,
             field: row.field,
             kind: row.kind,
@@ -135,8 +178,115 @@ export function readWarnings(value: unknown): TransferWarnings {
         }
       }
     }
+    if (Array.isArray(obj.missing_tasks)) {
+      for (const item of obj.missing_tasks) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        if (
+          typeof row.node_id === "string" &&
+          typeof row.field === "string" &&
+          typeof row.name === "string"
+        ) {
+          missingTasks.push({
+            node_id: row.node_id,
+            field: row.field,
+            name: row.name,
+          });
+        }
+      }
+    }
+    if (Array.isArray(obj.missing_variables)) {
+      for (const item of obj.missing_variables) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        if (typeof row.node_id === "string" && typeof row.key === "string") {
+          missingVariables.push({
+            node_id: row.node_id,
+            key: row.key,
+          });
+        }
+      }
+    }
+    if (Array.isArray(obj.missing_plugins)) {
+      for (const item of obj.missing_plugins) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        if (typeof row.node_id === "string" && typeof row.operator === "string") {
+          missingPlugins.push({
+            node_id: row.node_id,
+            operator: row.operator,
+          });
+        }
+      }
+    }
   }
-  return { missing_connections: missing };
+  return {
+    missing_connections: missingConnections,
+    missing_tasks: missingTasks,
+    missing_variables: missingVariables,
+    missing_plugins: missingPlugins,
+  };
+}
+
+export function readEnvironmentNotes(value: unknown): EnvironmentNotes {
+  const filePaths: EnvironmentFilePathNote[] = [];
+  let runAsUser: string | null = null;
+  const failureAlerts: EnvironmentFailureAlertsNote = {
+    alert_on_failure: false,
+    email_to_count: 0,
+    email_cc_count: 0,
+    email_bcc_count: 0,
+    has_webhook_path: false,
+  };
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.file_paths)) {
+      for (const item of obj.file_paths) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        if (
+          typeof row.node_id === "string" &&
+          typeof row.field === "string" &&
+          typeof row.path === "string"
+        ) {
+          filePaths.push({
+            node_id: row.node_id,
+            field: row.field,
+            path: row.path,
+          });
+        }
+      }
+    }
+    if (typeof obj.run_as_user === "string" && obj.run_as_user.trim() !== "") {
+      runAsUser = obj.run_as_user.trim();
+    }
+    if (
+      obj.failure_alerts &&
+      typeof obj.failure_alerts === "object" &&
+      !Array.isArray(obj.failure_alerts)
+    ) {
+      const alerts = obj.failure_alerts as Record<string, unknown>;
+      failureAlerts.alert_on_failure = alerts.alert_on_failure === true;
+      failureAlerts.email_to_count =
+        typeof alerts.email_to_count === "number" && alerts.email_to_count >= 0
+          ? alerts.email_to_count
+          : 0;
+      failureAlerts.email_cc_count =
+        typeof alerts.email_cc_count === "number" && alerts.email_cc_count >= 0
+          ? alerts.email_cc_count
+          : 0;
+      failureAlerts.email_bcc_count =
+        typeof alerts.email_bcc_count === "number" && alerts.email_bcc_count >= 0
+          ? alerts.email_bcc_count
+          : 0;
+      failureAlerts.has_webhook_path = alerts.has_webhook_path === true;
+    }
+  }
+  return {
+    file_paths: filePaths,
+    run_as_user: runAsUser,
+    failure_alerts: failureAlerts,
+  };
 }
 
 export function readImportResult(body: unknown): ImportPreview | null {
@@ -161,6 +311,7 @@ export function readImportResult(body: unknown): ImportPreview | null {
       ? row.permissions.filter((item): item is string => typeof item === "string")
       : [],
     warnings: readWarnings(row.warnings),
+    environment_notes: readEnvironmentNotes(row.environment_notes),
     definition: row.definition,
   };
 }

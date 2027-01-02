@@ -131,6 +131,10 @@ def test_frontend_operators_match_the_backend_set():
 
 
 def test_unknown_operator_fails_without_opening_sql(client, tmp_path):
+    from app.database import get_session_factory
+    from app.models.dag import Dag
+    from app.models.dag_version import DagVersion
+
     database = tmp_path / "warehouse.db"
     marker = tmp_path / "should-not-exist"
     created = client.post(
@@ -142,30 +146,45 @@ def test_unknown_operator_fails_without_opening_sql(client, tmp_path):
         },
     )
     assert created.status_code == 201, created.text
-    dag_id = _version(
-        client,
-        "not-sql",
-        {
-            "nodes": [
-                {
-                    "id": "wait",
-                    "display_name": "wait",
-                    "operator": "not_sql",
-                    "config": {
-                        "data_source": "warehouse",
-                        "sql": "CREATE TABLE leaked(n integer); INSERT INTO leaked(n) VALUES (1);",
-                    },
+    definition = {
+        "nodes": [
+            {
+                "id": "wait",
+                "display_name": "wait",
+                "operator": "not_sql",
+                "config": {
+                    "data_source": "warehouse",
+                    "sql": "CREATE TABLE leaked(n integer); INSERT INTO leaked(n) VALUES (1);",
                 },
-                {
-                    "id": "later",
-                    "display_name": "later",
-                    "operator": "bash",
-                    "config": {"command": f"echo ran > {marker}"},
-                },
-            ],
-            "edges": [{"source": "wait", "target": "later"}],
-        },
-    )
+            },
+            {
+                "id": "later",
+                "display_name": "later",
+                "operator": "bash",
+                "config": {"command": f"echo ran > {marker}"},
+            },
+        ],
+        "edges": [{"source": "wait", "target": "later"}],
+    }
+    dag_created = client.post("/dags", json={"name": "not-sql"})
+    assert dag_created.status_code == 201, dag_created.text
+    dag_id = dag_created.json()["id"]
+    refused = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert refused.status_code == 422, refused.text
+    assert "unknown operator: not_sql" in refused.json()["detail"]
+    with get_session_factory()() as session:
+        version = DagVersion(
+            dag_id=dag_id,
+            version=1,
+            definition=definition,
+            published=True,
+            archived=False,
+        )
+        session.add(version)
+        session.flush()
+        dag = session.get(Dag, dag_id)
+        dag.active_version_id = version.id
+        session.commit()
     run_id = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"}).json()["id"]
     assert poll_once() == run_id
     body = client.get(f"/runs/{run_id}").json()

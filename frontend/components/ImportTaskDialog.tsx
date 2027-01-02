@@ -147,7 +147,26 @@ export function ImportTaskDialog({
     }
   }
 
-  const missing = preview?.warnings.missing_connections ?? [];
+  const missingConnections = preview?.warnings.missing_connections ?? [];
+  const missingTasks = preview?.warnings.missing_tasks ?? [];
+  const missingVariables = preview?.warnings.missing_variables ?? [];
+  const missingPlugins = preview?.warnings.missing_plugins ?? [];
+  const envNotes = preview?.environment_notes ?? null;
+  const hasAlertNotes =
+    envNotes !== null &&
+    (envNotes.failure_alerts.alert_on_failure ||
+      envNotes.failure_alerts.email_to_count > 0 ||
+      envNotes.failure_alerts.email_cc_count > 0 ||
+      envNotes.failure_alerts.email_bcc_count > 0 ||
+      envNotes.failure_alerts.has_webhook_path);
+  const hasEnvNotes =
+    envNotes !== null &&
+    (envNotes.file_paths.length > 0 || envNotes.run_as_user !== null || hasAlertNotes);
+  const hasWarnings =
+    missingConnections.length > 0 ||
+    missingTasks.length > 0 ||
+    missingVariables.length > 0 ||
+    missingPlugins.length > 0;
 
   return (
     <Dialog
@@ -169,22 +188,30 @@ export function ImportTaskDialog({
             data-testid="import-preview"
             className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto rounded-lg border border-border bg-surface-2/60 p-3 text-xs"
           >
-            {missing.length > 0 ? (
+            {missingConnections.length > 0 ? (
               <div
                 role="alert"
                 data-testid="import-missing-connections"
                 className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
               >
                 <p className="font-medium text-foreground">
-                  Missing connections ({missing.length})
+                  Missing connections ({missingConnections.length})
                 </p>
                 <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
-                  {missing.map((item, index) => (
+                  {missingConnections.map((item, index) => (
                     <li key={`${item.node_id}-${item.field}-${item.kind}-${item.name}-${index}`}>
                       <span className="font-mono">
                         {item.node_id}.{item.field}
                       </span>{" "}
-                      · {item.kind} &quot;{item.name}&quot; will be left unbound.
+                      {item.field === "python_sdk" ? (
+                        <span className="rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[10px] text-foreground">
+                          Python SDK
+                        </span>
+                      ) : null}{" "}
+                      · {item.kind} &quot;{item.name}&quot;{" "}
+                      {item.field === "python_sdk"
+                        ? "not found in target environment."
+                        : "will be left unbound."}
                     </li>
                   ))}
                 </ul>
@@ -192,7 +219,114 @@ export function ImportTaskDialog({
                   Bind the missing connections on the Design canvas before publishing.
                 </p>
               </div>
-            ) : (
+            ) : null}
+            {missingTasks.length > 0 ? (
+              <div
+                role="alert"
+                data-testid="import-missing-tasks"
+                className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
+              >
+                <p className="font-medium text-foreground">
+                  Missing tasks ({missingTasks.length})
+                </p>
+                <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
+                  {missingTasks.map((item, index) => (
+                    <li key={`${item.node_id}-${item.field}-${item.name}-${index}`}>
+                      <span className="font-mono">
+                        {item.node_id}.{item.field}
+                      </span>{" "}
+                      · task &quot;{item.name}&quot; will be left unbound.
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-fg-muted">
+                  Re-select target tasks on the Design canvas before publishing.
+                </p>
+              </div>
+            ) : null}
+            {missingVariables.length > 0 ? (
+              <div
+                role="alert"
+                data-testid="import-missing-variables"
+                className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
+              >
+                <p className="font-medium text-foreground">
+                  Missing variables ({missingVariables.length})
+                </p>
+                <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
+                  {missingVariables.map((item, index) => (
+                    <li key={`${item.node_id}-${item.key}-${index}`}>
+                      <span className="font-mono">{item.node_id}</span> ·{" "}
+                      <span className="font-mono">{`{{ var.${item.key} }}`}</span> is not
+                      defined in visible Variables.
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-fg-muted">
+                  Create missing centralized Variables before running this task.
+                </p>
+              </div>
+            ) : null}
+            {missingPlugins.length > 0 ? (
+              <div
+                role="alert"
+                data-testid="import-missing-plugins"
+                className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
+              >
+                <p className="font-medium text-foreground">
+                  Missing plugins ({missingPlugins.length})
+                </p>
+                <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
+                  {missingPlugins.map((item, index) => (
+                    <li key={`${item.node_id}-${item.operator}-${index}`}>
+                      <span className="font-mono">{item.node_id}</span> · operator{" "}
+                      <span className="font-mono">&quot;{item.operator}&quot;</span> is not
+                      installed.
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-fg-muted">
+                  Draft import is allowed, but publishing is blocked until the plugin is
+                  installed.
+                </p>
+              </div>
+            ) : null}
+            {hasEnvNotes && envNotes ? (
+              <div
+                data-testid="import-environment-notes"
+                className="space-y-1 rounded-md border border-sky-500/40 bg-sky-500/10 p-2"
+              >
+                <p className="font-medium text-foreground">Environment checks</p>
+                <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
+                  {envNotes.file_paths.map((item, index) => (
+                    <li key={`${item.node_id}-${item.field}-${item.path}-${index}`}>
+                      <span className="font-mono">
+                        {item.node_id}.{item.field}
+                      </span>
+                      : <span className="font-mono">{item.path}</span>
+                    </li>
+                  ))}
+                  {envNotes.run_as_user ? (
+                    <li>
+                      Run-as user: <span className="font-mono">{envNotes.run_as_user}</span>
+                    </li>
+                  ) : null}
+                  {hasAlertNotes ? (
+                    <li>
+                      Failure alerts: To {envNotes.failure_alerts.email_to_count} · Cc{" "}
+                      {envNotes.failure_alerts.email_cc_count} · Bcc{" "}
+                      {envNotes.failure_alerts.email_bcc_count} · Webhook path:{" "}
+                      {envNotes.failure_alerts.has_webhook_path ? "configured" : "none"}
+                    </li>
+                  ) : null}
+                </ul>
+                <p className="text-fg-muted">
+                  Verify environment-specific paths, runtime user, and alert recipients
+                  before publishing.
+                </p>
+              </div>
+            ) : null}
+            {hasWarnings ? null : (
               <p className="font-medium text-emerald-700 dark:text-emerald-300">
                 All referenced connections matched and will be re-bound by name.
               </p>

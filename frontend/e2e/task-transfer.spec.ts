@@ -288,6 +288,96 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
     missingDraft.definition.nodes.find((node) => node.id === "db")?.config.data_source,
   ).toBeNull();
 
+  // Preflight warnings for legacy missing task_refs, missing variable, Python SDK
+  // get_connection, missing plugin, and environment checks remain non-blocking.
+  const preflightDocument = {
+    schema_version: 1,
+    task: { name: `E2E Preflight ${suffix}` },
+    definition: {
+      nodes: [
+        {
+          id: "trig",
+          display_name: "Trigger",
+          operator: "trigger_task",
+          config: { target_dag_id: importedId },
+          position: { x: 40, y: 120 },
+        },
+        {
+          id: "sh",
+          display_name: "Shell",
+          operator: "bash",
+          config: {
+            command: "echo {{ var.E2E_MISSING_VAR }}",
+            script_path: "/srv/e2e/job.sh",
+          },
+          position: { x: 240, y: 120 },
+        },
+        {
+          id: "py",
+          display_name: "Python",
+          operator: "python",
+          config: {
+            mode: "inline",
+            code: "import taskops\ntaskops.get_connection('E2E Missing SDK DB', kind='data_source')\n",
+          },
+          position: { x: 440, y: 120 },
+        },
+        {
+          id: "ext",
+          display_name: "Custom",
+          operator: "e2e_missing_plugin",
+          config: {},
+          position: { x: 640, y: 120 },
+        },
+      ],
+      edges: [],
+    },
+    connection_refs: {},
+    failure_alerts: {
+      alert_on_failure: true,
+      email_enabled: true,
+      email_to: ["ops@example.com"],
+      email_cc: [],
+      email_bcc: [],
+      webhook_enabled: true,
+      webhook_path: "/hooks/e2e",
+    },
+  };
+  await page.goto("/tasks");
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /Import JSON/ }).click();
+  const preflightDialog = page.getByRole("dialog");
+  await page.locator("#import-task-json").fill(JSON.stringify(preflightDocument));
+  await chooseSelect(page.locator("#import-task-folder"), `E2E Transfer Folder ${suffix}`);
+  await preflightDialog.getByRole("button", { name: "Preview" }).click();
+  await expect(preflightDialog.getByTestId("import-missing-connections")).toContainText(
+    "Python SDK",
+  );
+  await expect(preflightDialog.getByTestId("import-missing-tasks")).toContainText(
+    "Missing tasks (1)",
+  );
+  await expect(preflightDialog.getByTestId("import-missing-variables")).toContainText(
+    "E2E_MISSING_VAR",
+  );
+  await expect(preflightDialog.getByTestId("import-missing-plugins")).toContainText(
+    "e2e_missing_plugin",
+  );
+  await expect(preflightDialog.getByTestId("import-environment-notes")).toContainText(
+    "/srv/e2e/job.sh",
+  );
+  await preflightDialog.getByRole("button", { name: "Import task" }).click();
+  await page.waitForURL(/\/tasks\/\d+\?tab=design$/);
+  const preflightId = Number.parseInt(
+    /\/tasks\/(\d+)/.exec(new URL(page.url()).pathname)?.[1] ?? "",
+    10,
+  );
+  const preflightDraft = (await json(
+    await page.request.get(`/api/dags/${preflightId}/draft`),
+  )) as { definition: { nodes: Array<{ id: string; config: Record<string, unknown> }> } };
+  expect(
+    preflightDraft.definition.nodes.find((node) => node.id === "trig")?.config.target_dag_id,
+  ).toBeNull();
+
   // Clone the re-bound imported task from its actions menu into an independent
   // Draft copy, then verify 409 duplicate-name handling stays in the dialog.
   await page.goto(`/tasks/${importedId}`);

@@ -5,6 +5,7 @@ import {
   explainTransferError,
   filenameFromDisposition,
   parseImportDocumentText,
+  readEnvironmentNotes,
   readImportResult,
   readWarnings,
   slugifyTaskName,
@@ -83,13 +84,72 @@ describe("import result readers", () => {
           { node_id: "db", field: "data_source", kind: "data_source", name: "Prod DB" },
           { node_id: "bad" },
         ],
+        missing_tasks: [
+          { node_id: "trig", field: "target_dag_id", name: "Child Task" },
+          { node_id: "bad" },
+        ],
+        missing_variables: [
+          { node_id: "sh", key: "API_HOST" },
+          { key: "NO_NODE" },
+        ],
+        missing_plugins: [
+          { node_id: "custom", operator: "acme_op" },
+          { node_id: "bad" },
+        ],
       }),
     ).toEqual({
       missing_connections: [
         { node_id: "db", field: "data_source", kind: "data_source", name: "Prod DB" },
       ],
+      missing_tasks: [
+        { node_id: "trig", field: "target_dag_id", name: "Child Task" },
+      ],
+      missing_variables: [{ node_id: "sh", key: "API_HOST" }],
+      missing_plugins: [{ node_id: "custom", operator: "acme_op" }],
     });
-    expect(readWarnings(null)).toEqual({ missing_connections: [] });
+    expect(readWarnings(null)).toEqual({
+      missing_connections: [],
+      missing_tasks: [],
+      missing_variables: [],
+      missing_plugins: [],
+    });
+    expect(
+      readEnvironmentNotes({
+        file_paths: [
+          { node_id: "py", field: "script", path: "jobs/run.py" },
+          { node_id: "bad" },
+        ],
+        run_as_user: "taskrunner",
+        failure_alerts: {
+          alert_on_failure: true,
+          email_to_count: 2,
+          email_cc_count: 1,
+          email_bcc_count: 0,
+          has_webhook_path: true,
+        },
+      }),
+    ).toEqual({
+      file_paths: [{ node_id: "py", field: "script", path: "jobs/run.py" }],
+      run_as_user: "taskrunner",
+      failure_alerts: {
+        alert_on_failure: true,
+        email_to_count: 2,
+        email_cc_count: 1,
+        email_bcc_count: 0,
+        has_webhook_path: true,
+      },
+    });
+    expect(readEnvironmentNotes(null)).toEqual({
+      file_paths: [],
+      run_as_user: null,
+      failure_alerts: {
+        alert_on_failure: false,
+        email_to_count: 0,
+        email_cc_count: 0,
+        email_bcc_count: 0,
+        has_webhook_path: false,
+      },
+    });
   });
 
   it("reads a dry-run preview and a committed import result", () => {
