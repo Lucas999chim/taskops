@@ -269,7 +269,7 @@ def test_max_concurrency_is_an_integer_of_at_least_one_and_null_means_default(cl
     assert cleared.json()["max_concurrency"] is None
 
 
-def test_legacy_connections_gain_a_nullable_max_concurrency(pg_schema_engine, monkeypatch):
+def test_unversioned_connections_fail_fast(pg_schema_engine, monkeypatch):
     engine = pg_schema_engine
     with engine.begin() as connection:
         connection.execute(
@@ -290,28 +290,24 @@ def test_legacy_connections_gain_a_nullable_max_concurrency(pg_schema_engine, mo
         )
         connection.execute(
             text(
-                """
-                CREATE TABLE hosts (
-                    id SERIAL PRIMARY KEY,
-                    name VARCHAR(255) NOT NULL UNIQUE,
-                    hostname VARCHAR(255) NOT NULL,
-                    port INTEGER NOT NULL DEFAULT 22,
-                    username VARCHAR(255),
-                    credential_ref VARCHAR(255),
-                    created_at TIMESTAMP DEFAULT now() NOT NULL,
-                    updated_at TIMESTAMP DEFAULT now() NOT NULL
-                )
-                """
-            )
-        )
-        connection.execute(
-            text(
                 "INSERT INTO data_sources (name, jdbc_url) VALUES "
                 "('old', 'jdbc:postgresql://127.0.0.1:5432/orchestrator')"
             )
         )
-        connection.execute(text("INSERT INTO hosts (name, hostname) VALUES ('old', '127.0.0.1')"))
 
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    get_settings.cache_clear()
+    reset_engine()
+    try:
+        with pytest.raises(RuntimeError, match="Unversioned non-empty database"):
+            init_db()
+    finally:
+        reset_engine()
+        get_settings.cache_clear()
+
+
+def test_fresh_connections_enforce_nullable_max_concurrency(pg_schema_engine, monkeypatch):
+    engine = pg_schema_engine
     monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
     get_settings.cache_clear()
     reset_engine()
@@ -319,6 +315,15 @@ def test_legacy_connections_gain_a_nullable_max_concurrency(pg_schema_engine, mo
         init_db()
         init_db()
         with get_engine().begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO data_sources (name, jdbc_url) VALUES "
+                    "('fresh-db', 'jdbc:postgresql://127.0.0.1:5432/orchestrator')"
+                )
+            )
+            connection.execute(
+                text("INSERT INTO hosts (name, hostname) VALUES ('fresh-host', '127.0.0.1')")
+            )
             for table in ("data_sources", "hosts"):
                 assert connection.execute(
                     text(f"SELECT max_concurrency FROM {table}")

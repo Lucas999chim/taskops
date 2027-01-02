@@ -1,4 +1,4 @@
-"""Alembic owns the schema: fresh, legacy, versioned, and atomic startup.
+"""Alembic owns the schema: fresh, versioned, unversioned rejection, and atomic startup.
 
 The CI PostgreSQL job sets ``TEST_POSTGRES_URL``; these tests run against one
 isolated schema each, so they never touch another test's tables.
@@ -152,7 +152,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
         assert constraint in _unique_constraint_names(database, table)
 
 
-def test_unversioned_database_is_adopted_without_losing_rows(database):
+def test_unversioned_database_fails_fast_without_modifying_tables(database):
     from app.database import init_db
 
     engine = create_engine(database)
@@ -163,9 +163,6 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
             connection.execute(text("ALTER TABLE attempts DROP COLUMN read_only"))
             connection.execute(text("DROP TABLE run_node_deps"))
             connection.execute(text("DROP TABLE runtime_counters"))
-            # A pre-Alembic database has the partial unique index, but the
-            # model and the baseline revision must also declare it.
-            connection.execute(text("DROP INDEX ux_dags_example_key"))
             connection.execute(
                 text(
                     "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
@@ -175,49 +172,24 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     finally:
         engine.dispose()
 
+    tables_before = _tables(database)
+    dag_cols_before = _columns(database, "dags")
+    attempt_cols_before = _columns(database, "attempts")
+    assert "alembic_version" not in tables_before
+
+    with pytest.raises(RuntimeError, match="Unversioned non-empty database"):
+        init_db()
+
+    assert _tables(database) == tables_before
     assert "alembic_version" not in _tables(database)
-    init_db()
-
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0012_simplify_acls"
-    assert "schedule_cron" in _columns(database, "dags")
-    assert "read_only" in _columns(database, "attempts")
-    assert {"run_node_deps", "runtime_counters"} <= _tables(database)
+    assert _columns(database, "dags") == dag_cols_before
+    assert _columns(database, "attempts") == attempt_cols_before
+    assert "schedule_cron" not in _columns(database, "dags")
+    assert "read_only" not in _columns(database, "attempts")
     assert _scalar(database, "SELECT concurrency FROM dags WHERE name = 'kept'") == 2
-    assert _example_key_index_is_partial(database)
-    assert {
-        "audits_no_update",
-        "audits_no_delete",
-        "attempts_readonly_no_update",
-        "runs_inputs_pinned",
-        "run_input_files_no_update",
-        "run_input_files_no_delete",
-    } <= _triggers(database)
-
-    engine = create_engine(database)
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                text("INSERT INTO dags (name, example_key) VALUES ('one', 'same-key')")
-            )
-        with pytest.raises(IntegrityError):
-            with engine.begin() as connection:
-                connection.execute(
-                    text("INSERT INTO dags (name, example_key) VALUES ('two', 'same-key')")
-                )
-    finally:
-        engine.dispose()
-
-    from app.database import _alembic_config, get_engine, reset_engine
-
-    engine = get_engine()
-    try:
-        with engine.begin() as connection:
-            command.check(_alembic_config(connection))
-    finally:
-        reset_engine()
 
 
-def test_legacy_adoption_stamps_the_baseline_revision(database, monkeypatch):
+def test_unversioned_database_does_not_call_alembic_stamp_or_upgrade(database, monkeypatch):
     import app.database as database_module
 
     engine = create_engine(database)
@@ -228,17 +200,26 @@ def test_legacy_adoption_stamps_the_baseline_revision(database, monkeypatch):
     finally:
         engine.dispose()
 
-    stamps: list[str] = []
-    original = database_module.command.stamp
+    calls: list[tuple[str, str]] = []
+    original_stamp = database_module.command.stamp
+    original_upgrade = database_module.command.upgrade
 
     def record_stamp(config, revision):
-        stamps.append(revision)
-        return original(config, revision)
+        calls.append(("stamp", revision))
+        return original_stamp(config, revision)
+
+    def record_upgrade(config, revision):
+        calls.append(("upgrade", revision))
+        return original_upgrade(config, revision)
 
     monkeypatch.setattr(database_module.command, "stamp", record_stamp)
-    database_module.init_db()
+    monkeypatch.setattr(database_module.command, "upgrade", record_upgrade)
 
-    assert stamps == ["0001_baseline"]
+    with pytest.raises(RuntimeError, match="Unversioned non-empty database"):
+        database_module.init_db()
+
+    assert calls == []
+    assert "alembic_version" not in _tables(database)
 
 
 def test_models_match_the_alembic_head(database):

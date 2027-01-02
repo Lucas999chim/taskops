@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
-from app.database import _migrate_schema, get_engine, get_session_factory
+from app.database import get_session_factory
 from app.models.user_identity import UserIdentity
 from app.services.ldap_auth import set_directory
 from tests.rbac_helpers import add_team_member, create_local_user, create_team
@@ -234,24 +234,6 @@ def test_local_user_admin_flag_stays_synced_between_endpoints(client):
     demoted = client.patch(f"/local-users/{user_id}", json={"is_global_admin": False})
     assert demoted.status_code == 200, demoted.text
     assert _user(client, "sync-local")["is_global_admin"] is False
-
-
-def test_migration_backfills_the_directory_for_existing_local_users(client):
-    create_local_user(client, "backfill-local")
-    with get_session_factory()() as session:
-        session.execute(
-            delete(UserIdentity).where(UserIdentity.username == "backfill-local")
-        )
-        session.commit()
-    with get_engine().begin() as connection:
-        _migrate_schema(connection)
-    with get_session_factory()() as session:
-        row = session.scalar(
-            select(UserIdentity).where(UserIdentity.username == "backfill-local")
-        )
-    assert row is not None
-    assert row.auth_source == "local"
-    assert row.is_active is True
 
 
 def test_removing_a_team_member_keeps_the_directory_and_session(client):
