@@ -8,11 +8,11 @@ schema and may narrow it back down with ``?scope=integration``.
 
 from __future__ import annotations
 
+import html
 import json
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.orm import Session
@@ -73,11 +73,10 @@ def mount_integration_docs(app: FastAPI) -> None:
     ) -> HTMLResponse:
         resolved = resolve_scope(optional_actor(request, session), scope)
         if resolved == "full":
-            response = HTMLResponse(_full_docs_html(app.openapi()))
+            response = HTMLResponse(_offline_docs_html(app.openapi(), embed_schema=True))
         else:
-            response = get_swagger_ui_html(
-                openapi_url="/openapi.json",
-                title=INTEGRATION_TITLE,
+            response = HTMLResponse(
+                _offline_docs_html(integration_schema(app, session), embed_schema=False)
             )
         response.headers.update(_NO_STORE)
         return response
@@ -111,31 +110,94 @@ def resolve_scope(actor, scope: DocScope | None) -> DocScope:
     return "integration"
 
 
-def _full_docs_html(schema: dict) -> str:
-    """Swagger UI with the schema inlined, so no second unauthenticated fetch
-    can silently downgrade an admin's view back to the public subset."""
-    spec = json.dumps(schema).replace("</", "<\\/")
+def _offline_docs_html(schema: dict, *, embed_schema: bool) -> str:
+    """Self-contained offline API reference summary with zero external assets."""
+    info = schema.get("info") if isinstance(schema.get("info"), dict) else {}
+    raw_title = str(info.get("title") or (FULL_TITLE if embed_schema else INTEGRATION_TITLE))
+    heading = f"{FULL_TITLE} API" if embed_schema else raw_title
+    version = str(info.get("version") or "")
+    description = str(info.get("description") or "")
+
+    rows: list[str] = []
+    paths = schema.get("paths") if isinstance(schema.get("paths"), dict) else {}
+    for path in sorted(paths):
+        item = paths.get(path)
+        if not isinstance(item, dict):
+            continue
+        for method in sorted(item):
+            if method.lower() == "parameters":
+                continue
+            operation = item.get(method)
+            if not isinstance(operation, dict):
+                continue
+            summary = str(operation.get("summary") or operation.get("operationId") or "")
+            rows.append(
+                "<tr>"
+                f'<td class="method">{html.escape(method.upper(), quote=True)}</td>'
+                f'<td class="path"><code>{html.escape(str(path), quote=True)}</code></td>'
+                f'<td class="summary">{html.escape(summary, quote=True)}</td>'
+                "</tr>"
+            )
+
+    if rows:
+        endpoints_html = (
+            "<table><thead><tr><th>Method</th><th>Path</th><th>Summary</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table>"
+        )
+    else:
+        endpoints_html = '<p class="empty">No public endpoints are currently enabled.</p>'
+
+    version_html = (
+        f' <span class="version">v{html.escape(version, quote=True)}</span>'
+        if version
+        else ""
+    )
+    description_html = (
+        f'<p class="description">{html.escape(description, quote=True)}</p>'
+        if description
+        else ""
+    )
+    schema_script = ""
+    if embed_schema:
+        spec = json.dumps(schema).replace("</", "<\\/")
+        schema_script = f'\n  <script id="openapi-schema" type="application/json">{spec}</script>'
+
+    escaped_heading = html.escape(heading, quote=True)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{FULL_TITLE} API</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css" />
+  <title>{escaped_heading}</title>
+  <style>
+    :root {{ color-scheme: light dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
+    body {{ margin: 0; padding: 2rem 1.5rem; max-width: 960px; margin-inline: auto; line-height: 1.5; }}
+    header {{ margin-bottom: 1.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding-bottom: 1rem; }}
+    h1 {{ margin: 0 0 0.5rem; font-size: 1.5rem; }}
+    .version {{ font-size: 0.9rem; font-weight: 500; opacity: 0.7; }}
+    .description {{ margin: 0.25rem 0 0.75rem; opacity: 0.85; }}
+    .note {{ margin: 0.5rem 0 0; font-size: 0.95rem; opacity: 0.85; }}
+    a {{ color: inherit; text-decoration: underline; text-underline-offset: 2px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; }}
+    th, td {{ text-align: left; padding: 0.5rem 0.65rem; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); vertical-align: top; }}
+    th {{ font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }}
+    td.method {{ width: 6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 600; white-space: nowrap; }}
+    td.path code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; word-break: break-word; }}
+    .empty {{ opacity: 0.75; font-style: italic; }}
+  </style>
 </head>
 <body>
-  <div id="swagger-ui"></div>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>
-    window.addEventListener("load", function () {{
-      window.ui = SwaggerUIBundle({{
-        spec: {spec},
-        dom_id: "#swagger-ui",
-        deepLinking: true,
-        presets: [SwaggerUIBundle.presets.apis],
-      }});
-    }});
-  </script>
+  <header>
+    <h1>{escaped_heading}{version_html}</h1>
+    {description_html}
+    <p class="note">
+      OpenAPI schema: <a href="/openapi.json"><code>/openapi.json</code></a>.
+      For the interactive API reference, open <code>/api-docs</code> in the TaskOps web console.
+    </p>
+  </header>
+  <main>
+    {endpoints_html}
+  </main>{schema_script}
 </body>
 </html>"""
 

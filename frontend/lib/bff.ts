@@ -5,10 +5,96 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // screen renders the public environment badge before signing in).
 const PUBLIC_BFF_PATHS = new Set(["/api/system/env", "/api/system/brand-icon"]);
 const DEFAULT_SESSION_TTL_HOURS = 12;
+export const DEFAULT_UPSTREAM_TIMEOUT_MS = 60_000;
+export const DEFAULT_AUTH_PROBE_TIMEOUT_MS = 15_000;
 
 export function backendBase(): string {
   const base = process.env.API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
   return base.replace(/\/+$/, "");
+}
+
+export function upstreamTimeoutMs(fallback = DEFAULT_UPSTREAM_TIMEOUT_MS): number {
+  const raw = process.env.BFF_UPSTREAM_TIMEOUT_MS?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : fallback;
+}
+
+export class UpstreamTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Upstream API request timed out after ${timeoutMs}ms`);
+    this.name = "UpstreamTimeoutError";
+  }
+}
+
+export interface UpstreamFetchOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * Fetch an upstream backend URL with a timeout covering only response headers.
+ * The timer is cleared as soon as fetch() resolves so streaming downloads are
+ * never aborted mid-body. Caller aborts propagate without turning into timeouts.
+ */
+export async function upstreamFetch(
+  url: string | URL,
+  init: RequestInit = {},
+  options: UpstreamFetchOptions = {},
+): Promise<Response> {
+  const timeoutMs =
+    options.timeoutMs !== undefined &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? Math.round(options.timeoutMs)
+      : upstreamTimeoutMs();
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const callerSignal = options.signal ?? init.signal ?? undefined;
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      onCallerAbort();
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (timedOut) {
+      throw new UpstreamTimeoutError(timeoutMs);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+}
+
+export function upstreamErrorResponse(error: unknown): Response {
+  const timedOut = error instanceof UpstreamTimeoutError;
+  const status = timedOut ? 504 : 502;
+  const detail = timedOut
+    ? "Upstream API request timed out"
+    : "Upstream API unavailable";
+  const headers = new Headers({ "content-type": "application/json" });
+  applyPrivateNoStore(headers);
+  return new Response(JSON.stringify({ detail }), { status, headers });
 }
 
 const FORWARDED_BROWSER_HEADERS = [

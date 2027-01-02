@@ -5,6 +5,7 @@ from app.services.xcom import (
     ExpandSite,
     TemplateScope,
     XcomError,
+    _value,
     parse_xcom_log,
     parse_xcom_typed,
     render_templates,
@@ -180,3 +181,30 @@ def test_plain_and_nested_sites_expand_once_without_mutating_the_input():
     assert rendered["sheets"][0]["sql"] == "select 'O''Brien'"
     assert rendered["headers"][0] == {"name": "X-eu; west", "value": "a, b c"}
     assert rendered["sheets"] is not sheets
+
+
+def test_parse_rejects_non_finite_floats_at_publish_time():
+    import pytest
+
+    for raw in ("Infinity", "-Infinity", "NaN", "1e309", "-1e309"):
+        with pytest.raises(XcomError, match="xcom value is not finite: n"):
+            parse_xcom_log(f'XCOM {{"n": {raw}}}')
+        with pytest.raises(XcomError, match="xcom value is not finite: n"):
+            parse_xcom_typed(f'XCOM {{"n": {raw}}}')
+
+    for bad in (float("inf"), float("-inf"), float("nan")):
+        with pytest.raises(XcomError, match="xcom value is not finite"):
+            _value(bad)
+
+    assert parse_xcom_log(
+        'XCOM {"z": 0.0, "nz": -0.0, "f": 1.25, "sci": 1e-5, "ok": true, "no": false, "i": 42, "s": "hi"}'
+    ) == {
+        "z": "0.0",
+        "nz": "-0.0",
+        "f": "1.25",
+        "sci": "1e-05",
+        "ok": "true",
+        "no": "false",
+        "i": "42",
+        "s": "hi",
+    }

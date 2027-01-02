@@ -94,56 +94,59 @@ export function RunsView() {
     window.dispatchEvent(new Event(TAB_CHANGE_EVENT));
   }, [canViewNodeRuns, tasksLoaded, tab]);
 
-  if (!canViewNodeRuns) {
-    return (
-      <>
-        <PageHeader title="Runs" />
-        <div role="tabpanel" aria-label="Task Runs">
-          <TaskRunsView tasks={tasks} />
-        </div>
-      </>
-    );
-  }
-
   return (
     <>
       <PageHeader title="Runs" />
 
-      <div
-        role="tablist"
-        aria-label="Runs views"
-        className="mb-5 inline-flex items-center gap-1 rounded-xl border border-border bg-surface-2/70 p-1"
-      >
-        {TABS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.value;
-          return (
-            <button
-              key={item.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => selectTab(item.value)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
-                active
-                  ? "bg-surface text-foreground shadow-sm"
-                  : "text-fg-muted hover:text-fg-secondary",
-              )}
-            >
-              <Icon className="size-4" aria-hidden="true" />
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+      {canViewNodeRuns && (
+        <div
+          role="tablist"
+          aria-label="Runs views"
+          className="mb-5 inline-flex items-center gap-1 rounded-xl border border-border bg-surface-2/70 p-1"
+        >
+          {TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => selectTab(item.value)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
+                  active
+                    ? "bg-surface text-foreground shadow-sm"
+                    : "text-fg-muted hover:text-fg-secondary",
+                )}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      <div hidden={activeTab !== "task-runs"} role="tabpanel" aria-label="Task Runs">
+      <div
+        key="task-runs-panel"
+        hidden={activeTab !== "task-runs"}
+        role="tabpanel"
+        aria-label="Task Runs"
+      >
         <TaskRunsView tasks={tasks} />
       </div>
-      <div hidden={activeTab !== "node-runs"} role="tabpanel" aria-label="Node Runs">
-        <NodeRunsView tasks={nodeRunTasks} hasAnyTasks={tasks.length > 0} />
-      </div>
+      {canViewNodeRuns && (
+        <div
+          key="node-runs-panel"
+          hidden={activeTab !== "node-runs"}
+          role="tabpanel"
+          aria-label="Node Runs"
+        >
+          <NodeRunsView tasks={nodeRunTasks} hasAnyTasks={tasks.length > 0} />
+        </div>
+      )}
     </>
   );
 }

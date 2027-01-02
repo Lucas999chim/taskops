@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  UpstreamTimeoutError,
   backendBase,
   clearedSessionCookieOptions,
   clientIp,
@@ -11,19 +13,33 @@ import {
   isStateChanging,
   sessionMaxAgeSeconds,
   sessionCookieOptions,
+  upstreamErrorResponse,
+  upstreamFetch,
+  upstreamTimeoutMs,
 } from "./bff";
+
+const mockCookieGet = vi.fn();
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: mockCookieGet }),
+}));
 
 const originalBase = process.env.API_BASE_URL;
 const originalPublicBase = process.env.NEXT_PUBLIC_API_BASE_URL;
 const originalTtl = process.env.SESSION_ABSOLUTE_TTL_HOURS;
+const originalUpstreamTimeout = process.env.BFF_UPSTREAM_TIMEOUT_MS;
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  mockCookieGet.mockReset();
   if (originalBase === undefined) delete process.env.API_BASE_URL;
   else process.env.API_BASE_URL = originalBase;
   if (originalPublicBase === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
   else process.env.NEXT_PUBLIC_API_BASE_URL = originalPublicBase;
   if (originalTtl === undefined) delete process.env.SESSION_ABSOLUTE_TTL_HOURS;
   else process.env.SESSION_ABSOLUTE_TTL_HOURS = originalTtl;
+  if (originalUpstreamTimeout === undefined) delete process.env.BFF_UPSTREAM_TIMEOUT_MS;
+  else process.env.BFF_UPSTREAM_TIMEOUT_MS = originalUpstreamTimeout;
 });
 
 function request(url: string, headers: Record<string, string> = {}): Request {
@@ -247,5 +263,150 @@ describe("backend target", () => {
     expect(backendBase()).toBe("http://backend.local:9000");
     delete process.env.NEXT_PUBLIC_API_BASE_URL;
     expect(backendBase()).toBe("http://127.0.0.1:8765");
+  });
+});
+
+describe("upstream timeout and error handling", () => {
+  it("falls back safely when BFF_UPSTREAM_TIMEOUT_MS is missing or invalid", () => {
+    delete process.env.BFF_UPSTREAM_TIMEOUT_MS;
+    expect(upstreamTimeoutMs()).toBe(DEFAULT_UPSTREAM_TIMEOUT_MS);
+    expect(upstreamTimeoutMs(15_000)).toBe(15_000);
+
+    for (const invalid of ["", "   ", "0", "-100", "abc", "Infinity", "NaN"]) {
+      process.env.BFF_UPSTREAM_TIMEOUT_MS = invalid;
+      expect(upstreamTimeoutMs()).toBe(DEFAULT_UPSTREAM_TIMEOUT_MS);
+      expect(upstreamTimeoutMs(15_000)).toBe(15_000);
+    }
+
+    process.env.BFF_UPSTREAM_TIMEOUT_MS = "1234.6";
+    expect(upstreamTimeoutMs()).toBe(1235);
+    expect(upstreamTimeoutMs(15_000)).toBe(1235);
+  });
+
+  it("throws UpstreamTimeoutError on header timeout and maps it to 504 no-store JSON", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+      ),
+    );
+
+    const pending = upstreamFetch("http://api:8765/slow", {}, { timeoutMs: 50 });
+    const assertion = expect(pending).rejects.toBeInstanceOf(UpstreamTimeoutError);
+    await vi.advanceTimersByTimeAsync(50);
+    await assertion;
+
+    const response = upstreamErrorResponse(new UpstreamTimeoutError(50));
+    expect(response.status).toBe(504);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("vary")).toBe("Cookie");
+    expect(await response.json()).toEqual({ detail: "Upstream API request timed out" });
+  });
+
+  it("maps network errors to 502 no-store JSON", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+
+    await expect(upstreamFetch("http://api:8765/down")).rejects.toThrow("fetch failed");
+
+    const response = upstreamErrorResponse(new TypeError("fetch failed"));
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("vary")).toBe("Cookie");
+    expect(await response.json()).toEqual({ detail: "Upstream API unavailable" });
+  });
+
+  it("clears the timer once headers arrive so streaming downloads are not aborted", async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        return new Response(body, { status: 200 });
+      }),
+    );
+
+    const response = await upstreamFetch(
+      "http://api:8765/runs/1/artifacts/large.zip",
+      {},
+      { timeoutMs: 25 },
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(aborted).toBe(false);
+
+    const reader = response.body!.getReader();
+    streamController!.enqueue(new Uint8Array([1, 2, 3]));
+    streamController!.close();
+    const chunk = await reader.read();
+    expect(Array.from(chunk.value!)).toEqual([1, 2, 3]);
+    expect(aborted).toBe(false);
+  });
+
+  it("propagates caller aborts without misreporting them as upstream timeouts", async () => {
+    const caller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("caller cancelled", "AbortError"));
+          });
+        }),
+      ),
+    );
+
+    const pending = upstreamFetch(
+      "http://api:8765/cancelled",
+      {},
+      { timeoutMs: 5_000, signal: caller.signal },
+    );
+    caller.abort();
+    await expect(pending).rejects.toSatisfy(
+      (err: unknown) => !(err instanceof UpstreamTimeoutError),
+    );
+  });
+
+  it("keeps auth/logout clearing the cookie with 204 when upstream times out", async () => {
+    vi.useFakeTimers();
+    process.env.BFF_UPSTREAM_TIMEOUT_MS = "20";
+    mockCookieGet.mockReturnValue({ value: "tok-123" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+      ),
+    );
+
+    const { POST } = await import("@/app/api/auth/logout/route");
+    const pending = POST(request("http://frontend.local/api/auth/logout"));
+    await vi.advanceTimersByTimeAsync(25);
+    const response = await pending;
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("set-cookie")).toContain("session=");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
   });
 });

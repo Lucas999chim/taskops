@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import io
 import json
 import struct
@@ -14,6 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, PngImagePlugin
 
+from app.api.admin_routes import update_brand_icon
 from app.database import get_session_factory
 from app.models.system_setting import SystemSetting
 from app.services.brand_icon import (
@@ -130,6 +132,10 @@ def _audits(client) -> list[dict]:
     response = client.get("/audits?limit=100")
     assert response.status_code == 200, response.text
     return response.json()["items"]
+
+
+def test_update_brand_icon_is_sync_endpoint() -> None:
+    assert inspect.iscoroutinefunction(update_brand_icon) is False
 
 
 @pytest.mark.parametrize(("filename", "data", "declared_type"), FORMATS)

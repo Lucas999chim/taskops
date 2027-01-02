@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+
+from app.api.integration_docs import _offline_docs_html
 from tests.rbac_helpers import create_local_user, login
 
 INTEGRATION_OPERATIONS = {
@@ -62,12 +65,33 @@ def test_non_admin_scope_full_is_forbidden(client):
     assert "/service-accounts" not in response.text
 
 
+_EXTERNAL_ASSET_RE = re.compile(
+    r"""(?:src|href)\s*=\s*["']https?://|@import\s+["']?https?://|url\(\s*["']?https?://""",
+    re.IGNORECASE,
+)
+
+
+def _assert_offline_docs(html: str) -> None:
+    lower = html.lower()
+    assert "cdn.jsdelivr.net" not in lower
+    assert "swaggeruibundle" not in lower
+    assert "swagger-ui" not in lower
+    assert _EXTERNAL_ASSET_RE.search(html) is None, html[:400]
+
+
 def test_non_admin_docs_stays_on_integration_subset(client):
     client.headers.pop("Authorization", None)
     docs = client.get("/docs", headers={"Authorization": "Bearer not-a-session"})
     assert docs.status_code == 200, docs.text
+    _assert_offline_docs(docs.text)
     assert "TaskOps Integration API" in docs.text
+    assert "/openapi.json" in docs.text
+    assert "/api-docs" in docs.text
     assert "/service-accounts" not in docs.text
+    assert "openapi-schema" not in docs.text
+    assert docs.headers["cache-control"] == "private, no-store"
+    vary = {part.strip() for part in docs.headers["vary"].split(",")}
+    assert {"Cookie", "Authorization"} <= vary
 
 
 def test_global_admin_defaults_to_full_schema(client):
@@ -89,7 +113,46 @@ def test_global_admin_can_request_integration_subset(client):
 def test_global_admin_docs_embeds_full_schema(client):
     docs = client.get("/docs")
     assert docs.status_code == 200, docs.text
+    _assert_offline_docs(docs.text)
     assert '"title": "TaskOps"' in docs.text
     assert "/service-accounts" in docs.text
+    assert "/openapi.json" in docs.text
+    assert "/api-docs" in docs.text
     assert "TaskOps Integration API" not in docs.text
+    assert 'id="openapi-schema" type="application/json"' in docs.text
     assert docs.headers["cache-control"] == "private, no-store"
+    vary = {part.strip() for part in docs.headers["vary"].split(",")}
+    assert {"Cookie", "Authorization"} <= vary
+
+
+def test_offline_docs_escapes_html_and_script_closing_tags():
+    schema = {
+        "info": {
+            "title": "Evil <script>alert(1)</script>",
+            "version": "1.0<b>",
+            "description": "desc </script><img src=x onerror=alert(1)>",
+        },
+        "paths": {
+            "/items/{id}": {
+                "get": {
+                    "summary": "Read </script><script>evil()</script>",
+                }
+            }
+        },
+    }
+    rendered = _offline_docs_html(schema, embed_schema=True)
+    _assert_offline_docs(rendered)
+    markup_only, embedded_json = rendered.split('<script id="openapi-schema"', 1)
+    assert "<script>alert(1)</script>" not in markup_only
+    assert "<script>evil()</script>" not in markup_only
+    assert "<img src=x" not in markup_only
+    assert "&lt;/script&gt;&lt;script&gt;evil()&lt;/script&gt;" in markup_only
+    assert "&lt;img src=x" in markup_only
+    assert "<\\/script>" in embedded_json
+    assert "</script>" not in embedded_json.split("</script>", 1)[0]
+
+    rendered_public = _offline_docs_html(schema, embed_schema=False)
+    _assert_offline_docs(rendered_public)
+    assert "openapi-schema" not in rendered_public
+    assert "<script>alert(1)</script>" not in rendered_public
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered_public

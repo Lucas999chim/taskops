@@ -11,6 +11,8 @@ import {
   isPublicBffRequest,
   isSameOrigin,
   isStateChanging,
+  upstreamErrorResponse,
+  upstreamFetch,
 } from "@/lib/bff";
 
 const FORWARDED_RESPONSE_HEADERS = [
@@ -86,13 +88,23 @@ async function proxy(request: Request): Promise<Response> {
     headers.set("x-real-ip", clientIp(request));
   }
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  const upstream = await fetch(target, {
-    method: request.method,
-    headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-    cache: "no-store",
-    redirect: "manual",
-  });
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+  let upstream: Response;
+  try {
+    upstream = await upstreamFetch(
+      target,
+      {
+        method: request.method,
+        headers,
+        body,
+        cache: "no-store",
+        redirect: "manual",
+      },
+      { signal: request.signal },
+    );
+  } catch (error) {
+    return upstreamErrorResponse(error);
+  }
   const responseHeaders = new Headers();
   for (const name of FORWARDED_RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);

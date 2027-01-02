@@ -713,7 +713,7 @@ def update_examples_setting(
 
 
 @router.put("/admin/settings/brand-icon")
-async def update_brand_icon(
+def update_brand_icon(
     request: Request,
     file: UploadFile = File(...),
     session: Session = Depends(get_db),
@@ -723,9 +723,9 @@ async def update_brand_icon(
     if not is_global_admin(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     try:
-        data = await file.read(MAX_BRAND_ICON_BYTES + 1)
+        data = file.file.read(MAX_BRAND_ICON_BYTES + 1)
     finally:
-        await file.close()
+        file.file.close()
     if len(data) > MAX_BRAND_ICON_BYTES:
         raise HTTPException(
             status_code=413,

@@ -152,7 +152,7 @@ def parse_xcom_log(text: str) -> dict[str, str]:
     """Collect XCOM object lines as strings. Other lines are ignored."""
     rendered: dict[str, str] = {}
     for key, value in _collect_xcom(text).items():
-        text_value = _value(value)
+        text_value = _value(value, key)
         if text_value is None:
             raise XcomError(f"xcom value must be a string: {key}")
         rendered[key] = text_value
@@ -176,9 +176,7 @@ def xcom_line(payload: dict[str, object]) -> str:
             raise XcomError("xcom key is invalid")
         if isinstance(value, (dict, list, tuple)):
             raise XcomError(f"xcom value must be a string: {key}")
-        if isinstance(value, float) and not math.isfinite(value):
-            raise XcomError(f"xcom value is not finite: {key}")
-        rendered = _value(value)
+        rendered = _value(value, key)
         if rendered is None:
             raise XcomError(f"xcom value must be a string: {key}")
         if len(rendered) > _MAX_VALUE:
@@ -203,7 +201,7 @@ def _collect_xcom(text: str) -> dict[str, object]:
         for key, value in body.items():
             if not isinstance(key, str) or _KEY.fullmatch(key) is None:
                 raise XcomError("xcom key is invalid")
-            rendered = _value(value)
+            rendered = _value(value, key)
             if rendered is None:
                 raise XcomError(f"xcom value must be a string: {key}")
             if len(rendered) > _MAX_VALUE:
@@ -583,13 +581,19 @@ def _sql_literal(name: str, text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def _value(value: object) -> str | None:
+def _value(value: object, key: str | None = None) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
-    if isinstance(value, float) and value == value:
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise XcomError(
+                f"xcom value is not finite: {key}"
+                if key is not None
+                else "xcom value is not finite"
+            )
         return str(value)
     return None

@@ -2,11 +2,14 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import {
+  DEFAULT_AUTH_PROBE_TIMEOUT_MS,
   SESSION_COOKIE,
   applyPrivateNoStore,
   backendBase,
   clearedSessionCookieOptions,
   clientIp,
+  upstreamFetch,
+  upstreamTimeoutMs,
 } from "@/lib/bff";
 
 /**
@@ -25,15 +28,22 @@ export async function GET(request: Request): Promise<NextResponse> {
     return response;
   }
   try {
-    const upstream = await fetch(`${backendBase()}/auth/me`, {
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${token}`,
-        "x-real-ip": clientIp(request),
+    const upstream = await upstreamFetch(
+      `${backendBase()}/auth/me`,
+      {
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${token}`,
+          "x-real-ip": clientIp(request),
+        },
+        cache: "no-store",
+        redirect: "manual",
       },
-      cache: "no-store",
-      redirect: "manual",
-    });
+      {
+        timeoutMs: upstreamTimeoutMs(DEFAULT_AUTH_PROBE_TIMEOUT_MS),
+        signal: request.signal,
+      },
+    );
     if (upstream.status === 401 || upstream.status === 403) {
       const response = NextResponse.json({ authenticated: false, user: null });
       applyPrivateNoStore(response.headers);
