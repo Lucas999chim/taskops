@@ -325,9 +325,6 @@ def _apply_skip(attempt_id: int, identity: str, cause: str | None = None) -> str
 def _publish_success(
     attempt_id: int, identity: str, context: _ExecutionContext
 ) -> bool:
-    requested = context.dag_pass or bool(context.node.get("pass_output_to_downstream", False))
-    if not requested:
-        return True
     text = ""
     if context.log_path.is_file():
         text = context.log_path.read_text(encoding="utf-8", errors="replace")

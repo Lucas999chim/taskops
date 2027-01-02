@@ -46,9 +46,18 @@ def test_parse_rejects_invalid_json_objects_and_size():
     try:
         parse_xcom_log("XCOM nope")
     except XcomError as exc:
-        assert exc.reason == "xcom json is invalid"
+        assert exc.reason == "xcom json is invalid: Expecting value (col 1)"
     else:
         raise AssertionError("invalid json should fail")
+
+    secret = "super-secret-value-should-not-leak"
+    try:
+        parse_xcom_log(f'XCOM {{"rows": "{secret}"}}\\n')
+    except XcomError as exc:
+        assert exc.reason.startswith("xcom json is invalid: Extra data (col ")
+        assert secret not in exc.reason
+    else:
+        raise AssertionError("trailing literal newline should fail")
 
     try:
         parse_xcom_log('XCOM ["a"]')

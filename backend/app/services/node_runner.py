@@ -292,12 +292,7 @@ def _run_operator(
         append_log(log_path, "control node reached the node runner", level="ERROR")
         return OperatorOutcome("failed", "control node", retryable=False)
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
-    requested = dag_pass or bool(node.get("pass_output_to_downstream", False))
-    append_log(
-        log_path,
-        "pass_output_to_downstream is true" if requested else "pass_output_to_downstream is false",
-        level="INFO",
-    )
+    del dag_pass
     raw = dict(config)
     try:
         sites = expand_sites(operator)

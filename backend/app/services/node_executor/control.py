@@ -22,7 +22,6 @@ from app.database import (
 from app.errors import ConcurrencyConflict
 from app.models.attempt import Attempt, AttemptStatus
 from app.models.attempt_xcom import AttemptXcom
-from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.graph import (
@@ -370,18 +369,13 @@ def _evaluate_short_circuit(
     extra: dict[str, object] = {
         "selected_nodes": list(outcome.selected_downstream or ()),
     }
-    dag = session.get(Dag, run.dag_id)
-    requested = bool(dag and dag.pass_output_to_downstream) or bool(
-        node.get("pass_output_to_downstream", False)
+    _store_control_xcom(
+        session,
+        run_id=run.id,
+        node_id=attempt.node_id or "",
+        attempt_id=attempt.id,
+        payload={"proceed": proceed},
     )
-    if requested:
-        _store_control_xcom(
-            session,
-            run_id=run.id,
-            node_id=attempt.node_id or "",
-            attempt_id=attempt.id,
-            payload={"proceed": proceed},
-        )
     return AttemptStatus.SUCCESS, started, extra, True, False
 
 
@@ -608,18 +602,13 @@ def _evaluate_external_sensor(
                         f"{EXTERNAL_TASK_SENSOR_OPERATOR} xcom skipped: {exc.reason}",
                         level="WARN",
                     )
-                dag = session.get(Dag, run.dag_id)
-                requested = bool(dag and dag.pass_output_to_downstream) or bool(
-                    node.get("pass_output_to_downstream", False)
+                _store_control_xcom(
+                    session,
+                    run_id=run.id,
+                    node_id=attempt.node_id or "",
+                    attempt_id=attempt.id,
+                    payload=payload,
                 )
-                if requested:
-                    _store_control_xcom(
-                        session,
-                        run_id=run.id,
-                        node_id=attempt.node_id or "",
-                        attempt_id=attempt.id,
-                        payload=payload,
-                    )
             append_log(
                 log_path,
                 exited_message(EXTERNAL_TASK_SENSOR_OPERATOR, 0, detail),
@@ -918,18 +907,13 @@ def _trigger_task_success(
             f"{TRIGGER_TASK_OPERATOR} xcom skipped: {exc.reason}",
             level="WARN",
         )
-    dag = session.get(Dag, run.dag_id)
-    requested = bool(dag and dag.pass_output_to_downstream) or bool(
-        node.get("pass_output_to_downstream", False)
+    _store_control_xcom(
+        session,
+        run_id=run.id,
+        node_id=attempt.node_id or "",
+        attempt_id=attempt.id,
+        payload=payload,
     )
-    if requested:
-        _store_control_xcom(
-            session,
-            run_id=run.id,
-            node_id=attempt.node_id or "",
-            attempt_id=attempt.id,
-            payload=payload,
-        )
     append_log(
         log_path,
         exited_message(

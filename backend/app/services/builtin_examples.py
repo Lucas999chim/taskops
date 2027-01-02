@@ -151,7 +151,7 @@ XCOM_DEFINITION = {
             {
                 "command": (
                     "echo 'Extract: reading three sample rows'\n"
-                    "printf 'XCOM {\"rows\": \"3\", \"source\": \"orders.csv\"}\\n'\n"
+                    "echo 'XCOM {\"rows\": \"3\", \"source\": \"orders.csv\"}'\n"
                 )
             },
             position=(300, 180),
@@ -182,7 +182,7 @@ XCOM_DEFINITION = {
             {
                 "command": (
                     "echo 'Load: writing summary for {{ xcom.transform.note }}'\n"
-                    "echo 'XCOM loaded={{ xcom.transform.clean }}'\n"
+                    "echo 'XCOM {\"loaded\": \"{{ xcom.transform.clean }}\"}'\n"
                 )
             },
             position=(820, 180),

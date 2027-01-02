@@ -264,7 +264,7 @@ export function OperatorGuideBody({
       >
         <div className="flex flex-wrap items-center gap-1.5">
           {entry.xcom.supported ? (
-            <Badge tone="ok">Share output (XCom) available</Badge>
+            <Badge tone="ok">XCom auto-saved</Badge>
           ) : (
             <Badge tone="off">No XCom output</Badge>
           )}
@@ -331,7 +331,7 @@ export function OperatorAdvancedNotes({ entry }: { entry: OperatorGuideEntry }) 
       {entry.builtin ? (
         <p className="text-[11px] text-fg-muted">
           {KIND_LABEL[entry.kind]} node ·{" "}
-          {entry.xcom.supported ? "Share output (XCom) available" : "No XCom switch"}
+          {entry.xcom.supported ? "XCom auto-saved" : "No XCom output"}
         </p>
       ) : null}
       <BulletList items={entry.advancedNotes} />
@@ -366,7 +366,7 @@ export function OperatorPlaceholderNote({ entry }: { entry: OperatorGuideEntry }
         {entry.xcom.supported
           ? entry.xcom.keys.length > 0
             ? `Outputs: ${entry.xcom.keys.join(", ")}.`
-            : "Share output (XCom) switch is shown, but this node publishes no keys."
+            : "Publishes no XCom keys of its own."
           : "Publishes no XCom output."}
       </p>
     </div>

@@ -529,7 +529,7 @@ test("sql_execute unifies Transaction mode across all 3 options and auto-syncs X
     expect(sqlNode.config.allow_multi_statement).toBeUndefined();
     expect(sqlNode.config.autocommit).toBeUndefined();
 
-    // Publish result two-way sync with Share output (XCom).
+    // Publish result saves fetch_mode without mutating the legacy pass_output_to_downstream field.
     const publishSelect = page.locator('#design-inspector [data-field="fetch_mode"] [role="combobox"]');
     await chooseSelect(publishSelect, "Scalar (first row, first column)");
     await expect(page.getByTestId("sql-execute-xcom-confirmed")).toBeVisible();
@@ -537,7 +537,6 @@ test("sql_execute unifies Transaction mode across all 3 options and auto-syncs X
     draft = await json(await page.request.get(`/api/dags/${dagId}/draft`));
     sqlNode = draft.definition.nodes.find((n) => n.id === "sql1")!;
     expect(sqlNode.config.fetch_mode).toBe("scalar");
-    expect(sqlNode.pass_output_to_downstream).toBe(true);
 
     await chooseSelect(publishSelect, "Do not publish");
     await expect(page.getByTestId("sql-execute-xcom-confirmed")).toHaveCount(0);
@@ -545,7 +544,6 @@ test("sql_execute unifies Transaction mode across all 3 options and auto-syncs X
     draft = await json(await page.request.get(`/api/dags/${dagId}/draft`));
     sqlNode = draft.definition.nodes.find((n) => n.id === "sql1")!;
     expect(sqlNode.config.fetch_mode).toBeUndefined();
-    expect(sqlNode.pass_output_to_downstream).toBe(false);
   } finally {
     await cleanupById(page.request, `/api/dags/${dagId}`);
   }

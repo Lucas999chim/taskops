@@ -90,7 +90,6 @@ def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
         assert payload["log_path"] == f"logs/{dag_id}/{body['id']}/{row['id']}.log"
         assert "bash exited with code 0" in payload["content"]
         assert "started bash" in payload["content"]
-        assert "pass_output_to_downstream is false" in payload["content"]
     stderr = nodes[0]
     # The second node proves order. The first log also keeps stderr with stdout.
     assert "second" not in client.get(
@@ -201,11 +200,10 @@ def test_pass_output_true_does_not_forward(client):
     assert "does not forward output" not in content
     up = next(row for row in body["attempts"] if row["node_id"] == "up")
     up_log = client.get(f"/runs/{run_id}/attempts/{up['id']}/log").json()["content"]
-    assert "pass_output_to_downstream is true" in up_log
     assert "xcom pushed none" in up_log
 
 
-def test_pass_output_false_does_not_publish_xcom(client):
+def test_pass_output_false_auto_publishes_xcom(client):
     dag_id = _version(
         client,
         "xcom-off",
@@ -214,6 +212,7 @@ def test_pass_output_false_does_not_publish_xcom(client):
                 {
                     "id": "up", "display_name": "up",
                     "operator": "bash",
+                    "pass_output_to_downstream": False,
                     "config": {
                         "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
                     },
@@ -230,16 +229,55 @@ def test_pass_output_false_does_not_publish_xcom(client):
     run_id = _trigger(client, dag_id)["id"]
     assert poll_once() == run_id
     body = client.get(f"/runs/{run_id}").json()
-    assert body["status"] == "failed"
+    assert body["status"] == "success"
     by_node = {row["node_id"]: row for row in body["attempts"]}
     assert by_node["up"]["status"] == "success"
-    assert by_node["down"]["status"] == "failed"
+    assert by_node["down"]["status"] == "success"
     up_log = client.get(f"/runs/{run_id}/attempts/{by_node['up']['id']}/log").json()["content"]
     down_log = client.get(f"/runs/{run_id}/attempts/{by_node['down']['id']}/log").json()["content"]
-    assert "pass_output_to_downstream is false" in up_log
-    assert "xcom pushed" not in up_log
-    assert "xcom missing: up.token" in down_log
-    assert "secret-token-zz" not in down_log
+    assert "xcom pushed token" in up_log
+    assert "secret-token-zz" in down_log
+    xcom_resp = client.get(f"/runs/{run_id}/xcom")
+    assert xcom_resp.status_code == 200, xcom_resp.text
+    up_xcom = next(row for row in xcom_resp.json()["attempts"] if row["node_id"] == "up")
+    assert up_xcom["xcom"] == {"status": "ok", "values": {"token": "secret-token-zz"}}
+
+
+def test_legacy_task_json_with_pass_output_flag_imports_cleanly(client):
+    document = {
+        "schema_version": 1,
+        "exported_at": "2026-12-25T00:00:00Z",
+        "task": {
+            "name": "legacy-xcom-flag-import",
+            "description": "Imports legacy pass_output_to_downstream booleans",
+            "concurrency": 1,
+            "pass_output_to_downstream": False,
+        },
+        "connection_refs": {},
+        "definition": {
+            "nodes": [
+                {
+                    "id": "start",
+                    "display_name": "Start",
+                    "operator": "start",
+                    "config": {},
+                    "pass_output_to_downstream": False,
+                    "position": {"x": 40, "y": 120},
+                },
+                {
+                    "id": "step",
+                    "display_name": "Step",
+                    "operator": "bash",
+                    "config": {"command": "echo 'XCOM {\"ok\": true}'"},
+                    "pass_output_to_downstream": True,
+                    "position": {"x": 280, "y": 120},
+                },
+            ],
+            "edges": [{"source": "start", "target": "step"}],
+        },
+    }
+    imported = client.post("/dags/import", json={"document": document})
+    assert imported.status_code in (200, 201), imported.text
 
 
 def test_pass_output_true_pushes_keys_for_a_direct_child(client):

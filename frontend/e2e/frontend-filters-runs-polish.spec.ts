@@ -182,7 +182,7 @@ test("run detail hint wraps fully above the actions at 375px", async ({ page }) 
     });
     const hint = page.getByTestId("run-canvas-hint");
     await expect(hint).toHaveText(
-      "All logs below. Click a node to focus its logs, XCom and artifacts.",
+      "Click a node to inspect its logs, XCom and artifacts; click empty canvas for all.",
     );
     const measure = () =>
       page.evaluate(() => {
@@ -233,7 +233,7 @@ test("run detail hint wraps fully above the actions at 375px", async ({ page }) 
 
     await page.locator(".react-flow__node").filter({ hasText: "Step" }).click();
     await expect(hint).toHaveText(
-      "Click a node to focus its logs, XCom and artifacts below.",
+      "Click a node to inspect its logs, XCom and artifacts; click empty canvas for all.",
     );
     const selected = await measure();
     expect(selected.whiteSpace).toBe("normal");

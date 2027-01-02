@@ -34,10 +34,10 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Button, Popover, Spin, Tag } from "@/components/ui/kit";
+import { Popover, Spin, Tag } from "@/components/ui/kit";
 import { ManualBadge } from "@/components/StatusTag";
 import { singleNodeManualMarks } from "@/lib/markSuccessDisplay";
-import { createContext, useContext, useMemo } from "react";
+import { useMemo } from "react";
 
 type SnapshotNodeData = {
   label: string;
@@ -70,8 +70,6 @@ type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
 const nodeTypes = { snapshot: SnapshotNodeView };
 const SNAPSHOT_MIN_ZOOM = 0.35;
 
-const SnapshotAttemptsContext = createContext<(nodeId: string) => void>(() => undefined);
-
 export { attemptIdForNode };
 
 export function RunSnapshotDiagram({
@@ -79,7 +77,7 @@ export function RunSnapshotDiagram({
   attempts,
   selectedNodeId,
   onSelectNode,
-  onOpenAttempts,
+  onClearSelection,
   className,
   fitToken = 0,
   orientation = "horizontal",
@@ -88,7 +86,7 @@ export function RunSnapshotDiagram({
   attempts: AttemptRef[];
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
-  onOpenAttempts: (nodeId: string) => void;
+  onClearSelection?: () => void;
   className?: string;
   fitToken?: number;
   orientation?: SnapshotOrientation;
@@ -104,36 +102,35 @@ export function RunSnapshotDiagram({
 
   return (
     <ReactFlowProvider>
-      <SnapshotAttemptsContext.Provider value={onOpenAttempts}>
-        <div
-          className={`run-snapshot${className ? ` ${className}` : ""}`}
-          data-orientation={orientation}
+      <div
+        className={`run-snapshot${className ? ` ${className}` : ""}`}
+        data-orientation={orientation}
+      >
+        <ReactFlow
+          key={`${orientation}-${fitToken}`}
+          nodes={flow.nodes}
+          edges={flow.edges}
+          nodeTypes={nodeTypes}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          edgesReconnectable={false}
+          elementsSelectable={false}
+          nodesFocusable={false}
+          edgesFocusable={false}
+          deleteKeyCode={null}
+          selectionKeyCode={null}
+          multiSelectionKeyCode={null}
+          onNodeClick={(_event, node) => onSelectNode(node.id)}
+          onPaneClick={() => onClearSelection?.()}
+          minZoom={SNAPSHOT_MIN_ZOOM}
+          fitView
+          fitViewOptions={{ padding: 0.2 }}
+          proOptions={{ hideAttribution: false }}
         >
-          <ReactFlow
-            key={`${orientation}-${fitToken}`}
-            nodes={flow.nodes}
-            edges={flow.edges}
-            nodeTypes={nodeTypes}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            edgesReconnectable={false}
-            elementsSelectable={false}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            deleteKeyCode={null}
-            selectionKeyCode={null}
-            multiSelectionKeyCode={null}
-            onNodeClick={(_event, node) => onSelectNode(node.id)}
-            minZoom={SNAPSHOT_MIN_ZOOM}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            proOptions={{ hideAttribution: false }}
-          >
-            <Background gap={20} color="var(--border)" />
-            <Controls showInteractive={false} />
-          </ReactFlow>
-        </div>
-      </SnapshotAttemptsContext.Provider>
+          <Background gap={20} color="var(--border)" />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </div>
     </ReactFlowProvider>
   );
 }
@@ -143,7 +140,6 @@ export function snapshotNodeCount(definition: unknown): number {
 }
 
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
-  const openAttempts = useContext(SnapshotAttemptsContext);
   const entry = useOperatorEntry(data.operator);
   const accent = operatorAccent(data.operator, entry?.kind);
   const missing = useOperatorMissing(data.operator);
@@ -198,7 +194,6 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           childRunId={data.childRunId}
           markedBy={marked ? data.markedSuccessBy : null}
           markedAt={marked ? data.markedSuccessAt : null}
-          onLogs={() => openAttempts(id)}
         />
       }
     >
@@ -427,7 +422,6 @@ function NodeHoverCard({
   childRunId,
   markedBy,
   markedAt,
-  onLogs,
 }: {
   operatorName: string;
   description: string | null;
@@ -442,7 +436,6 @@ function NodeHoverCard({
   childRunId: number | null;
   markedBy: string | null;
   markedAt: string | null;
-  onLogs: () => void;
 }) {
   const failureLabel = failureCauseLabel(failureCause);
   const rows: Array<{ label: string; value: string }> = [
@@ -484,17 +477,6 @@ function NodeHoverCard({
           </Link>
         </div>
       ) : null}
-      <Button
-        size="small"
-        style={{ marginTop: 8 }}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          onLogs();
-        }}
-      >
-        Logs
-      </Button>
     </div>
   );
 }

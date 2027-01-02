@@ -151,7 +151,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
   anchor: "advanced",
   title: "Advanced settings",
   summary:
-    "Quick reference for Timeout, Retries, Environment variables, working folders, and Share output (XCom).",
+    "Quick reference for Timeout, Retries, Environment variables, working folders, and automatic XCom output.",
   operatorMatrix: [
     {
       setting: "Timeout & Retries",
@@ -163,8 +163,8 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
       behavior: "Bash, Python, Python Branch, and Python Sensor only.",
     },
     {
-      setting: "Share output (XCom)",
-      behavior: `Shown for: ${PASS_OUTPUT_OPERATORS.join(", ")}, plus custom plugins. Hidden for Start, Branch, SQL Branch, Empty, and Send Email.`,
+      setting: "XCom output (auto)",
+      behavior: `Valid XCOM {...} output is saved automatically for: ${PASS_OUTPUT_OPERATORS.join(", ")}, plus custom plugins. Start, Branch, SQL Branch, Empty, and Send Email publish no XCom.`,
     },
     { setting: "Wait & Sensors", behavior: "Timeout covers the entire wait across all checks. Soft fail on timeout skips downstream instead of failing the run." },
   ],
@@ -208,8 +208,8 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
       ],
     },
     {
-      title: "Share output (XCom)",
-      body: "Pass small JSON values to direct downstream nodes. Turn on Share output (XCom) on the producer node first.",
+      title: "XCom output (automatic)",
+      body: "Pass small JSON values to direct downstream nodes. Any valid XCOM {...} line emitted by a successful node is saved automatically.",
       bullets: [
         'Scripts print any stdout line starting with "XCOM " (space, not colon) followed by a JSON object — echo and printf both work.',
         "Limits: up to 32 keys per node, 4,096 characters per value. NaN and Infinity are rejected.",
@@ -233,7 +233,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
   syntaxRows: [
     { syntax: "{{ input.<name> }}", scope: "Run Input defined on the Start node.", valueType: "Typed; auto-quoted in shell, Python, and SQL fields. Raw text elsewhere." },
     { syntax: "{{ var.<name> }}", scope: "Task Variable → team Variable → Global Variable (Variables page).", valueType: "Raw text (not auto-quoted). Secret values show as *** in logs." },
-    { syntax: "{{ xcom.<node_id>.<key> }}", scope: "Key published by a direct upstream node with Share output (XCom) on.", valueType: "Text in templates; original JSON type in Branch." },
+    { syntax: "{{ xcom.<node_id>.<key> }}", scope: "Key published automatically by a direct upstream node.", valueType: "Text in templates; original JSON type in Branch." },
     { syntax: "{{ ds }}", scope: "Run logical date (default Asia/Macau).", valueType: "YYYY-MM-DD" },
     { syntax: "{{ ds_nodash }}", scope: "Logical date, compact.", valueType: "YYYYMMDD" },
     { syntax: "{{ yesterday_ds }}", scope: "Logical date minus 1 day.", valueType: "YYYY-MM-DD" },
@@ -405,7 +405,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Start runs inline with no Timeout, Retries, Environment, or Share output (XCom) switch.",
+      "Start runs inline with no Timeout, Retries, Environment, or XCom output.",
       "Edit Run Inputs and Task Variables in the Start node's Config tab.",
     ],
     xcom: { supported: false, note: "Start does not publish XCom output.", keys: [] },
@@ -428,7 +428,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     rules: [{ title: "Joining branches", body: "Set Trigger rule to none_failed_min_one_success when connecting multiple branch paths to an Empty node.", bullets: ["Runs inline with no Timeout, Retries, Environment, or XCom output."] }],
-    advancedNotes: ["Empty runs inline with no Timeout, Retries, Environment, or Share output (XCom) switch."],
+    advancedNotes: ["Empty runs inline with no Timeout, Retries, Environment, or XCom output."],
     xcom: { supported: false, note: "Empty does not publish XCom output.", keys: [] },
   },
 
@@ -459,13 +459,13 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         title: "Edge labels & type safety",
         body: "Connect one outgoing edge labeled true and one labeled false. The unselected path is skipped.",
         bullets: [
-          "Enable Share output (XCom) on the left node, or Branch fails with missing XCom.",
+          "Emit valid XCOM {...} JSON on the left node, or Branch fails with missing XCom.",
           "Type mismatches fail cleanly (e.g. comparing text with > or a non-numeric string as number).",
           "Join reconverging branches downstream with Trigger rule: none_failed_min_one_success.",
         ],
       },
     ],
-    advancedNotes: ["Branch runs inline with no Timeout, Retries, Environment, or Share output (XCom) switch."],
+    advancedNotes: ["Branch runs inline with no Timeout, Retries, Environment, or XCom output."],
     xcom: { supported: false, note: "Branch reads upstream XCom but publishes none.", keys: [] },
   },
 
@@ -479,7 +479,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     params: [
       param("mode", "Mode", "select", "Condition source: xcom (upstream key), template (expression), or sql (read-only query).", true),
       param("upstream_node_id", "Upstream node", "string", "xcom mode: direct upstream node ID that published the key."),
-      param("key", "XCom key", "string", "xcom mode: key name to inspect (enable Share output on that upstream node)."),
+      param("key", "XCom key", "string", "xcom mode: key name to inspect from the direct upstream node's saved XCom."),
       param("comparator", "Comparator", "select", "Shared: truthy, equals, not_equals. xcom mode only: gt, gte, lt, lte, contains. template mode only: non_empty."),
       param("template", "Value template", "string", "template mode: placeholder expression to evaluate (e.g. {{ input.env }})."),
       param("value", "Compare value", "string", "Target value used by equals, not_equals, gt, gte, lt, lte, and contains."),
@@ -514,11 +514,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "xcom and template modes run inline; only sql mode exposes Timeout and Retries.",
-      "Publishes proceed (true/false) when Share output (XCom) is on.",
+      "Auto-publishes proceed (true/false) on success.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes proceed when Share output (XCom) is on.",
+      note: "Auto-publishes proceed on success.",
       keys: ["proceed"],
       outputs: [out("proceed", "true continues, false skips downstream")],
     },
@@ -561,11 +561,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "Timeout bounds the entire wait across status checks (and retry checks keep the same child run without duplicating it).",
-      "Publishes child_run_id, target_dag_id, and child_status when Share output (XCom) is on.",
+      "Auto-publishes child_run_id, target_dag_id, and child_status on success.",
     ],
     xcom: {
       supported: true,
-      note: "Published on success when Share output (XCom) is on.",
+      note: "Published automatically on success.",
       keys: ["child_run_id", "target_dag_id", "child_status"],
       outputs: [
         out("child_run_id", "ID of the triggered child run"),
@@ -602,12 +602,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, Environment, Keep working directory, and Share output (XCom).",
+      "Supports Timeout, Retries, Environment, Keep working directory, and automatic XCom output.",
       "Print XCOM {json} lines to stdout (echo or printf) to pass values downstream.",
     ],
     xcom: {
       supported: true,
-      note: 'Parses any stdout line starting with "XCOM " + JSON object when Share output (XCom) is on.',
+      note: 'Automatically parses any stdout line starting with "XCOM " + JSON object.',
       keys: ['any key printed as XCOM {...}'],
       outputs: [out("<your_key>", 'Any JSON key from XCOM {"key": ...}')],
     },
@@ -654,12 +654,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, Environment, Keep working directory, and Share output (XCom).",
+      "Supports Timeout, Retries, Environment, Keep working directory, and automatic XCom output.",
       "TASKOPS_CONTEXT_JSON cannot be overridden by node env; TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS can.",
     ],
     xcom: {
       supported: true,
-      note: 'Use taskops.push_xcom(...) or print "XCOM {json}" with Share output (XCom) on.',
+      note: 'Use taskops.push_xcom(...) or print "XCOM {json}"; valid output is saved automatically.',
       keys: ['any key printed as XCOM {...}'],
       outputs: [out("<your_key>", "Any key from push_xcom or XCOM line")],
     },
@@ -704,7 +704,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, Environment, Keep working directory, and Share output (XCom).",
+      "Supports Timeout, Retries, Environment, Keep working directory, and automatic XCom output.",
       "Can publish XCOM lines alongside the BRANCH line.",
     ],
     xcom: {
@@ -725,7 +725,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     params: [
       param("data_source", "Data source", "connection", "Saved database connection to execute against.", true),
       param("sql", "SQL", "text", "SQL query or DML statement; supports {{ ... }} placeholders.", true),
-      param("fetch_mode", "Publish result", "select", "none (Do not publish, default), scalar (row 1 col 1; last result set in multi-statement mode), or first_row (row 1 as JSON object; last result set in multi-statement mode). Automatically toggles Share output (XCom) when switching between Do not publish and Scalar/First row."),
+      param("fetch_mode", "Publish result", "select", "none (Do not publish, default), scalar (row 1 col 1; last result set in multi-statement mode), or first_row (row 1 as JSON object; last result set in multi-statement mode). Published values are saved automatically to XCom."),
       param("transaction_mode", "Transaction mode", "select", "Single control in Design: Single statement (commit on success, default), Multiple statements (one transaction), or No transaction / DDL (autocommit)."),
       param("allow_multi_statement", "Multiple statements", "boolean", "Set automatically by Transaction mode = Multiple statements (one transaction). Mutually exclusive with autocommit."),
       param("autocommit", "Autocommit", "boolean", "Set automatically by Transaction mode = No transaction / DDL (autocommit), e.g. VACUUM or CREATE INDEX CONCURRENTLY."),
@@ -751,13 +751,13 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom).",
+      "Supports Timeout, Retries, and automatic XCom output.",
       "Fetch mode scalar publishes key scalar; first_row publishes key first_row (JSON object text).",
       "Oracle 11g / <12.1 requires Thick mode: mount Instant Client and set ORACLE_CLIENT_LIB_DIR on both api and worker.",
     ],
     xcom: {
       supported: true,
-      note: "Published only when Fetch mode is scalar or first_row and Share output (XCom) is on.",
+      note: "Published automatically when Fetch mode is scalar or first_row.",
       keys: ["scalar", "first_row"],
       outputs: [
         out("scalar", "Single value from row 1, col 1 (last result set in multi-statement mode)"),
@@ -797,12 +797,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries (for connection errors only), and Share output (XCom).",
+      "Supports Timeout, Retries (for connection errors only), and automatic XCom output.",
       "Publishes passed, check_mode, and first_row on success.",
     ],
     xcom: {
       supported: true,
-      note: "Published on success when Share output (XCom) is on.",
+      note: "Published automatically on success.",
       keys: ["passed", "check_mode", "first_row"],
       outputs: [
         out("passed", "Always true on success"),
@@ -843,7 +843,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         ],
       },
     ],
-    advancedNotes: ["Supports Timeout and Retries (transient DB errors only). No Share output (XCom) switch."],
+    advancedNotes: ["Supports Timeout and Retries (transient DB errors only). Publishes no XCom output."],
     xcom: { supported: false, note: "SQL Branch routes edges and publishes no XCom.", keys: [] },
   },
 
@@ -874,7 +874,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     rules: [
       {
         title: "Using the exported file downstream",
-        body: "Turn on Share output (XCom) and pass {{ xcom.<node>.output_path }} to SFTP, HTTP body_file, File Import, or Send Email attachments.",
+        body: "Pass {{ xcom.<node>.output_path }} directly to SFTP, HTTP body_file, File Import, or Send Email attachments; XCom is saved automatically.",
         bullets: [
           "Files are saved inside the run folder and downloadable from the /runs/:id Artifacts tab.",
           "If multiple parallel sql_export nodes run in the same run, give each a distinct filename so they do not overwrite export.csv.",
@@ -884,7 +884,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom).",
+      "Supports Timeout, Retries, and automatic XCom output.",
       "Exports write to the run's shared folder; zero rows publishes row_count 0 without output_path.",
     ],
     xcom: {
@@ -942,12 +942,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom). No Environment block.",
+      "Supports Timeout, Retries, and automatic XCom output. No Environment block.",
       "Publishes rows_imported, target_table, and source_path on success.",
     ],
     xcom: {
       supported: true,
-      note: "Published on success when Share output (XCom) is on (preview reports validated row count).",
+      note: "Published automatically on success (preview reports validated row count).",
       keys: ["rows_imported", "target_table", "source_path"],
       outputs: [
         out("rows_imported", "Number of imported rows"),
@@ -992,12 +992,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom). No Environment block.",
+      "Supports Timeout, Retries, and automatic XCom output. No Environment block.",
       "Publishes output_path, file_count, size_bytes, and files (JSON array text).",
     ],
     xcom: {
       supported: true,
-      note: "Published on success when Share output (XCom) is on.",
+      note: "Published automatically on success.",
       keys: ["output_path", "file_count", "size_bytes", "files"],
       outputs: [
         out("output_path", "Archive or output path"),
@@ -1039,18 +1039,18 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         title: "Response handling & retries",
         body: "Unexpected status codes fail the step. Response bodies are written to the run folder as an artifact.",
         bullets: [
-          "Set Share output (XCom) on to pass output_path, status_code, and headers downstream.",
+          "output_path, status_code, and headers are saved automatically to XCom for downstream nodes.",
           "File bodies must stay inside the shared run folder (no '..', backslashes, or absolute paths).",
         ],
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom).",
+      "Supports Timeout, Retries, and automatic XCom output.",
       "Response body is saved to the run folder and referenced via output_path.",
     ],
     xcom: {
       supported: true,
-      note: "Published when the status matches Expected status and Share output (XCom) is on.",
+      note: "Published automatically when the status matches Expected status.",
       keys: ["output_path", "status_code", "headers"],
       outputs: [
         out("output_path", "Saved response body file path"),
@@ -1093,12 +1093,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom).",
+      "Supports Timeout, Retries, and automatic XCom output.",
       "Publishes local_path, remote_path, byte_size, and direction on success.",
     ],
     xcom: {
       supported: true,
-      note: "Published after a successful upload or download when Share output (XCom) is on.",
+      note: "Published automatically after a successful upload or download.",
       keys: ["local_path", "remote_path", "byte_size", "direction"],
       outputs: [
         out("local_path", "Local run-folder path"),
@@ -1127,7 +1127,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     rules: [
       {
         title: "XCom & exit codes",
-        body: 'Any remote stdout line starting with "XCOM " followed by a JSON object is saved when Share output (XCom) is on.',
+        body: 'Any remote stdout line starting with "XCOM " followed by a JSON object is saved automatically.',
         bullets: [
           "Both echo and printf work; non-zero exit codes fail and may retry.",
           "Host credentials are injected securely from the saved Host connection.",
@@ -1135,12 +1135,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries, and Share output (XCom). No local Environment block.",
+      "Supports Timeout, Retries, and automatic XCom output. No local Environment block.",
       "Print XCOM {json} lines to remote stdout (echo or printf) to share values downstream.",
     ],
     xcom: {
       supported: true,
-      note: 'Parses any remote stdout line starting with "XCOM " + JSON object when Share output (XCom) is on.',
+      note: 'Automatically parses any remote stdout line starting with "XCOM " + JSON object.',
       keys: ['any key printed as XCOM {...}'],
       outputs: [out("<your_key>", 'Any JSON key from XCOM {"key": ...}')],
     },
@@ -1182,7 +1182,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "Timeout bounds the total wait time; Soft fail on timeout marks the step skipped instead of failed.",
-      "Wait shows the Share output (XCom) switch but publishes no keys of its own.",
+      "Wait publishes no XCom keys of its own.",
     ],
     xcom: { supported: true, note: "Wait publishes no XCom keys of its own.", keys: [] },
   },
@@ -1229,11 +1229,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "Timeout bounds the total wait across all polls; Soft fail on timeout is not supported on HTTP Sensor.",
-      "Publishes status_code, body (up to 4,096 chars), and matched when Share output (XCom) is on.",
+      "Auto-publishes status_code, body (up to 4,096 chars), and matched on match.",
     ],
     xcom: {
       supported: true,
-      note: "Published when the check matches and Share output (XCom) is on.",
+      note: "Published automatically when the check matches.",
       keys: ["status_code", "body", "matched"],
       outputs: [
         out("status_code", "Matched HTTP status code"),
@@ -1278,11 +1278,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into skipped.",
-      "Publishes matched_path (JSON array text) and host when Share output (XCom) is on.",
+      "Auto-publishes matched_path (JSON array text) and host when a matching file is found.",
     ],
     xcom: {
       supported: true,
-      note: "Published when a matching file is found and Share output (XCom) is on.",
+      note: "Published automatically when a matching file is found.",
       keys: ["matched_path", "host"],
       outputs: [
         out("matched_path", "Matched paths (JSON array text)"),
@@ -1326,11 +1326,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into skipped.",
-      "Publishes first_row and success_condition when Share output (XCom) is on.",
+      "Auto-publishes first_row and success_condition on match.",
     ],
     xcom: {
       supported: true,
-      note: "Published on match when Share output (XCom) is on.",
+      note: "Published automatically on match.",
       keys: ["first_row", "success_condition"],
       outputs: [
         out("first_row", "First matching row (JSON text)"),
@@ -1380,11 +1380,11 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     ],
     advancedNotes: [
       "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into skipped.",
-      "Publishes external_run_id, external_status, and external_node_id when Share output (XCom) is on.",
+      "Auto-publishes external_run_id, external_status, and external_node_id on success.",
     ],
     xcom: {
       supported: true,
-      note: "Published when the target reaches an allowed state and Share output (XCom) is on.",
+      note: "Published automatically when the target reaches an allowed state.",
       keys: ["external_run_id", "external_status", "external_node_id"],
       outputs: [
         out("external_run_id", "Matched upstream run ID"),
@@ -1431,12 +1431,12 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "Supports Timeout, Retries (runtime errors), Environment, Keep working directory, and Share output (XCom).",
+      "Supports Timeout, Retries (runtime errors), Environment, Keep working directory, and automatic XCom output.",
       "Soft fail on timeout turns timeout into skipped instead of failed.",
     ],
     xcom: {
       supported: true,
-      note: "Published when the check returns truthy and Share output (XCom) is on.",
+      note: "Published automatically when the check returns truthy.",
       keys: ["ready", "result_type", "result"],
       outputs: [
         out("ready", "Always true on success"),
@@ -1480,7 +1480,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         ],
       },
     ],
-    advancedNotes: ["Supports Timeout and Retries. Share output (XCom) is hidden because Send Email publishes no XCom."],
+    advancedNotes: ["Supports Timeout and Retries. Send Email publishes no XCom."],
     xcom: { supported: false, note: "Send Email does not publish XCom output.", keys: [] },
   },
 };
@@ -1496,7 +1496,7 @@ export type OperatorXComHint = {
 
 /**
  * Short operator-specific XCom instructions shown inside the Inspector's
- * Advanced tab when Share output (XCom) is available.
+ * Advanced tab for XCom-capable operators.
  */
 export function xcomUsageHint(operator: string): OperatorXComHint | null {
   switch (operator) {
@@ -1614,9 +1614,9 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
       ],
       advancedNotes: [
         "Generic Timeout, Retries, and placeholder rules apply once the plugin is restored.",
-        "Share output (XCom) is available for custom plugins when loaded.",
+        "Custom plugins save valid XCom output automatically when loaded.",
       ],
-      xcom: { supported: true, note: "Custom plugins can publish XCom keys when Share output (XCom) is on.", keys: [] },
+      xcom: { supported: true, note: "Custom plugins can publish XCom keys automatically.", keys: [] },
     };
   }
 
@@ -1676,7 +1676,7 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
   ];
 
   const advancedNotes: string[] = [
-    "Follows shared Timeout, Retries, and Share output (XCom) rules (max 32 keys, 4,096 chars each).",
+    "Follows shared Timeout, Retries, and automatic XCom rules (max 32 keys, 4,096 chars each).",
   ];
   if (entry.kind === "sensor") {
     advancedNotes.push(
@@ -1713,7 +1713,7 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
     advancedNotes,
     xcom: {
       supported: true,
-      note: "Publish with taskops.push_xcom(...), ctx.push_xcom(...), or XCOM lines when Share output (XCom) is on.",
+      note: "Publish with taskops.push_xcom(...), ctx.push_xcom(...), or XCOM lines; valid output is saved automatically.",
       keys: ["keys chosen by the plugin (max 32 keys, 4,096 chars each)"],
     },
   };

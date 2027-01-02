@@ -118,7 +118,7 @@ test("branch inspector stacks fields and hints without narrow squeezing", async 
 
   const inspector = page.locator("#design-inspector");
   await expect(page.getByTestId("branch-not-upstream-hint")).toBeVisible();
-  await expect(page.getByTestId("branch-no-xcom-hint")).toBeVisible();
+  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
 
   // Trigger validation so the required-field and branch-edge errors render too.
   await page.getByRole("button", { name: "Publish version" }).click();
@@ -129,7 +129,7 @@ test("branch inspector stacks fields and hints without narrow squeezing", async 
     inspector.getByText("Connect both true and false branches.", { exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId("branch-not-upstream-hint")).toBeVisible();
-  await expect(page.getByTestId("branch-no-xcom-hint")).toBeVisible();
+  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
 
   const fields = ["left_node", "left_field", "op", "right"];
   for (const field of fields) {
@@ -141,7 +141,7 @@ test("branch inspector stacks fields and hints without narrow squeezing", async 
       `1280 control ${field}`,
     );
   }
-  for (const testId of ["branch-not-upstream-hint", "branch-no-xcom-hint"]) {
+  for (const testId of ["branch-not-upstream-hint"]) {
     const hint = page.getByTestId(testId);
     await expectComfortableWidth(hint, 250, `1280 ${testId}`);
     const box = await hint.boundingBox();
@@ -178,7 +178,7 @@ test("branch inspector stacks fields and hints without narrow squeezing", async 
       `390 field ${field}`,
     );
   }
-  for (const testId of ["branch-not-upstream-hint", "branch-no-xcom-hint"]) {
+  for (const testId of ["branch-not-upstream-hint"]) {
     await expectComfortableWidth(page.getByTestId(testId), 280, `390 ${testId}`);
   }
   await expectNoHorizontalOverflow(page, mobileInspector, "390 inspector");
@@ -344,28 +344,24 @@ test("read-only versions guide users back to Draft before enabling XCom", async 
   await expect(page.getByText(`Viewing v${version.version} (Read-only)`)).toBeVisible();
 
   await page.getByTestId("operator-node-n4").click();
-  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveText(
-    "This node does not share output yet. Switch back to Draft and turn on 'Share output (XCom)' on that node so this branch can read its value.",
-  );
+  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
   await expect(page.getByTestId("branch-not-upstream-hint")).toHaveCount(0);
 
   await page.getByTestId("operator-node-n3").click();
-  await expect(page.getByTestId("sql-execute-xcom-hint")).toHaveText(
-    "Share output (XCom) is off for this node. Switch back to Draft to enable it in the Advanced tab so downstream nodes can read this result.",
+  await expect(page.getByTestId("sql-execute-xcom-hint")).toHaveCount(0);
+  await expect(page.getByTestId("sql-execute-xcom-confirmed")).toHaveText(
+    "Result will be stored automatically in XCom for downstream nodes.",
   );
   await expect(page.getByRole("button", { name: "Enable XCom" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Back to Draft" }).click();
   await expect(page.getByText(`Viewing v${version.version} (Read-only)`)).toHaveCount(0);
   await page.getByTestId("operator-node-n3").click();
-  await expect(page.getByTestId("sql-execute-xcom-hint")).toContainText(
-    "Enable 'Share output with downstream nodes (XCom)' in the Advanced tab so downstream nodes can read this result",
-  );
-  await expect(page.getByRole("button", { name: "Enable XCom" })).toBeVisible();
+  await expect(page.getByTestId("sql-execute-xcom-hint")).toHaveCount(0);
+  await expect(page.getByTestId("sql-execute-xcom-confirmed")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enable XCom" })).toHaveCount(0);
   await page.getByTestId("operator-node-n4").click();
-  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveText(
-    "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value.",
-  );
+  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
 });
 
 test("operator palette exposes one matching toggle before and after hydration", async ({

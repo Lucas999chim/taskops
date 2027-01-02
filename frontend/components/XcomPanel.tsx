@@ -14,6 +14,8 @@ type XcomView = XcomOk | XcomInvalid;
 
 type XcomAttempt = {
   attemptId: number;
+  nodeId: string | null;
+  attemptNumber: number | null;
   xcom: XcomView;
 };
 
@@ -25,12 +27,18 @@ export function XcomPanel({
   attemptStatus,
   open,
   canView = true,
+  selectedNodeId,
+  nodeLabels,
+  hideNodeIdentity = false,
 }: {
   runId: string | number;
   attemptId: number | null;
   attemptStatus: string | null;
   open: boolean;
   canView?: boolean;
+  selectedNodeId?: string | null;
+  nodeLabels?: Record<string, string>;
+  hideNodeIdentity?: boolean;
 }) {
   const { message } = App.useApp();
   const { token } = theme.useToken();
@@ -78,7 +86,7 @@ export function XcomPanel({
       stopped = true;
       controller.abort();
     };
-  }, [open, canView, runId, attemptId, attemptStatus]);
+  }, [open, canView, runId, attemptId, attemptStatus, selectedNodeId]);
 
   if (!open) return null;
 
@@ -93,7 +101,9 @@ export function XcomPanel({
     );
   }
 
+  const allRunMode = selectedNodeId === null;
   const selected = attempts?.find((row) => row.attemptId === attemptId) ?? null;
+  const groups = allRunMode && attempts !== null ? latestNodeGroups(attempts) : [];
   const notice = attempts === null ? null : noticeFor(selected?.xcom ?? null, attempts);
 
   async function copyText(text: string, key: string) {
@@ -119,15 +129,79 @@ export function XcomPanel({
           Reading XCom
         </Typography.Paragraph>
       ) : null}
-      {notice === null
-        ? null
-        : noticeBody(notice, selected, {
-            expanded,
-            token,
-            copied,
-            onToggle: (key) => setExpanded((current) => ({ ...current, [key]: !current[key] })),
-            onCopy: (text, key) => void copyText(text, key),
-          })}
+      {attempts === null ? null : allRunMode ? (
+        groups.length === 0 ? (
+          <Typography.Paragraph
+            type="secondary"
+            style={{ margin: "8px 0 0" }}
+            data-testid="xcom-run-empty"
+          >
+            This run has no XCom yet.
+          </Typography.Paragraph>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 8 }}>
+            {groups.map((group) => {
+              const groupKey = group.nodeId ?? `attempt-${group.attemptId}`;
+              const label =
+                hideNodeIdentity || group.nodeId === null
+                  ? group.attemptNumber !== null
+                    ? `Attempt ${group.attemptNumber}`
+                    : "Output"
+                  : nodeLabels?.[group.nodeId] ?? group.nodeId;
+              return (
+                <div
+                  key={groupKey}
+                  data-testid={
+                    hideNodeIdentity || group.nodeId === null
+                      ? "xcom-group-redacted"
+                      : `xcom-group-${group.nodeId}`
+                  }
+                  style={{
+                    border: `1px solid ${token.colorBorderSecondary}`,
+                    borderRadius: 8,
+                    padding: 10,
+                    background: "var(--surface)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                    <Typography.Text strong>{label}</Typography.Text>
+                    {!hideNodeIdentity && group.nodeId !== null && group.attemptNumber !== null ? (
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {`Attempt ${group.attemptNumber}`}
+                      </Typography.Text>
+                    ) : null}
+                  </div>
+                  {group.xcom.status === "invalid" ? (
+                    <Typography.Paragraph type="danger" style={{ margin: "8px 0 0" }}>
+                      {group.xcom.reason}
+                    </Typography.Paragraph>
+                  ) : (
+                    <XcomValues
+                      values={group.xcom.values}
+                      keyPrefix={`${groupKey}:`}
+                      expanded={expanded}
+                      token={token}
+                      copied={copied}
+                      onToggle={(key) =>
+                        setExpanded((current) => ({ ...current, [key]: !current[key] }))
+                      }
+                      onCopy={(text, key) => void copyText(text, key)}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : notice === null ? null : (
+        noticeBody(notice, selected, {
+          expanded,
+          token,
+          copied,
+          onToggle: (key) => setExpanded((current) => ({ ...current, [key]: !current[key] })),
+          onCopy: (text, key) => void copyText(text, key),
+        })
+      )}
     </section>
   );
 }
@@ -182,6 +256,7 @@ function noticeBody(
 
 function XcomValues({
   values,
+  keyPrefix = "",
   expanded,
   token,
   copied,
@@ -189,6 +264,7 @@ function XcomValues({
   onCopy,
 }: {
   values: Record<string, unknown>;
+  keyPrefix?: string;
   expanded: Record<string, boolean>;
   token: ReturnType<typeof theme.useToken>["token"];
   copied: string | null;
@@ -196,28 +272,35 @@ function XcomValues({
   onCopy: (text: string, key: string) => void;
 }) {
   const keys = Object.keys(values);
+  const allCopyKey = `${keyPrefix}all`;
   return (
     <div style={{ marginTop: 8 }}>
       <Button
         size="small"
         type="link"
         style={{ paddingInline: 0 }}
-        onClick={() => onCopy(JSON.stringify(values), "all")}
+        onClick={() => onCopy(JSON.stringify(values), allCopyKey)}
       >
-        {copied === "all" ? <Check aria-hidden="true" /> : null}
-        {copied === "all" ? "Copied" : "Copy all"}
+        {copied === allCopyKey ? <Check aria-hidden="true" /> : null}
+        {copied === allCopyKey ? "Copied" : "Copy all"}
       </Button>
       {keys.map((key) => {
         const full = JSON.stringify(values[key], null, 2) ?? "null";
         const preview = previewOf(full);
-        const open = expanded[key] === true;
+        const stateKey = `${keyPrefix}${key}`;
+        const open = expanded[stateKey] === true;
         const shown = open ? full : preview.text;
-        const copyKey = `value:${key}`;
+        const copyKey = `${keyPrefix}value:${key}`;
         return (
           <div key={key} style={{ marginTop: 8 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
               <Typography.Text code>{key}</Typography.Text>
-              <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => onCopy(key, `key:${key}`)}>
+              <Button
+                size="small"
+                type="link"
+                style={{ paddingInline: 0 }}
+                onClick={() => onCopy(key, `${keyPrefix}key:${key}`)}
+              >
                 Copy key
               </Button>
               <Button
@@ -230,7 +313,12 @@ function XcomValues({
                 {copied === copyKey ? "Copied" : "Copy value"}
               </Button>
               {preview.truncated ? (
-                <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => onToggle(key)}>
+                <Button
+                  size="small"
+                  type="link"
+                  style={{ paddingInline: 0 }}
+                  onClick={() => onToggle(stateKey)}
+                >
                   {open ? "Collapse" : "Expand"}
                 </Button>
               ) : null}
@@ -256,6 +344,21 @@ function XcomValues({
       })}
     </div>
   );
+}
+
+function latestNodeGroups(attempts: XcomAttempt[]): XcomAttempt[] {
+  const byNode = new Map<string, XcomAttempt>();
+  for (const row of attempts) {
+    const key = row.nodeId ?? `attempt-${row.attemptId}`;
+    const hasPayload =
+      row.xcom.status === "invalid" || Object.keys(row.xcom.values).length > 0;
+    if (!hasPayload) continue;
+    const prev = byNode.get(key);
+    if (!prev || row.attemptId > prev.attemptId) {
+      byNode.set(key, row);
+    }
+  }
+  return Array.from(byNode.values()).sort((a, b) => a.attemptId - b.attemptId);
 }
 
 function noticeFor(selected: XcomView | null, attempts: XcomAttempt[]): Notice {
@@ -302,7 +405,9 @@ function readAttempt(item: unknown): XcomAttempt | null {
   if (typeof row.attempt_id !== "number") return null;
   const xcom = readXcom(row.xcom);
   if (!xcom) return null;
-  return { attemptId: row.attempt_id, xcom };
+  const nodeId = typeof row.node_id === "string" && row.node_id !== "" ? row.node_id : null;
+  const attemptNumber = typeof row.attempt_number === "number" ? row.attempt_number : null;
+  return { attemptId: row.attempt_id, nodeId, attemptNumber, xcom };
 }
 
 function readXcom(value: unknown): XcomView | null {

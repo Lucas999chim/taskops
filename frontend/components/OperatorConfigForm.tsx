@@ -310,7 +310,7 @@ export function OperatorConfigForm({
   ]
     .filter(Boolean)
     .join(" · ");
-  const outputSummary = node.data.passOutput ? "XCom on" : "XCom off";
+  const outputSummary = "Auto";
   const pluginFieldNames = pluginEntry
     ? Array.from(
         new Set([
@@ -699,45 +699,35 @@ export function OperatorConfigForm({
                 </Block>
               ) : null}
 
-              {showPass ? (
+              {showPass && xcomHint ? (
                 <Block key="data-handoff" title="Output" summary={outputSummary}>
-                  <InlineToggleField
-                    label="Share output (XCom)"
-                    fieldName="pass_output"
-                    checked={node.data.passOutput}
-                    ariaLabel="Share output with downstream nodes (XCom)"
-                    onChange={(checked) => patch({}, checked)}
-                    hint="Downstream nodes can read the JSON this node writes with an XCOM line."
-                  />
-                  {xcomHint ? (
-                    <div
-                      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface-2/60 p-2"
-                      data-testid="inspector-xcom-hint"
-                    >
-                      {xcomHint.lines.map((line) => (
-                        <p
-                          key={line}
-                          className="m-0 break-words text-[11px] leading-4 text-fg-secondary"
-                        >
-                          {line}
-                        </p>
-                      ))}
-                      {xcomHint.example ? (
-                        <code className="block overflow-x-auto whitespace-pre rounded bg-surface px-2 py-1 font-mono text-[11px] leading-4 text-foreground">
-                          {xcomHint.example}
-                        </code>
-                      ) : null}
-                      {onOpenGuide ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenGuide("advanced", "xcom")}
-                          className="self-start rounded text-[11px] font-semibold text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
-                        >
-                          View XCom guide
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  <div
+                    className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface-2/60 p-2"
+                    data-testid="inspector-xcom-hint"
+                  >
+                    {xcomHint.lines.map((line) => (
+                      <p
+                        key={line}
+                        className="m-0 break-words text-[11px] leading-4 text-fg-secondary"
+                      >
+                        {line}
+                      </p>
+                    ))}
+                    {xcomHint.example ? (
+                      <code className="block overflow-x-auto whitespace-pre rounded bg-surface px-2 py-1 font-mono text-[11px] leading-4 text-foreground">
+                        {xcomHint.example}
+                      </code>
+                    ) : null}
+                    {onOpenGuide ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenGuide("advanced", "xcom")}
+                        className="self-start rounded text-[11px] font-semibold text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+                      >
+                        View XCom guide
+                      </button>
+                    ) : null}
+                  </div>
                 </Block>
               ) : null}
             </>

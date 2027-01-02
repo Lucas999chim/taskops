@@ -223,11 +223,25 @@ def test_hello_parameters_uses_the_input_form(client, node_env):
 
 def test_xcom_etl_pipeline_passes_values_between_nodes(client, node_env):
     tasks = _example_tasks(client)
-    run_id = _run(client, tasks["02 XCom ETL Pipeline"]["id"])
+    task = tasks["02 XCom ETL Pipeline"]
+    detail = client.get(f"/dags/{task['id']}")
+    assert detail.status_code == 200, detail.text
+    version_id = detail.json()["active_version_id"]
+    version = client.get(f"/dags/{task['id']}/versions/{version_id}")
+    assert version.status_code == 200, version.text
+    nodes = {n["id"]: n for n in version.json()["definition"]["nodes"]}
+    assert "echo 'XCOM {\"rows\": \"3\", \"source\": \"orders.csv\"}'" in nodes["extract"]["config"]["command"]
+    assert "printf" not in nodes["extract"]["config"]["command"]
+    run_id = _run(client, task["id"])
     body = _drain(client, run_id)
     assert body["status"] == "success", body
     assert "orders.csv normalized" in _log(client, run_id, "load")
     assert _attempt(client, run_id, "transform")["status"] == "success"
+    xcom = client.get(f"/runs/{run_id}/xcom")
+    assert xcom.status_code == 200, xcom.text
+    by_node = {row["node_id"]: row["xcom"]["values"] for row in xcom.json()["attempts"] if row["node_id"]}
+    assert by_node["extract"] == {"rows": "3", "source": "orders.csv"}
+    assert by_node["load"] == {"loaded": "6"}
 
 
 def test_fan_out_fan_in_waits_for_every_shard(client, node_env):
