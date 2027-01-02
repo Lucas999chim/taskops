@@ -13,23 +13,30 @@ same and also clears the schedule cursor. Neither publishes a version.
 
 from __future__ import annotations
 
+import ast
 import copy
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
 from app.models.smtp_connection import SmtpConnection
+from app.models.variable import Variable
 from app.schemas import INT4_MAX
-from app.services.access import visible_connection_team_ids
+from app.services.access import (
+    task_permissions,
+    visible_connection_team_ids,
+    visible_dag_ids,
+)
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.connection_kinds import canonical_kind
 from app.services.connection_refs import CONNECTION_KINDS, ConnectionKind, reference_keys_for
@@ -39,7 +46,11 @@ from app.services.credentials import (
     find_http_connection,
     find_smtp_connection,
 )
-from app.services.external_task_refs import external_task_error, trigger_task_error
+from app.services.external_task_refs import (
+    _task_id,
+    external_task_error,
+    trigger_task_error,
+)
 from app.services.failure_alerts import (
     FailureAlertError,
     default_alert_config,
@@ -48,14 +59,24 @@ from app.services.failure_alerts import (
     normalize_webhook_path,
     read_alert_config,
 )
-from app.services.graph import validate_definition
+from app.services.graph import is_known_operator, validate_definition
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.rbac import Actor
+from app.services.run_inputs import task_local_variables
 from app.services.schedule import ScheduleRejected, normalize_schedule
 from app.services.trigger import resolve_active_version
+from app.services.xcom import _PLACEHOLDER
 
 EXPORT_SCHEMA_VERSION = 1
 ExportSource = Literal["active", "draft", "version"]
+
+_TASK_REF_FIELDS: dict[str, str] = {
+    "trigger_task": "target_dag_id",
+    "external_task_sensor": "external_dag_id",
+}
+_PYTHON_SDK_OPERATORS = frozenset({"python", "python_branch", "python_sensor"})
+_ALWAYS_FILE_PATH_KEYS = ("script_path", "file_path", "sql_file")
+_PYTHON_FILE_PATH_KEYS = ("script", "path", "file", "filename")
 
 _CONNECTION_MODELS: dict[str, type] = {
     "data_source": DataSource,
@@ -93,6 +114,7 @@ class ReboundDefinition:
     matched_connections: int
     nodes_count: int
     edges_count: int
+    missing_tasks: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -128,6 +150,10 @@ class PreparedImport:
     alert_http_connection_id: int | None
     alert_config: dict
     sla_seconds: int | None = None
+    missing_tasks: list[dict[str, str]] = field(default_factory=list)
+    missing_variables: list[dict[str, str]] = field(default_factory=list)
+    missing_plugins: list[dict[str, str]] = field(default_factory=list)
+    environment_notes: dict = field(default_factory=dict)
 
 
 def task_slug(name: str) -> str:
@@ -420,6 +446,60 @@ def export_failure_alerts(
     }
 
 
+def export_task_refs(
+    session: Session,
+    definition: object,
+    *,
+    actor: Actor | None = None,
+) -> dict[str, dict[str, str]]:
+    """Map referenced task ids to ``{"name": "<dag.name>"}`` within actor scope.
+
+    Tasks the exporting actor cannot access are omitted so their display names
+    never leave the server.
+    """
+    if not isinstance(definition, dict):
+        return {}
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return {}
+    visible_dags: set[int] | None = None
+    refs: dict[str, dict[str, str]] = {}
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        operator = node.get("operator")
+        field_name = _TASK_REF_FIELDS.get(operator) if isinstance(operator, str) else None
+        if field_name is None:
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        raw = config.get(field_name)
+        if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+            continue
+        target_id = _task_id(raw)
+        if target_id is None:
+            continue
+        key = str(target_id)
+        if key in refs:
+            continue
+        target = session.get(Dag, target_id)
+        if target is None:
+            continue
+        if actor is not None:
+            if operator == "external_task_sensor":
+                if visible_dags is None:
+                    visible_dags = visible_dag_ids(session, actor)
+                if target_id not in visible_dags:
+                    continue
+            else:
+                perms = task_permissions(session, actor, target)
+                if not perms & {"task.view", "task.trigger"}:
+                    continue
+        refs[key] = {"name": target.name}
+    return refs
+
+
 def build_export_document(
     session: Session,
     dag: Dag,
@@ -440,6 +520,7 @@ def build_export_document(
         "task": export_task_metadata(dag),
         "definition": clean,
         "connection_refs": export_connection_refs(session, clean, allowed=allowed),
+        "task_refs": export_task_refs(session, clean, actor=actor),
         "failure_alerts": export_failure_alerts(session, dag, allowed=allowed),
     }
 
@@ -582,11 +663,350 @@ def _rewrite_config(
             )
 
 
+def _parse_task_refs(raw_refs: object) -> dict[str, str]:
+    """Parse portable ``task_refs``. Missing, null, or non-dict values degrade safely."""
+    parsed: dict[str, str] = {}
+    if not isinstance(raw_refs, dict):
+        return parsed
+    for key, value in raw_refs.items():
+        if not isinstance(key, str) or not isinstance(value, dict):
+            continue
+        name = value.get("name")
+        if isinstance(name, str) and name.strip() != "":
+            parsed[key] = name
+    return parsed
+
+
+def _rebind_task_refs(
+    session: Session,
+    actor: Actor,
+    definition: dict,
+    raw_task_refs: object,
+) -> list[dict[str, str]]:
+    """Rebind ``trigger_task`` and ``external_task_sensor`` targets by task name.
+
+    A target without a matching ``task_refs`` entry (including legacy exports),
+    or whose name does not uniquely match a visible task in the target
+    environment, is cleared to ``None`` and recorded in ``missing_tasks`` rather
+    than guessing numeric ids or leaking hidden task names.
+    """
+    task_refs = _parse_task_refs(raw_task_refs)
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return []
+    visible_dags: set[int] | None = None
+    missing_tasks: list[dict[str, str]] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        operator = node.get("operator")
+        field_name = _TASK_REF_FIELDS.get(operator) if isinstance(operator, str) else None
+        if field_name is None:
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        raw_val = config.get(field_name)
+        if raw_val is None or (isinstance(raw_val, str) and raw_val.strip() == ""):
+            continue
+        target_id = _task_id(raw_val)
+        if target_id is None:
+            # Leave malformed non-numeric values untouched so validation returns 422.
+            continue
+        node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+        ref_name = task_refs.get(str(target_id))
+        if ref_name is None:
+            config[field_name] = None
+            missing_tasks.append(
+                {
+                    "node_id": node_id,
+                    "field": field_name,
+                    "name": str(raw_val),
+                }
+            )
+            continue
+        candidates = list(session.scalars(select(Dag).where(Dag.name == ref_name)).all())
+        if operator == "external_task_sensor":
+            if visible_dags is None:
+                visible_dags = visible_dag_ids(session, actor)
+            matches = [dag for dag in candidates if dag.id in visible_dags]
+        else:
+            matches = [
+                dag
+                for dag in candidates
+                if bool(task_permissions(session, actor, dag) & {"task.view", "task.trigger"})
+            ]
+        if len(matches) == 1:
+            new_id = int(matches[0].id)
+            config[field_name] = (
+                new_id if isinstance(raw_val, (int, float)) else str(new_id)
+            )
+        else:
+            config[field_name] = None
+            missing_tasks.append(
+                {
+                    "node_id": node_id,
+                    "field": field_name,
+                    "name": ref_name,
+                }
+            )
+    return missing_tasks
+
+
+def _missing_variables(
+    session: Session,
+    allowed: set[int] | None,
+    definition: dict,
+) -> list[dict[str, str]]:
+    """List ``{{ var.KEY }}`` usages not provided by Start variables or visible globals."""
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return []
+    local_keys = set(task_local_variables(definition))
+    stmt = select(Variable.key)
+    if allowed is not None:
+        if allowed:
+            stmt = stmt.where(
+                or_(Variable.team_id.is_(None), Variable.team_id.in_(sorted(allowed)))
+            )
+        else:
+            stmt = stmt.where(Variable.team_id.is_(None))
+    visible_keys = set(session.scalars(stmt).all())
+    missing: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def scan(node_id: str, value: object) -> None:
+        if isinstance(value, str):
+            if "{{" not in value:
+                return
+            for match in _PLACEHOLDER.finditer(value):
+                var_key = match.group("var")
+                if not var_key or var_key in local_keys or var_key in visible_keys:
+                    continue
+                marker = (node_id, var_key)
+                if marker not in seen:
+                    seen.add(marker)
+                    missing.append({"node_id": node_id, "key": var_key})
+        elif isinstance(value, dict):
+            for item in value.values():
+                scan(node_id, item)
+        elif isinstance(value, list):
+            for item in value:
+                scan(node_id, item)
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+        config = node.get("config")
+        if isinstance(config, (dict, list)):
+            scan(node_id, config)
+    return missing
+
+
+def _is_get_connection_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Name) and func.id == "get_connection":
+        return True
+    if isinstance(func, ast.Attribute) and func.attr == "get_connection":
+        return True
+    return False
+
+
+def _missing_python_sdk_connections(
+    session: Session,
+    allowed: set[int] | None,
+    definition: dict,
+) -> list[dict[str, str]]:
+    """Statically scan inline Python nodes for literal ``get_connection(...)`` calls."""
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return []
+    missing: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        operator = node.get("operator")
+        if operator not in _PYTHON_SDK_OPERATORS:
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        if operator != "python_sensor" and config.get("mode") == "file":
+            continue
+        code = config.get("code")
+        if not isinstance(code, str) or code.strip() == "":
+            continue
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, ValueError):
+            continue
+        node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+        for item in ast.walk(tree):
+            if not isinstance(item, ast.Call) or not _is_get_connection_call(item):
+                continue
+            name_node: ast.expr | None = item.args[0] if item.args else None
+            kind_node: ast.expr | None = item.args[1] if len(item.args) >= 2 else None
+            for kw in item.keywords:
+                if kw.arg == "name" and name_node is None:
+                    name_node = kw.value
+                elif kw.arg == "kind" and kind_node is None:
+                    kind_node = kw.value
+            if not isinstance(name_node, ast.Constant):
+                continue
+            raw_name = name_node.value
+            if isinstance(raw_name, bool) or not isinstance(raw_name, (str, int)):
+                continue
+            name = str(raw_name).strip()
+            if not name:
+                continue
+            raw_kind: str | None = None
+            if isinstance(kind_node, ast.Constant):
+                if isinstance(kind_node.value, str) and kind_node.value.strip() != "":
+                    raw_kind = kind_node.value.strip()
+            if raw_kind is not None:
+                try:
+                    canonical = canonical_kind(raw_kind)
+                except ValueError:
+                    found = False
+                    kind_label = raw_kind
+                else:
+                    found = (
+                        _visible_connection_by_name(session, canonical, name, allowed)
+                        is not None
+                    )
+                    kind_label = canonical
+            else:
+                found = any(
+                    _visible_connection_by_name(session, kind, name, allowed) is not None
+                    for kind in CONNECTION_KINDS
+                )
+                kind_label = "any"
+            if found:
+                continue
+            marker = (node_id, kind_label, name)
+            if marker not in seen:
+                seen.add(marker)
+                missing.append(
+                    {
+                        "node_id": node_id,
+                        "field": "python_sdk",
+                        "kind": kind_label,
+                        "name": name,
+                    }
+                )
+    return missing
+
+
+def _missing_plugins(definition: dict) -> list[dict[str, str]]:
+    """List operators that are neither ``start``, built-in, nor loaded plugins."""
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return []
+    missing: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        operator = node.get("operator")
+        if not isinstance(operator, str) or is_known_operator(operator):
+            continue
+        node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+        marker = (node_id, operator)
+        if marker not in seen:
+            seen.add(marker)
+            missing.append({"node_id": node_id, "operator": operator})
+    return missing
+
+
+def _environment_notes(
+    definition: dict,
+    *,
+    task: dict,
+    alerts: PreparedFailureAlerts,
+) -> dict:
+    """Summarize environment-specific settings kept in the imported draft."""
+    file_paths: list[dict[str, str]] = []
+    seen_paths: set[tuple[str, str, str]] = set()
+
+    def record_path(node_id: str, field_name: str, value: object) -> None:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if not trimmed:
+                return
+            marker = (node_id, field_name, trimmed)
+            if marker not in seen_paths:
+                seen_paths.add(marker)
+                file_paths.append(
+                    {"node_id": node_id, "field": field_name, "path": trimmed}
+                )
+        elif isinstance(value, list):
+            for entry in value:
+                record_path(node_id, field_name, entry)
+
+    draft_run_as_users: list[str] = []
+    raw_task_user = task.get("run_as_user")
+    if isinstance(raw_task_user, str) and raw_task_user.strip():
+        draft_run_as_users.append(raw_task_user.strip())
+
+    nodes = definition.get("nodes")
+    if isinstance(nodes, list):
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+            operator = node.get("operator")
+            config = node.get("config")
+            if not isinstance(config, dict):
+                continue
+            for key in _ALWAYS_FILE_PATH_KEYS:
+                record_path(node_id, key, config.get(key))
+            if operator in ("python", "python_branch") and config.get("mode") == "file":
+                for key in _PYTHON_FILE_PATH_KEYS:
+                    record_path(node_id, key, config.get(key))
+            elif operator == "http" and config.get("body_source") == "file":
+                record_path(node_id, "body_file", config.get("body_file"))
+            elif operator == "file_import":
+                record_path(node_id, "source_path", config.get("source_path"))
+            elif operator == "file_compress":
+                record_path(node_id, "source_paths", config.get("source_paths"))
+                record_path(node_id, "output_path", config.get("output_path"))
+            elif operator in ("sftp", "sftp_sensor"):
+                record_path(node_id, "local_path", config.get("local_path"))
+                record_path(node_id, "remote_path", config.get("remote_path"))
+            raw_node_user = config.get("run_as_user")
+            if (
+                isinstance(raw_node_user, str)
+                and raw_node_user.strip()
+                and raw_node_user.strip() not in draft_run_as_users
+            ):
+                draft_run_as_users.append(raw_node_user.strip())
+
+    configured_run_as = get_settings().operator_run_as_user.strip()
+    run_as_user = configured_run_as or (
+        ", ".join(draft_run_as_users) if draft_run_as_users else None
+    )
+    return {
+        "file_paths": file_paths,
+        "run_as_user": run_as_user,
+        "failure_alerts": {
+            "alert_on_failure": bool(alerts.alert_on_failure),
+            "email_to_count": len(alerts.config["email_to"]),
+            "email_cc_count": len(alerts.config["email_cc"]),
+            "email_bcc_count": len(alerts.config["email_bcc"]),
+            "has_webhook_path": bool(str(alerts.config.get("webhook_path", "")).strip()),
+        },
+    }
+
+
 def rebind_definition(
     session: Session,
     actor: Actor,
     definition: dict,
     raw_refs: object,
+    *,
+    raw_task_refs: object = None,
 ) -> ReboundDefinition:
     allowed = visible_connection_team_ids(session, actor)
     by_key, entries = _parse_refs(raw_refs)
@@ -621,12 +1041,14 @@ def rebind_definition(
                     missing,
                     counters,
                 )
+    missing_tasks = _rebind_task_refs(session, actor, rebound, raw_task_refs)
     return ReboundDefinition(
         definition=rebound,
         missing_connections=missing,
         matched_connections=counters["matched"],
         nodes_count=nodes_count,
         edges_count=edges_count,
+        missing_tasks=missing_tasks,
     )
 
 
@@ -1010,7 +1432,13 @@ def prepare_import(
             ) from None
         raise TaskTransferError(422, exc.cause) from None
 
-    rebound = rebind_definition(session, actor, sanitized, raw_refs)
+    rebound = rebind_definition(
+        session,
+        actor,
+        sanitized,
+        raw_refs,
+        raw_task_refs=document.get("task_refs"),
+    )
     sensor_problem = external_task_error(
         session,
         actor,
@@ -1034,6 +1462,12 @@ def prepare_import(
         raw_alerts = task.get("failure_alerts")
     allowed = visible_connection_team_ids(session, actor)
     alerts = bind_imported_failure_alerts(session, allowed, raw_alerts)
+    sdk_missing = _missing_python_sdk_connections(session, allowed, rebound.definition)
+    missing_variables = _missing_variables(session, allowed, rebound.definition)
+    missing_plugins = _missing_plugins(rebound.definition)
+    environment_notes = _environment_notes(
+        rebound.definition, task=task, alerts=alerts
+    )
     return PreparedImport(
         name=name,
         description=description,
@@ -1046,7 +1480,11 @@ def prepare_import(
         schedule_end=schedule.end,
         schedule_catch_up=bool(schedule.catch_up),
         definition=rebound.definition,
-        missing_connections=[*rebound.missing_connections, *alerts.missing_connections],
+        missing_connections=[
+            *rebound.missing_connections,
+            *alerts.missing_connections,
+            *sdk_missing,
+        ],
         matched_connections=rebound.matched_connections + alerts.matched_connections,
         nodes_count=rebound.nodes_count,
         edges_count=rebound.edges_count,
@@ -1055,4 +1493,8 @@ def prepare_import(
         alert_http_connection_id=alerts.http_connection_id,
         alert_config=alerts.config,
         sla_seconds=alerts.sla_seconds,
+        missing_tasks=rebound.missing_tasks,
+        missing_variables=missing_variables,
+        missing_plugins=missing_plugins,
+        environment_notes=environment_notes,
     )

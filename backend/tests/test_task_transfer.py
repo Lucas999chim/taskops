@@ -247,8 +247,10 @@ def test_export_defaults_to_active_and_contains_no_secrets(client):
         "task",
         "definition",
         "connection_refs",
+        "task_refs",
         "failure_alerts",
     }
+    assert document["task_refs"] == {}
     assert document["failure_alerts"] == {
         "alert_on_failure": False,
         "email_enabled": False,
@@ -421,7 +423,12 @@ def test_import_preview_commit_schedule_safety_and_audit(client):
     assert preview_body["nodes_count"] == 5
     assert preview_body["edges_count"] == 0
     assert preview_body["matched_connections"] == 4
-    assert preview_body["warnings"] == {"missing_connections": []}
+    assert preview_body["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
     assert preview_body["schedule_enabled"] is False
     assert preview_body["published"] is False
     assert len(preview_body["definition"]["nodes"]) == 5
@@ -446,7 +453,12 @@ def test_import_preview_commit_schedule_safety_and_audit(client):
     assert body["folder_id"] == folder_id
     assert body["published"] is False
     assert body["schedule_enabled"] is False
-    assert body["warnings"] == {"missing_connections": []}
+    assert body["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
     assert body["definition"] == preview_body["definition"]
 
     detail = client.get(f"/dags/{new_id}").json()
@@ -544,7 +556,12 @@ def test_import_rebinds_connection_ids_by_kind_and_name(client):
     )
     assert imported.status_code == 201, imported.text
     result = imported.json()
-    assert result["warnings"] == {"missing_connections": []}
+    assert result["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
     assert result["matched_connections"] == 2
     nodes = {node["id"]: node for node in result["definition"]["nodes"]}
     # String references stay strings; integer references stay integers.
@@ -727,7 +744,12 @@ def test_import_team_scope_missing_connections_and_no_leak(client):
     )
     assert imported_a.status_code == 201, imported_a.text
     body_a = imported_a.json()
-    assert body_a["warnings"] == {"missing_connections": []}
+    assert body_a["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
     nodes_a = {node["id"]: node for node in body_a["definition"]["nodes"]}
     assert nodes_a["a-db"]["config"]["data_source"] == str(team_a_db["id"])
 
@@ -914,20 +936,24 @@ def test_import_preflight_checks_external_task_sensor_target_for_both_modes(clie
     source_id = _create_task(client, "Sensor Import Source")
     _publish(client, source_id, _sensor_definition(target_id))
     exported = _export(client, source_id)
+    assert exported["task_refs"] == {str(target_id): {"name": "Sensor Import Target"}}
 
-    # A readable existing target still imports cleanly in preview and commit.
+    # A readable existing target rebinds cleanly in preview and commit.
     preview = client.post(
         "/dags/import",
         json={"document": exported, "name": "Sensor Import OK", "dry_run": True},
     )
     assert preview.status_code == 200, preview.text
+    assert preview.json()["definition"]["nodes"][0]["config"]["external_dag_id"] == target_id
+    assert preview.json()["warnings"]["missing_tasks"] == []
     committed = client.post(
         "/dags/import",
         json={"document": exported, "name": "Sensor Import OK", "dry_run": False},
     )
     assert committed.status_code == 201, committed.text
+    assert committed.json()["definition"]["nodes"][0]["config"]["external_dag_id"] == target_id
 
-    # A nonexistent target fails fast before any task is written.
+    # A nonexistent target is cleared with a missing_tasks warning (no 422).
     missing = json.loads(json.dumps(exported))
     missing["definition"]["nodes"][0]["config"]["external_dag_id"] = 999999
     for dry_run in (True, False):
@@ -935,34 +961,52 @@ def test_import_preflight_checks_external_task_sensor_target_for_both_modes(clie
             "/dags/import",
             json={
                 "document": missing,
-                "name": "Sensor Import Missing",
+                "name": f"Sensor Import Missing {dry_run}",
                 "dry_run": dry_run,
             },
         )
-        assert response.status_code == 422, response.text
-        assert "target task 999999 not found" in response.json()["detail"]
+        assert response.status_code == (200 if dry_run else 201), response.text
+        body = response.json()
+        assert body["definition"]["nodes"][0]["config"]["external_dag_id"] is None
+        assert body["warnings"]["missing_tasks"] == [
+            {"node_id": "watch", "field": "external_dag_id", "name": "999999"}
+        ]
 
-    # A restricted editor cannot import a sensor pointing at a task they cannot read.
+    # A restricted editor importing a reference to a hidden task gets it cleared
+    # and warned rather than bound or refused with 422.
     create_local_user(client, "import-sensor-editor")
     folder_id = create_folder(client, "Sensor Import Folder")
     grant_folder_acl(client, folder_id, "import-sensor-editor", "Editor")
     headers = login(client, "import-sensor-editor", "secret")
+    legacy_exported = {k: v for k, v in exported.items() if k != "task_refs"}
     for dry_run in (True, False):
-        denied = client.post(
+        cleared = client.post(
             "/dags/import",
             headers=headers,
             json={
-                "document": exported,
-                "name": "Sensor Import Denied",
+                "document": legacy_exported,
+                "name": f"Sensor Import Hidden {dry_run}",
                 "folder_id": folder_id,
                 "dry_run": dry_run,
             },
         )
-        assert denied.status_code in (403, 422), denied.text
-        assert "task.view on target task" in denied.json()["detail"]
-    names = {row["name"] for row in client.get("/dags", headers=headers).json()}
-    assert "Sensor Import Missing" not in names
-    assert "Sensor Import Denied" not in names
+        assert cleared.status_code == (200 if dry_run else 201), cleared.text
+        body = cleared.json()
+        assert body["definition"]["nodes"][0]["config"]["external_dag_id"] is None
+        assert body["warnings"]["missing_tasks"] == [
+            {"node_id": "watch", "field": "external_dag_id", "name": str(target_id)}
+        ]
+        assert "Sensor Import Target" not in cleared.text
+
+    # Malformed non-numeric task ids are still refused with 422.
+    malformed = json.loads(json.dumps(exported))
+    malformed["definition"]["nodes"][0]["config"]["external_dag_id"] = "not-a-task-id"
+    bad = client.post(
+        "/dags/import",
+        json={"document": malformed, "name": "Sensor Import Bad ID", "dry_run": True},
+    )
+    assert bad.status_code == 422, bad.text
+    assert "must be a task id" in bad.json()["detail"]
 
 
 def test_import_requires_a_name(client):
@@ -1269,3 +1313,262 @@ def test_export_redacts_all_digit_out_of_scope_connection_name(client):
         ref.get("name") != team_a_db["name"]
         for ref in exported["connection_refs"].values()
     )
+
+
+def test_export_task_refs_omits_inaccessible_targets_and_rebinds_by_name(client):
+    visible_target = _create_task(client, "Visible Child Task")
+    _publish(client, visible_target, _definition(_bash("echo visible")))
+    hidden_target = _create_task(client, "Hidden Secret Child")
+    _publish(client, hidden_target, _definition(_bash("echo hidden")))
+
+    source_id = _create_task(client, "Parent Workflow")
+    _publish(
+        client,
+        source_id,
+        _definition(
+            {
+                "id": "trig",
+                "display_name": "Trigger",
+                "operator": "trigger_task",
+                "config": {"target_dag_id": visible_target},
+            },
+            {
+                "id": "watch",
+                "display_name": "Watch",
+                "operator": "external_task_sensor",
+                "config": {
+                    "external_dag_id": str(hidden_target),
+                    "match_mode": "aligned_schedule",
+                },
+            },
+        ),
+    )
+
+    folder_id = create_folder(client, "Task Ref Folder")
+    create_local_user(client, "task-ref-exporter")
+    grant_folder_acl(client, folder_id, "task-ref-exporter", "Editor")
+    grant_task_acl(client, source_id, "task-ref-exporter", "Editor")
+    grant_task_acl(client, visible_target, "task-ref-exporter", "Viewer")
+    exporter_headers = login(client, "task-ref-exporter", "secret")
+    restricted_export = client.get(f"/dags/{source_id}/export", headers=exporter_headers)
+    assert restricted_export.status_code == 200, restricted_export.text
+    restricted_doc = restricted_export.json()
+    assert restricted_doc["task_refs"] == {
+        str(visible_target): {"name": "Visible Child Task"}
+    }
+    assert "Hidden Secret Child" not in restricted_export.text
+
+    # Admin export includes both; simulate cross-environment by replacing both
+    # targets with new rows having different numeric IDs.
+    full_export = _export(client, source_id)
+    assert full_export["task_refs"] == {
+        str(visible_target): {"name": "Visible Child Task"},
+        str(hidden_target): {"name": "Hidden Secret Child"},
+    }
+    assert client.delete(f"/dags/{visible_target}").status_code == 204
+    assert client.delete(f"/dags/{hidden_target}").status_code == 204
+    new_visible = _create_task(client, "Visible Child Task")
+    _publish(client, new_visible, _definition(_bash("echo visible-new")))
+    new_hidden = _create_task(client, "Hidden Secret Child")
+    _publish(client, new_hidden, _definition(_bash("echo hidden-new")))
+    assert new_visible != visible_target
+    assert new_hidden != hidden_target
+
+    rebound = client.post(
+        "/dags/import",
+        json={"document": full_export, "name": "Rebound Parent", "dry_run": False},
+    )
+    assert rebound.status_code == 201, rebound.text
+    rebound_body = rebound.json()
+    assert rebound_body["warnings"]["missing_tasks"] == []
+    nodes = {n["id"]: n for n in rebound_body["definition"]["nodes"]}
+    assert nodes["trig"]["config"]["target_dag_id"] == new_visible
+    assert nodes["watch"]["config"]["external_dag_id"] == str(new_hidden)
+
+    # Legacy JSON with missing, null, or non-object task_refs clears numeric IDs
+    # instead of binding to an unrelated task sharing the same numeric ID.
+    unrelated = _create_task(client, "Unrelated Task")
+    legacy_variants = [
+        {k: v for k, v in full_export.items() if k != "task_refs"},
+        {**full_export, "task_refs": None},
+        {**full_export, "task_refs": ["bad"]},
+    ]
+    for idx, doc in enumerate(legacy_variants):
+        doc_copy = json.loads(json.dumps(doc))
+        doc_copy["definition"]["nodes"][0]["config"]["target_dag_id"] = unrelated
+        doc_copy["definition"]["nodes"][1]["config"]["external_dag_id"] = str(unrelated)
+        imported = client.post(
+            "/dags/import",
+            json={"document": doc_copy, "name": f"Legacy Variant {idx}", "dry_run": True},
+        )
+        assert imported.status_code == 200, imported.text
+        body = imported.json()
+        node_map = {n["id"]: n for n in body["definition"]["nodes"]}
+        assert node_map["trig"]["config"]["target_dag_id"] is None
+        assert node_map["watch"]["config"]["external_dag_id"] is None
+        assert body["warnings"]["missing_tasks"] == [
+            {"node_id": "trig", "field": "target_dag_id", "name": str(unrelated)},
+            {"node_id": "watch", "field": "external_dag_id", "name": str(unrelated)},
+        ]
+
+
+def test_import_preflight_missing_variables_python_sdk_plugins_and_env_notes(
+    client, monkeypatch
+):
+    from app.config import get_settings
+    from app.models.variable import Variable
+
+    team = create_team(client, "Preflight Var Team")
+    other_team = create_team(client, "Preflight Other Team")
+    folder_id = create_folder(client, "Preflight Folder")
+    create_local_user(client, "preflight-editor")
+    add_team_member(client, team, "preflight-editor")
+    grant_folder_acl(client, folder_id, "preflight-editor", "Editor")
+    headers = login(client, "preflight-editor", "secret")
+
+    _data_source(client, "Visible SDK DB", team_id=team)
+    _data_source(client, "Hidden SDK DB", team_id=other_team)
+    with get_session_factory()() as session:
+        session.add_all(
+            [
+                Variable(key="GLOBAL_OK", value="1", is_secret=False, team_id=None),
+                Variable(key="TEAM_OK", value="2", is_secret=False, team_id=team),
+                Variable(key="OTHER_TEAM_ONLY", value="3", is_secret=False, team_id=other_team),
+            ]
+        )
+        session.commit()
+
+    monkeypatch.setenv("OPERATOR_RUN_AS_USER", "taskrunner")
+    get_settings.cache_clear()
+    try:
+        document = {
+            "schema_version": 1,
+            "task": {"name": "Preflight Full Check"},
+            "definition": {
+                "variables": [{"name": "LOCAL_OK", "value": "local"}],
+                "nodes": [
+                    {
+                        "id": "shell",
+                        "display_name": "Shell",
+                        "operator": "bash",
+                        "config": {
+                            "command": "echo {{ var.LOCAL_OK }} {{ var.GLOBAL_OK }} {{ var.TEAM_OK }} {{ var.OTHER_TEAM_ONLY }} {{ var.MISSING_VAR }}",
+                            "script_path": "/srv/scripts/run.sh",
+                            "sql_file": "queries/report.sql",
+                        },
+                    },
+                    {
+                        "id": "py_ok_and_miss",
+                        "display_name": "Python",
+                        "operator": "python",
+                        "config": {
+                            "mode": "inline",
+                            "code": (
+                                "import taskops\n"
+                                "from taskops import get_connection\n"
+                                "taskops.get_connection('Visible SDK DB', kind='data_source')\n"
+                                "taskops.get_connection('Hidden SDK DB', kind='data_source')\n"
+                                "get_connection(name='Missing Any DB')\n"
+                                "get_connection(dynamic_name)\n"
+                            ),
+                        },
+                    },
+                    {
+                        "id": "py_file",
+                        "display_name": "Python File",
+                        "operator": "python_branch",
+                        "config": {
+                            "mode": "file",
+                            "script": "branch/decide.py",
+                            "code": "taskops.get_connection('Ignored In File Mode')",
+                        },
+                    },
+                    {
+                        "id": "py_bad_syntax",
+                        "display_name": "Bad Python",
+                        "operator": "python_sensor",
+                        "config": {"code": "def broken(:\n  pass"},
+                    },
+                    {
+                        "id": "custom_plugin",
+                        "display_name": "Custom",
+                        "operator": "acme_uninstalled_plugin",
+                        "config": {"file_path": "/data/input.csv"},
+                    },
+                ],
+                "edges": [],
+            },
+            "connection_refs": {},
+            "task_refs": {},
+            "failure_alerts": {
+                "alert_on_failure": True,
+                "email_enabled": True,
+                "email_to": ["a@example.com", "b@example.com"],
+                "email_cc": ["c@example.com"],
+                "email_bcc": [],
+                "webhook_enabled": True,
+                "webhook_path": "/hooks/alert",
+            },
+        }
+        preview = client.post(
+            "/dags/import",
+            headers=headers,
+            json={"document": document, "folder_id": folder_id, "dry_run": True},
+        )
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["warnings"]["missing_variables"] == [
+            {"node_id": "shell", "key": "OTHER_TEAM_ONLY"},
+            {"node_id": "shell", "key": "MISSING_VAR"},
+        ]
+        assert body["warnings"]["missing_connections"] == [
+            {
+                "node_id": "py_ok_and_miss",
+                "field": "python_sdk",
+                "kind": "data_source",
+                "name": "Hidden SDK DB",
+            },
+            {
+                "node_id": "py_ok_and_miss",
+                "field": "python_sdk",
+                "kind": "any",
+                "name": "Missing Any DB",
+            },
+        ]
+        assert body["warnings"]["missing_plugins"] == [
+            {"node_id": "custom_plugin", "operator": "acme_uninstalled_plugin"}
+        ]
+        assert body["environment_notes"] == {
+            "file_paths": [
+                {"node_id": "shell", "field": "script_path", "path": "/srv/scripts/run.sh"},
+                {"node_id": "shell", "field": "sql_file", "path": "queries/report.sql"},
+                {"node_id": "py_file", "field": "script", "path": "branch/decide.py"},
+                {"node_id": "custom_plugin", "field": "file_path", "path": "/data/input.csv"},
+            ],
+            "run_as_user": "taskrunner",
+            "failure_alerts": {
+                "alert_on_failure": False,
+                "email_to_count": 2,
+                "email_cc_count": 1,
+                "email_bcc_count": 0,
+                "has_webhook_path": True,
+            },
+        }
+
+        # Draft import succeeds despite missing plugins, but publish returns 422.
+        committed = client.post(
+            "/dags/import",
+            headers=headers,
+            json={"document": document, "folder_id": folder_id, "dry_run": False},
+        )
+        assert committed.status_code == 201, committed.text
+        imported_id = int(committed.json()["id"])
+        publish = client.post(
+            f"/dags/{imported_id}/versions",
+            json={"definition": document["definition"]},
+        )
+        assert publish.status_code == 422, publish.text
+        assert publish.json()["detail"] == "unknown operator: acme_uninstalled_plugin"
+    finally:
+        monkeypatch.delenv("OPERATOR_RUN_AS_USER", raising=False)
+        get_settings.cache_clear()

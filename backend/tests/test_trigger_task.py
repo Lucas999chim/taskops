@@ -885,41 +885,53 @@ def test_trigger_task_rbac_edit_runtime_and_revocation(client, node_mode):
     assert "task.trigger or task.view on target task" in publish.json()["detail"]
     assert "secret-target-name" not in publish.text
 
-    # Export/import preflight applies the same visibility check.
+    # Export/import clears inaccessible or missing trigger_task targets without
+    # returning 422, binding to hidden tasks, or leaking names from the DB.
     source = _publish(
         client,
         "import-source",
         _definition([_node("fire", "trigger_task", {"target_dag_id": target})]),
     )
     exported = client.get(f"/dags/{source}/export").json()
+    assert exported["task_refs"] == {str(target): {"name": "secret-target-name"}}
+    legacy_exported = {k: v for k, v in exported.items() if k != "task_refs"}
     for dry_run in (True, False):
-        denied = client.post(
+        cleared = client.post(
             "/dags/import",
             headers=headers,
             json={
-                "document": exported,
-                "name": "Import denied",
+                "document": legacy_exported,
+                "name": f"Import cleared {dry_run}",
                 "folder_id": folder,
                 "dry_run": dry_run,
             },
         )
-        assert denied.status_code in (403, 422), denied.text
-        assert "task.trigger or task.view on target task" in denied.json()["detail"]
-        assert "secret-target-name" not in denied.text
+        assert cleared.status_code == (200 if dry_run else 201), cleared.text
+        cleared_body = cleared.json()
+        assert cleared_body["definition"]["nodes"][0]["config"]["target_dag_id"] is None
+        assert cleared_body["warnings"]["missing_tasks"] == [
+            {"node_id": "fire", "field": "target_dag_id", "name": str(target)}
+        ]
+        assert "secret-target-name" not in cleared.text
     allowed_import = client.post(
         "/dags/import",
         json={"document": exported, "name": "Import allowed", "dry_run": True},
     )
     assert allowed_import.status_code == 200, allowed_import.text
+    assert allowed_import.json()["definition"]["nodes"][0]["config"]["target_dag_id"] == target
     missing = json.loads(json.dumps(exported))
     missing["definition"]["nodes"][0]["config"]["target_dag_id"] = 999999
     for dry_run in (True, False):
-        rejected = client.post(
+        warned = client.post(
             "/dags/import",
-            json={"document": missing, "name": "Import missing", "dry_run": dry_run},
+            json={"document": missing, "name": f"Import missing {dry_run}", "dry_run": dry_run},
         )
-        assert rejected.status_code == 422, rejected.text
-        assert "target task 999999 not found" in rejected.json()["detail"]
+        assert warned.status_code == (200 if dry_run else 201), warned.text
+        warned_body = warned.json()
+        assert warned_body["definition"]["nodes"][0]["config"]["target_dag_id"] is None
+        assert warned_body["warnings"]["missing_tasks"] == [
+            {"node_id": "fire", "field": "target_dag_id", "name": "999999"}
+        ]
 
     # Clone checks the trigger_task target with the cloning actor's ACL too.
     source_dag_reader = client.post(

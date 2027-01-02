@@ -141,7 +141,12 @@ def import_dag(
         if is_global_admin(actor)
         else folder_permissions(session, actor, body.folder_id)
     )
-    warnings = {"missing_connections": prepared.missing_connections}
+    warnings = {
+        "missing_connections": prepared.missing_connections,
+        "missing_tasks": prepared.missing_tasks,
+        "missing_variables": prepared.missing_variables,
+        "missing_plugins": prepared.missing_plugins,
+    }
     payload: dict = {
         "dry_run": bool(body.dry_run),
         "name": prepared.name,
@@ -157,6 +162,7 @@ def import_dag(
         "matched_connections": prepared.matched_connections,
         "permissions": sorted(permissions),
         "warnings": warnings,
+        "environment_notes": prepared.environment_notes,
         "definition": prepared.definition,
         "failure_alerts": build_failure_alerts_payload(
             alert_on_failure=prepared.alert_on_failure,
@@ -212,6 +218,9 @@ def import_dag(
             "edges_count": prepared.edges_count,
             "matched_connections": prepared.matched_connections,
             "missing_connections": prepared.missing_connections,
+            "missing_tasks": prepared.missing_tasks,
+            "missing_variables": prepared.missing_variables,
+            "missing_plugins": prepared.missing_plugins,
             "schedule_enabled": False,
             "published": False,
             "failure_alerts": {

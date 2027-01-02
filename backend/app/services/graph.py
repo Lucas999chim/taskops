@@ -169,6 +169,31 @@ def is_branch_operator(operator: object) -> bool:
     return registry.is_branch(operator)
 
 
+def is_known_operator(operator: object) -> bool:
+    """True for ``start``, built-in operators, and currently loaded plugins."""
+    if not isinstance(operator, str):
+        return False
+    if operator == START_OPERATOR or operator in OPERATORS:
+        return True
+    return _is_plugin_operator(operator)
+
+
+def unknown_operator_error(definition: object) -> str | None:
+    """Refuse a definition that references an unknown or uninstalled operator."""
+    if not isinstance(definition, dict):
+        return None
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return None
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        operator = node.get("operator")
+        if not is_known_operator(operator):
+            return f"unknown operator: {operator}"
+    return None
+
+
 def _is_plugin_operator(operator: object) -> bool:
     """A registered custom operator may be try-run like a built-in."""
     if not isinstance(operator, str):

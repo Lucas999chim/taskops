@@ -1459,14 +1459,24 @@ def test_export_import_and_clone_keep_http_sensor_reference(client):
     )
     assert preview.status_code == 200, preview.text
     assert preview.json()["matched_connections"] == 1
-    assert preview.json()["warnings"] == {"missing_connections": []}
+    assert preview.json()["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
 
     commit = client.post(
         "/dags/import",
         json={"document": exported, "name": "Imported Sensor Copy", "dry_run": False},
     )
     assert commit.status_code == 201, commit.text
-    assert commit.json()["warnings"] == {"missing_connections": []}
+    assert commit.json()["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
     imported = commit.json()["definition"]["nodes"][0]["config"]
     assert imported["http_connection"] == str(connection["id"])
     assert imported["path"] == "/status"

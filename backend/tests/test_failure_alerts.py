@@ -1296,7 +1296,12 @@ def test_export_import_clone_failure_alert_portability(client):
     )
     assert preview.status_code == 200, preview.text
     preview_body = preview.json()
-    assert preview_body["warnings"] == {"missing_connections": []}
+    assert preview_body["warnings"] == {
+        "missing_connections": [],
+        "missing_tasks": [],
+        "missing_variables": [],
+        "missing_plugins": [],
+    }
     assert preview_body["matched_connections"] == 2
     assert preview_body["failure_alerts"]["smtp_connection_id"] == new_smtp["id"]
     assert preview_body["failure_alerts"]["email_to"] == ["ops@example.com"]

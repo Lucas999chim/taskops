@@ -215,4 +215,78 @@ describe("ImportTaskDialog", () => {
     expect(document.body.textContent).toContain("This is not valid JSON.");
     expect(apiFetchMock).not.toHaveBeenCalled();
   });
+
+  it("renders categorized task, variable, plugin, python SDK warnings and environment notes", async () => {
+    apiFetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        dry_run: true,
+        name: "Full Preflight",
+        description: null,
+        concurrency: 1,
+        pass_output_to_downstream: false,
+        folder_id: 3,
+        published: false,
+        schedule_enabled: false,
+        nodes_count: 4,
+        edges_count: 2,
+        matched_connections: 0,
+        permissions: [],
+        warnings: {
+          missing_connections: [
+            { node_id: "py", field: "python_sdk", kind: "any", name: "Sdk DB" },
+          ],
+          missing_tasks: [
+            { node_id: "trig", field: "target_dag_id", name: "Child Job" },
+          ],
+          missing_variables: [{ node_id: "sh", key: "ENV_TOKEN" }],
+          missing_plugins: [{ node_id: "ext", operator: "acme_op" }],
+        },
+        environment_notes: {
+          file_paths: [{ node_id: "sh", field: "script_path", path: "/srv/job.sh" }],
+          run_as_user: "taskrunner",
+          failure_alerts: {
+            alert_on_failure: true,
+            email_to_count: 2,
+            email_cc_count: 1,
+            email_bcc_count: 0,
+            has_webhook_path: true,
+          },
+        },
+        definition: DOCUMENT.definition,
+      }),
+    );
+    render(
+      <UIProvider>
+        <ImportTaskDialog
+          open
+          onOpenChange={onOpenChange}
+          folders={[{ id: 3, name: "Ops", can_create_task: true }]}
+          admin={false}
+          onImported={onImported}
+        />
+      </UIProvider>,
+    );
+    pasteDocument();
+    await act(async () => {
+      clickButton("Preview");
+    });
+    expect(document.body.textContent).toContain("Missing connections (1)");
+    expect(document.body.textContent).toContain("Python SDK");
+    expect(document.body.textContent).toContain("Missing tasks (1)");
+    expect(document.body.textContent).toContain("Child Job");
+    expect(document.body.textContent).toContain("Missing variables (1)");
+    expect(document.body.textContent).toContain("{{ var.ENV_TOKEN }}");
+    expect(document.body.textContent).toContain("Missing plugins (1)");
+    expect(document.body.textContent).toContain("acme_op");
+    expect(document.body.textContent).toContain("Environment checks");
+    expect(document.body.textContent).toContain("/srv/job.sh");
+    expect(document.body.textContent).toContain("taskrunner");
+    expect(document.body.textContent).toContain("To 2 · Cc 1 · Bcc 0");
+    expect(document.body.textContent).toContain("Webhook path: configured");
+    // All warnings remain non-blocking: Import task button stays enabled.
+    const importBtn = Array.from(document.querySelectorAll("button")).find(
+      (item) => item.textContent?.trim() === "Import task",
+    );
+    expect(importBtn?.disabled).toBe(false);
+  });
 });

@@ -108,6 +108,7 @@ from app.services.graph import (
     limits_error,
     retry_settings_error,
     sql_execute_options_error,
+    unknown_operator_error,
 )
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.operators.python import check_python_syntax
@@ -867,6 +868,9 @@ def create_dag_version(dag_id: Int4Id, body: DagVersionCreate, request: Request)
         problem = connection_scope_error(session, actor, dag_id, body.definition)
         if problem:
             raise HTTPException(status_code=403, detail=problem)
+        problem = unknown_operator_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
         dag = session.get(Dag, dag_id)
         assert dag is not None
         previous_active = resolve_active_version(session, dag)
