@@ -810,6 +810,69 @@ def test_batch_clear_requires_task_clear_permission(client):
     assert allowed.json()["cleared_runs"] == 1
 
 
+def test_batch_clear_uses_view_node_runs_permission_instead_of_view_dag(client):
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
+    node_runner_role = client.post(
+        "/roles",
+        json={
+            "name": "Node Runs Clear Only",
+            "permissions": ["task.view", "task.view_node_runs", "task.clear"],
+        },
+    )
+    assert node_runner_role.status_code == 201, node_runner_role.text
+    dag_only_role = client.post(
+        "/roles",
+        json={
+            "name": "Dag Clear Only",
+            "permissions": ["task.view", "task.view_dag", "task.clear"],
+        },
+    )
+    assert dag_only_role.status_code == 201, dag_only_role.text
+
+    create_local_user(client, "node-clear-user")
+    create_local_user(client, "dag-clear-user")
+    node_headers = login(client, "node-clear-user")
+    dag_headers = login(client, "dag-clear-user")
+    set_directory(None)
+
+    run_id, dag_id = _seed_run(
+        client, name="clear-view-node-runs", attempts=[_attempts("extract")]
+    )
+    grant_task_acl(client, dag_id, "node-clear-user", "Node Runs Clear Only")
+    grant_task_acl(client, dag_id, "dag-clear-user", "Dag Clear Only")
+
+    # task.view_dag + task.clear without task.view_node_runs is denied.
+    denied = client.post(
+        "/node-runs/batch-clear",
+        headers=dag_headers,
+        json={"targets": [{"run_id": run_id, "node_id": "extract"}], "dry_run": True},
+    )
+    assert denied.status_code == 200, denied.text
+    assert denied.json()["affected_runs"] == 0
+    assert denied.json()["skipped"] == [{"run_id": run_id, "reason": "forbidden"}]
+
+    # Filter-based dry run with task.view_node_runs + task.clear succeeds.
+    filtered = client.post(
+        "/node-runs/batch-clear",
+        headers=node_headers,
+        json={"filter": {"dag_ids": [dag_id]}, "dry_run": True},
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["affected_runs"] == 1
+    assert filtered.json()["skipped"] == []
+
+    # Target-based clear with task.view_node_runs + task.clear succeeds.
+    cleared = client.post(
+        "/node-runs/batch-clear",
+        headers=node_headers,
+        json={"targets": [{"run_id": run_id, "node_id": "extract"}]},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["cleared_runs"] == 1
+    assert cleared.json()["skipped"] == []
+
+
 EXTREME_OFFSET_TIMESTAMPS = [
     "9999-12-31T23:59:59-14:00",
     "0001-01-01T00:00:00+14:00",

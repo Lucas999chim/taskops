@@ -480,7 +480,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </TooltipContent>
                           </Tooltip>
                         </TableCell>
-                        <TableCell className="px-2">
+                        <TableCell className="max-w-[206px] overflow-hidden px-2">
                           <NodeProgress row={row} />
                         </TableCell>
                         <TableCell className="whitespace-nowrap px-2 text-right">
@@ -611,45 +611,76 @@ function numberOrZero(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+function nodeProgressText(row: RunRow): string {
+  const parts: string[] = [];
+  if (row.nodes_failed > 0) {
+    parts.push(`${row.nodes_succeeded} ok · ${row.nodes_failed} fail`);
+  } else {
+    parts.push(`${row.nodes_succeeded}/${row.nodes_total}`);
+  }
+  if (row.nodes_skipped > 0) parts.push(`· ${row.nodes_skipped} skipped`);
+  if (row.nodes_running > 0) parts.push(`· ${row.nodes_running} running`);
+  return parts.join(" ");
+}
+
 function NodeProgress({ row }: { row: RunRow }) {
   if (row.nodes_total === 0) {
     return <span className="font-mono text-xs tabular-nums text-fg-muted">—</span>;
   }
+  const summary = nodeProgressText(row);
   if (row.nodes_failed > 0) {
     return (
-      <span className="inline-flex max-w-full flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-xs tabular-nums text-destructive">
-        <span className="whitespace-nowrap">
-          {row.nodes_succeeded} ok · {row.nodes_failed} fail
-        </span>
-        {row.nodes_skipped > 0 ? (
-          <span className="whitespace-nowrap text-[var(--tone-skipped-text)]">
-            · {row.nodes_skipped} skipped
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            data-testid="node-progress"
+            title={summary}
+            className="block w-full max-w-full truncate font-mono text-xs tabular-nums text-destructive"
+          >
+            <span>
+              {`${row.nodes_succeeded} ok · ${row.nodes_failed} fail`}
+            </span>
+            {row.nodes_skipped > 0 ? (
+              <span className="ml-1 text-[var(--tone-skipped-text)]">
+                {`· ${row.nodes_skipped} skipped`}
+              </span>
+            ) : null}
+            {row.nodes_running > 0 ? (
+              <span className="ml-1 text-amber-700 dark:text-amber-400">
+                {`· ${row.nodes_running} running`}
+              </span>
+            ) : null}
           </span>
-        ) : null}
-        {row.nodes_running > 0 ? (
-          <span className="whitespace-nowrap text-amber-700 dark:text-amber-400">
-            · {row.nodes_running} running
-          </span>
-        ) : null}
-      </span>
+        </TooltipTrigger>
+        <TooltipContent>{summary}</TooltipContent>
+      </Tooltip>
     );
   }
   return (
-    <span className="inline-flex max-w-full flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-xs tabular-nums text-fg-secondary">
-      <span className="whitespace-nowrap">
-        {row.nodes_succeeded}/{row.nodes_total}
-      </span>
-      {row.nodes_skipped > 0 ? (
-        <span className="whitespace-nowrap text-[var(--tone-skipped-text)]">
-          · {row.nodes_skipped} skipped
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          data-testid="node-progress"
+          title={summary}
+          className="block w-full max-w-full truncate font-mono text-xs tabular-nums text-fg-secondary"
+        >
+          <span>
+            {`${row.nodes_succeeded}/${row.nodes_total}`}
+          </span>
+          {row.nodes_skipped > 0 ? (
+            <span className="ml-1 text-[var(--tone-skipped-text)]">
+              {`· ${row.nodes_skipped} skipped`}
+            </span>
+          ) : null}
+          {row.nodes_running > 0 ? (
+            <span className="ml-1 text-amber-700 dark:text-amber-400">
+              {`· ${row.nodes_running} running`}
+            </span>
+          ) : null}
         </span>
-      ) : null}
-      {row.nodes_running > 0 ? (
-        <span className="whitespace-nowrap text-amber-700 dark:text-amber-400">
-          · {row.nodes_running} running
-        </span>
-      ) : null}
-    </span>
+      </TooltipTrigger>
+      <TooltipContent>{summary}</TooltipContent>
+    </Tooltip>
   );
 }
 

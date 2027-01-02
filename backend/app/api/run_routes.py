@@ -336,7 +336,7 @@ def batch_clear_node_runs(
             limit=MAX_BATCH_TARGETS,
             visible_dags=None
             if actor.service_account_id is not None
-            else visible_dag_ids_with_permission(session, actor, "task.view_dag"),
+            else visible_dag_ids_with_permission(session, actor, "task.view_node_runs"),
         )
         if not raw_targets:
             raise HTTPException(status_code=400, detail="no_matching_targets")
@@ -359,7 +359,7 @@ def batch_clear_node_runs(
     skipped: list[dict[str, object]] = []
     clearable: dict[int, list[str]] = {}
     if not is_global_admin(actor):
-        allowed = visible_dag_ids_with_permission(session, actor, "task.view_dag")
+        allowed = visible_dag_ids_with_permission(session, actor, "task.view_node_runs")
     else:
         allowed = None
     for run_id, node_ids in by_run.items():

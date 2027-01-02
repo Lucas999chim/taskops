@@ -1014,3 +1014,133 @@ def test_taskops_variable_prefers_task_local_over_team_and_global(client):
     assert statuses["gate"] == "success"
     assert statuses["left"] == "success"
     assert statuses["right"] == "skipped"
+
+
+def test_variable_references_visibility_overrides_and_malformed_defs(client):
+    from app.models.dag import Dag
+
+    team_a = create_team(client, "VarRef Team A")
+    team_b = create_team(client, "VarRef Team B")
+    visible_folder = create_folder(client, "VarRef Visible Folder")
+    hidden_folder = create_folder(client, "VarRef Hidden Folder")
+    create_local_user(client, "varref-editor-a")
+    create_local_user(client, "varref-editor-b")
+    create_local_user(client, "varref-viewer")
+    add_team_member(client, team_a, "varref-editor-a")
+    add_team_member(client, team_b, "varref-editor-b")
+    grant_folder_acl(client, visible_folder, "varref-editor-a", "Editor")
+    grant_folder_acl(client, visible_folder, "varref-viewer", "Viewer")
+    grant_folder_acl(client, hidden_folder, "varref-editor-b", "Editor")
+    editor_a = login(client, "varref-editor-a")
+    editor_b = login(client, "varref-editor-b")
+    viewer = login(client, "varref-viewer")
+
+    global_var = _create_variable(client, "SHARED_REF", "val")
+    assert global_var.status_code == 201, global_var.text
+    global_var_id = int(global_var.json()["id"])
+
+    team_a_var = _create_variable(client, "TEAM_A_REF", "val", team_id=team_a)
+    assert team_a_var.status_code == 201, team_a_var.text
+    team_a_var_id = int(team_a_var.json()["id"])
+
+    # Task A: draft-only reference.
+    task_a = client.post(
+        "/dags", json={"name": "Ref Draft Task", "folder_id": visible_folder}
+    )
+    assert task_a.status_code == 201, task_a.text
+    task_a_id = int(task_a.json()["id"])
+    assert (
+        client.put(
+            f"/dags/{task_a_id}/draft",
+            json={"definition": _bash_definition("echo {{ var.SHARED_REF }}")},
+        ).status_code
+        == 200
+    )
+
+    # Task B: active version references var, draft no longer does.
+    task_b_id = _publish_definition(
+        client,
+        "Ref Active Task",
+        _bash_definition("echo {{ var.SHARED_REF }}"),
+        folder_id=visible_folder,
+    )
+    assert (
+        client.put(
+            f"/dags/{task_b_id}/draft",
+            json={"definition": _bash_definition("echo plain")},
+        ).status_code
+        == 200
+    )
+
+    # Task C: local Start variable overrides centralized SHARED_REF.
+    _publish_definition(
+        client,
+        "Ref Overridden Task",
+        _bash_definition(
+            "echo {{ var.SHARED_REF }}",
+            variables=[{"name": "SHARED_REF", "value": "local-override"}],
+        ),
+        folder_id=visible_folder,
+    )
+
+    # Task D: hidden from editor_a; active version references SHARED_REF.
+    task_d_id = _publish_definition(
+        client,
+        "Ref Hidden Secret Task",
+        _bash_definition("echo {{ var.SHARED_REF }}"),
+        folder_id=hidden_folder,
+    )
+
+    # Task E: malformed definition must be skipped safely without 500.
+    with get_session_factory()() as session:
+        session.add(
+            Dag(
+                name="Ref Malformed Task",
+                folder_id=visible_folder,
+                draft_definition={
+                    "nodes": [{"id": "n1", "operator": "bash", "config": {"command": "{{ var.SHARED_REF }}"}}],
+                    "edges": [],
+                    "variables": "not-a-list",
+                },
+            )
+        )
+        session.commit()
+
+    # Non-admin editor sees A, B, and E (malformed variables list didn't crash or hide ref),
+    # excludes C (overridden), and hides D's name in hidden_count.
+    resp_a = client.get(f"/variables/{global_var_id}/references", headers=editor_a)
+    assert resp_a.status_code == 200, resp_a.text
+    assert "Ref Hidden Secret Task" not in resp_a.text
+    body_a = resp_a.json()
+    assert body_a["variable_id"] == global_var_id
+    assert body_a["key"] == "SHARED_REF"
+    assert [item["name"] for item in body_a["tasks"]] == [
+        "Ref Active Task",
+        "Ref Draft Task",
+        "Ref Malformed Task",
+    ]
+    assert body_a["hidden_count"] == 1
+
+    # Global admin sees every task including hidden task D.
+    resp_admin = client.get(f"/variables/{global_var_id}/references")
+    assert resp_admin.status_code == 200, resp_admin.text
+    admin_body = resp_admin.json()
+    assert [item["name"] for item in admin_body["tasks"]] == [
+        "Ref Active Task",
+        "Ref Draft Task",
+        "Ref Hidden Secret Task",
+        "Ref Malformed Task",
+    ]
+    assert any(item["id"] == task_d_id for item in admin_body["tasks"])
+    assert admin_body["hidden_count"] == 0
+
+    # Scope authorization matches variable read access.
+    assert (
+        client.get(f"/variables/{team_a_var_id}/references", headers=editor_b).status_code
+        == 403
+    )
+    assert (
+        client.get(f"/variables/{global_var_id}/references", headers=viewer).status_code
+        == 403
+    )
+    assert client.get("/variables/999999/references").status_code == 404

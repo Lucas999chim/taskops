@@ -667,7 +667,7 @@ test("Task Runs keeps skipped node counts on one compact line at 1440px", async 
     const spans = Array.from(cell.querySelectorAll("span"));
     const skippedSpan = spans.find((item) => item.textContent?.trim() === "· 1 skipped");
     const baseSpan = spans.find((item) => item.textContent?.trim() === "2/3");
-    const container = cell.querySelector("span.inline-flex");
+    const container = cell.querySelector('[data-testid="node-progress"]');
     if (!skippedSpan || !baseSpan || !container) return null;
     const cellBox = cell.getBoundingClientRect();
     const skippedBox = skippedSpan.getBoundingClientRect();
@@ -805,7 +805,7 @@ test("Task Runs Nodes column keeps multi-fragment counts on one line at 1280px a
         await expect(nodesCell.getByText(fragment, { exact: true })).toBeVisible();
       }
       const metrics = await nodesCell.evaluate((cell, fragments) => {
-        const container = cell.querySelector<HTMLElement>("span.inline-flex");
+        const container = cell.querySelector<HTMLElement>('[data-testid="node-progress"]');
         if (!container) return null;
         const cellBox = cell.getBoundingClientRect();
         const containerBox = container.getBoundingClientRect();

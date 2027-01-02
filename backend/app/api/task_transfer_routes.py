@@ -35,6 +35,7 @@ from app.services.task_transfer import (
     build_export_document,
     clone_definition_for_actor,
     clone_failure_alerts_for_actor,
+    disabled_failure_alerts,
     ensure_name_available,
     prepare_import,
     select_export_definition,
@@ -284,10 +285,16 @@ def clone_dag(
     )
     if trigger_problem:
         raise HTTPException(status_code=422, detail=trigger_problem)
-    cloned_alerts = clone_failure_alerts_for_actor(
-        session, visible_connection_team_ids(session, actor), source_dag
+    can_clone_alerts = is_global_admin(actor) or (
+        "task.edit" in task_permissions(session, actor, source_dag)
     )
-    missing_connections = [*missing_connections, *cloned_alerts.missing_connections]
+    if can_clone_alerts:
+        cloned_alerts = clone_failure_alerts_for_actor(
+            session, visible_connection_team_ids(session, actor), source_dag
+        )
+        missing_connections = [*missing_connections, *cloned_alerts.missing_connections]
+    else:
+        cloned_alerts = disabled_failure_alerts()
 
     dag = Dag(
         name=name,

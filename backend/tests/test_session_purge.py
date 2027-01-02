@@ -111,6 +111,10 @@ def test_second_purge_is_a_no_op(client):
 
 
 def test_purge_deletes_more_than_one_batch(client):
+    from sqlalchemy import event
+
+    from app.database import get_engine
+
     now = utcnow()
     with get_session_factory()() as session:
         for _ in range(520):
@@ -128,7 +132,23 @@ def test_purge_deletes_more_than_one_batch(client):
             )
         session.commit()
 
-    assert purge_expired_sessions(now=now) == 520
+    delete_batches = 0
+
+    def count_delete(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        nonlocal delete_batches
+        if statement.lstrip().upper().startswith("DELETE FROM AUTH_SESSIONS"):
+            delete_batches += 1
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", count_delete)
+    try:
+        assert purge_expired_sessions(now=now) == 520
+    finally:
+        event.remove(engine, "before_cursor_execute", count_delete)
+
+    assert delete_batches >= 2
     assert purge_expired_sessions(now=now) == 0
 
 
