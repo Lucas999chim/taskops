@@ -530,6 +530,17 @@ def _wide_png_with_marker_width() -> bytes:
     )
 
 
+def _solid_png(width: int, height: int) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x00" * width for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
 def test_accepts_valid_png_with_marker_like_binary_fields(client) -> None:
     palette_png = _palette_png_with_marker_palette()
     assert b"<%" in palette_png
@@ -543,6 +554,31 @@ def test_accepts_valid_png_with_marker_like_binary_fields(client) -> None:
     with Image.open(io.BytesIO(served)) as img:
         assert img.width == MAX_BRAND_ICON_DIMENSION
         assert img.height == 1
+
+
+@pytest.mark.parametrize(
+    ("src_size", "expected_size"),
+    [
+        ((15397, 1), (MAX_BRAND_ICON_DIMENSION, 1)),
+        ((1, 15397), (1, MAX_BRAND_ICON_DIMENSION)),
+        ((1024, 512), (MAX_BRAND_ICON_DIMENSION, 128)),
+        ((512, 1024), (128, MAX_BRAND_ICON_DIMENSION)),
+        ((512, 512), (MAX_BRAND_ICON_DIMENSION, MAX_BRAND_ICON_DIMENSION)),
+        ((256, 128), (256, 128)),
+        ((256, 256), (256, 256)),
+    ],
+)
+def test_resize_clamps_dimensions_to_at_least_one_pixel(
+    client, src_size: tuple[int, int], expected_size: tuple[int, int]
+) -> None:
+    png_data = _solid_png(*src_size)
+    uploaded = _upload(client, png_data, f"{src_size[0]}x{src_size[1]}.png")
+    assert uploaded.status_code == 200, uploaded.text
+    served = _public_request(client, "GET", "/system/brand-icon").content
+    with Image.open(io.BytesIO(served)) as img:
+        assert img.size == expected_size
+        assert 1 <= img.width <= MAX_BRAND_ICON_DIMENSION
+        assert 1 <= img.height <= MAX_BRAND_ICON_DIMENSION
 
 
 @pytest.mark.parametrize(
