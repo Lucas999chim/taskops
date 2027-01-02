@@ -1,0 +1,781 @@
+/* Run detail: full-height canvas plus resizable console. */
+.run-detail-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 100px);
+  min-height: 640px;
+}
+
+@media (min-width: 768px) {
+  .run-detail-page {
+    /* 52px app header + 2 × 32px main padding */
+    height: calc(100dvh - 116px);
+  }
+}
+
+.run-detail-meta {
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+/* Run-level readers without task.view_dag get the summary, inputs, artifacts,
+   and output logs in a natural-height column without an empty canvas gap. */
+.run-detail-page--no-dag {
+  height: auto;
+  min-height: 0;
+}
+
+.run-detail-workspace--no-dag .run-console {
+  min-height: 360px;
+}
+
+.run-detail-workspace--no-dag .run-console__body {
+  min-height: 300px;
+}
+
+.run-detail-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.run-detail-inputs__title {
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.run-detail-inputs__list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-detail-inputs__pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  line-height: 1.5;
+}
+
+.run-detail-inputs__name {
+  color: var(--fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.run-detail-inputs__value {
+  color: var(--foreground);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.run-detail-inputs__pill[data-sensitive="true"] .run-detail-inputs__value {
+  color: var(--fg-secondary);
+  font-weight: 500;
+}
+
+.run-detail-artifacts-bar {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.run-detail-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.run-detail-waiting {
+  flex: 0 0 auto;
+}
+
+.run-detail-panes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.run-detail-panes.is-split {
+  display: grid;
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
+}
+
+.run-detail-panes.is-split .run-console {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: stretch;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.run-detail-panes.is-split .run-detail-canvas {
+  grid-column: 3;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.run-detail-panes.is-split .run-detail-canvas__bar {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 4px;
+}
+
+.run-detail-panes.is-split .run-detail-canvas__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  row-gap: 4px;
+}
+
+.run-detail-splitter {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: 10px;
+  min-width: 10px;
+  color: var(--fg-muted);
+  background: var(--surface-2);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.run-detail-splitter svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.run-detail-splitter:hover,
+.run-detail-splitter:focus-visible {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface-2));
+}
+
+.run-detail-splitter:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+
+.run-detail-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 220px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.run-detail-canvas__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.run-detail-canvas__hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  /* On narrow viewports the hint gets its own full-width row above the
+     actions, so it wraps and stays readable instead of collapsing to "A…". */
+  .run-detail-canvas__bar {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .run-detail-canvas__hint {
+    flex: 1 1 100%;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    line-height: 1.45;
+  }
+
+  .run-detail-canvas__actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+}
+
+.run-snapshot.is-fill {
+  flex: 1;
+  height: 100%;
+  min-height: 180px;
+  border: 0;
+  border-radius: 0;
+}
+
+.run-console {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.run-console__resize {
+  display: grid;
+  place-items: center;
+  height: 10px;
+  color: var(--fg-muted);
+  background: var(--surface-2);
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.run-console__resize svg {
+  width: 16px;
+  height: 16px;
+}
+
+.run-console__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.run-console__tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+
+.run-console__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.run-console__tab.is-active {
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px color-mix(in srgb, #000 12%, transparent);
+}
+
+.run-console__tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.run-console__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-console__attempt {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+
+.run-console__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.run-console__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+
+.run-log-viewport,
+.run-console__log {
+  background: var(--log-console-bg);
+  color: var(--log-console-fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.run-log-viewport {
+  border-top: 1px solid var(--log-console-border);
+}
+
+.run-console__log {
+  height: 100%;
+  min-height: 90px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--log-console-border);
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.run-console__log-loading {
+  color: var(--log-console-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.attempt-log {
+  color: var(--log-console-fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.attempt-log[data-variant="terminal"] {
+  color: #e5e7eb;
+}
+
+.run-log-segment {
+  border-color: var(--log-console-border);
+  background: var(--log-console-bg);
+}
+
+.run-log-segment.is-failed {
+  border-color: color-mix(in srgb, var(--destructive) 45%, var(--log-console-border));
+}
+
+.run-log-segment__header {
+  background: color-mix(in srgb, var(--surface-2) 72%, var(--log-console-bg));
+}
+
+.run-log-segment__header:hover {
+  background: var(--surface-2);
+}
+
+.run-log-segment__body {
+  border-top: 1px solid var(--log-console-border);
+  background: var(--log-console-bg);
+  overflow-x: auto;
+}
+
+.run-log-segment__body .attempt-log {
+  min-width: max-content;
+}
+
+.log-match {
+  color: var(--log-console-match-fg);
+  background: var(--log-console-match-bg);
+}
+
+.log-match--active {
+  color: var(--log-console-match-active-fg);
+  background: var(--log-console-match-active-bg);
+}
+
+/* The run-detail logs tab stacks the search toolbar, the log viewport and the
+   EOF note in one column. The log takes exactly the height left over and owns
+   the only vertical scrollbar, so pinning it to the bottom always reveals the
+   last line instead of pushing it below the console body. */
+.run-console__body--logs {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.run-console__body--logs .run-console__log {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 48px;
+}
+
+.run-console__eof {
+  margin: 8px 0 0;
+  font-size: 11px;
+}
+
+.run-console__xcom {
+  padding: 2px 4px 8px;
+}
+
+.run-console__body--artifacts {
+  padding: 8px 10px 12px;
+}
+
+.run-console__body--all-logs {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.run-artifacts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.run-artifacts__note {
+  margin: 0;
+}
+
+.run-artifacts__table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.run-artifacts__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.run-artifacts__table th {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.run-artifacts__table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.run-artifacts__table tr:last-child td {
+  border-bottom: 0;
+}
+
+.run-artifacts__file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-artifacts__path {
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.run-artifacts__name {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.run-artifacts__size,
+.run-artifacts__modified {
+  color: var(--fg-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.run-artifacts__producer {
+  white-space: nowrap;
+}
+
+.run-artifacts__producer-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+  overflow: hidden;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-artifacts__producer-none {
+  color: var(--fg-muted);
+}
+
+.run-artifacts__download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.run-artifacts__download:hover {
+  background: var(--surface-2);
+}
+
+.run-artifacts__download:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.run-artifacts__download svg {
+  width: 14px;
+  height: 14px;
+}
+
+.design-test-console {
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.design-test-console__duration {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.design-test-console__node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* The design workspace keeps a fixed-width side panel, so the test-output
+   header runs out of room well before the mobile breakpoint. Wrap it early
+   enough that Collapse and Close stay inside the drawer at 1024px. */
+@media (max-width: 1100px) {
+  .run-console__header {
+    flex-wrap: wrap;
+  }
+  .run-console__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .design-test-console .run-console__actions {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 639px) {
+  /* Give the console tabs their own row so the title keeps a full-width line
+     beside the actions instead of being squeezed into an ellipsis-sized gap. */
+  .run-console__header {
+    gap: 8px;
+    padding: 6px 8px 8px;
+  }
+
+  .run-console__tabs {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .run-console__tab {
+    white-space: nowrap;
+  }
+
+  .run-console__title {
+    gap: 6px;
+  }
+
+  .run-console__title > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .run-console__title > span:first-child {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  /* Phones render each artifact as a stacked card so the list never depends
+     on horizontal table scrolling. */
+  .run-artifacts {
+    min-width: 0;
+  }
+
+  .run-artifacts__table-wrap {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .run-artifacts__table {
+    display: block;
+    width: 100%;
+    border-collapse: separate;
+  }
+
+  .run-artifacts__table thead {
+    display: none;
+  }
+
+  .run-artifacts__table tbody,
+  .run-artifacts__table tr,
+  .run-artifacts__table td {
+    display: block;
+    width: 100%;
+  }
+
+  .run-artifacts__table tr {
+    margin-bottom: 8px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .run-artifacts__table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .run-artifacts__table td,
+  .run-artifacts__table tr:last-child td {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .run-artifacts__table td + td {
+    margin-top: 6px;
+  }
+
+  .run-artifacts__size,
+  .run-artifacts__modified,
+  .run-artifacts__producer {
+    white-space: normal;
+  }
+
+  .run-artifacts__size::before,
+  .run-artifacts__modified::before,
+  .run-artifacts__producer::before {
+    content: attr(data-label) ": ";
+    color: var(--fg-muted);
+  }
+
+  .run-artifacts__download {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    margin-top: 4px;
+  }
+}
+
+@keyframes edge-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@keyframes status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes breathe-ring {
+  0%,
+  100% {
+    opacity: 0.1;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.015);
+  }
+}
+
