@@ -649,6 +649,7 @@ def _strip_and_resize(data: bytes) -> Image.Image:
         clean = clean.resize(
             (target_width, target_height),
             Image.Resampling.LANCZOS,
+            reducing_gap=2.0,
         )
     return clean
 

@@ -105,7 +105,7 @@ Create the data source, run Test, then publish a task with one `sql_execute` nod
 
 `LIVE_SQL_MYSQL_HOST`, `LIVE_SQL_MYSQL_PORT`, `LIVE_SQL_MYSQL_DATABASE`, `LIVE_SQL_MYSQL_USER`, and `LIVE_SQL_MYSQL_PASSWORD` override the MySQL target for pytest. `LIVE_SQL_POSTGRES_HOST`, `LIVE_SQL_POSTGRES_PORT`, `LIVE_SQL_POSTGRES_DATABASE`, `LIVE_SQL_POSTGRES_USER`, and `LIVE_SQL_POSTGRES_PASSWORD` do the same for PostgreSQL. Compose reads the port, database, user, and password variables. It does not read the host variables: containers always use the service names above.
 
-Install the test dependencies with `pip install -r requirements.txt` (or the `requirements-dev.txt` alias); it includes the runtime requirements from `requirements-runtime.txt` plus pytest and its plugins, while the Docker image installs only `requirements-runtime.txt`.
+Install all backend dependencies for testing with `pip install -r requirements.txt`; it combines the runtime packages from `requirements-runtime.txt` and the test-only packages from `requirements-dev.txt`, while the Docker image installs only `requirements-runtime.txt`.
 
 From `backend/` with the virtualenv active:
 

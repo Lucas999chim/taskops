@@ -186,7 +186,7 @@ export function ImportTaskDialog({
         {preview ? (
           <div
             data-testid="import-preview"
-            className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto rounded-lg border border-border bg-surface-2/60 p-3 text-xs"
+            className="max-h-[36vh] shrink-0 space-y-2 overflow-y-auto rounded-lg border border-border bg-surface-2/60 p-3 text-xs"
           >
             {missingConnections.length > 0 ? (
               <div
@@ -357,7 +357,7 @@ export function ImportTaskDialog({
             void submit(false);
           }}
         >
-          <DialogBody className="flex flex-col gap-3">
+          <DialogBody className="flex flex-col gap-3 py-1 pr-1">
             <div className="space-y-1.5">
               <Label htmlFor="import-task-file">Task JSON file</Label>
               <Input
@@ -377,12 +377,14 @@ export function ImportTaskDialog({
                 id="import-task-json"
                 aria-label="Task JSON"
                 autoFocus
-                rows={7}
+                rows={preview ? 4 : 7}
                 value={jsonText}
                 placeholder='{"schema_version": 1, "task": {...}, "definition": {...}}'
                 onChange={(event) => applyJsonText(event.target.value)}
                 disabled={busy}
-                className="flex max-h-56 min-h-28 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground shadow-sm outline-none transition-[color,box-shadow,border-color] duration-150 placeholder:text-fg-muted focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                className={`flex min-h-24 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground shadow-sm outline-none transition-[color,box-shadow,border-color] duration-150 placeholder:text-fg-muted focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 ${
+                  preview ? "max-h-36" : "max-h-56"
+                }`}
               />
             </div>
             <div className="space-y-1.5">

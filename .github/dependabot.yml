@@ -28,9 +28,10 @@ updates:
       interval: "monthly"
     groups:
       # SemVer 0.x and framework-critical packages may ship breaking changes in
-      # minor releases. Isolate their minor bumps for explicit review instead
-      # of mixing them into the routine production group. Patch bumps still
-      # fall through to pip-production-minor-patch.
+      # minor releases. Isolate their minor bumps for explicit review and
+      # exclude them from pip-production-minor-patch so updates stay easy to
+      # audit. Test-only packages live in requirements-dev.txt and match
+      # pip-development-minor-patch.
       pip-zero-major-minor:
         applies-to: "version-updates"
         patterns:
@@ -47,6 +48,13 @@ updates:
         dependency-type: "production"
         patterns:
           - "*"
+        exclude-patterns:
+          - "fastapi"
+          - "starlette"
+          - "uvicorn"
+          - "httpx"
+          - "httpx2"
+          - "python-multipart"
         update-types:
           - "minor"
           - "patch"

@@ -634,7 +634,6 @@ function NodeProgress({ row }: { row: RunRow }) {
         <TooltipTrigger asChild>
           <span
             data-testid="node-progress"
-            title={summary}
             className="block w-full max-w-full truncate font-mono text-xs tabular-nums text-destructive"
           >
             <span>
@@ -652,7 +651,7 @@ function NodeProgress({ row }: { row: RunRow }) {
             ) : null}
           </span>
         </TooltipTrigger>
-        <TooltipContent>{summary}</TooltipContent>
+        <TooltipContent side="bottom">{summary}</TooltipContent>
       </Tooltip>
     );
   }
@@ -661,7 +660,6 @@ function NodeProgress({ row }: { row: RunRow }) {
       <TooltipTrigger asChild>
         <span
           data-testid="node-progress"
-          title={summary}
           className="block w-full max-w-full truncate font-mono text-xs tabular-nums text-fg-secondary"
         >
           <span>
@@ -679,7 +677,7 @@ function NodeProgress({ row }: { row: RunRow }) {
           ) : null}
         </span>
       </TooltipTrigger>
-      <TooltipContent>{summary}</TooltipContent>
+      <TooltipContent side="bottom">{summary}</TooltipContent>
     </Tooltip>
   );
 }

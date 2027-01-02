@@ -24,6 +24,7 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-runtime.txt
+            backend/requirements-dev.txt
       - working-directory: backend
         run: pip install -r requirements.txt
       - run: docker compose -f docker-compose.live-sql.yml -f docker-compose.live-sql.ci.yml up -d --wait

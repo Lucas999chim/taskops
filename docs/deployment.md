@@ -1256,7 +1256,7 @@ sudo ss -ltnp | grep -E ':(5432|8765|43123)\b'
 
 ## Air-gapped / Offline Ubuntu deployment
 
-Use `docker-compose.prod.yml` when deploying prebuilt images to production or an Ubuntu host with no internet access. Unlike `docker-compose.yml`, it contains no `build:` blocks, enables `restart: unless-stopped`, `init: true`, and `json-file` log rotation (`10m` × `5`) on every service, shares one backend image between `api` and `worker`, and fails fast if `POSTGRES_PASSWORD`, `SECRET_KEY`, or `LOCAL_ADMIN_PASSWORD` is missing.
+Use `docker-compose.prod.yml` when deploying prebuilt images to production or an Ubuntu host with no internet access. Unlike `docker-compose.yml`, it contains no `build:` blocks, enables `restart: unless-stopped`, `init: true`, and `json-file` log rotation (`10m` × `5`) on every service, shares one backend image between `api` and `worker`, and fails fast if `SECRET_KEY`, `LOCAL_ADMIN_PASSWORD`, or both `POSTGRES_PASSWORD` and `DATABASE_URL` are missing. For an external PostgreSQL 16 server, pair it with `docker-compose.prod.external-db.yml` (see Step 3 below).
 
 All healthchecks in `docker-compose.prod.yml` use only standard Compose v2 keys (`test`, `interval`, `timeout`, `retries`, `start_period`) so older Compose v2 releases on Ubuntu 22.04 parse the file cleanly.
 
@@ -1292,16 +1292,17 @@ sha256sum "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz" \
   > "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz.sha256"
 ```
 
-Include `docker-compose.prod.yml`, `.env.example`, `docs/nginx.example.conf`, and any required `./python-scripts` or `./plugins` directories in the transfer bundle.
+Include `docker-compose.prod.yml`, `docker-compose.prod.external-db.yml` (if connecting to an external PostgreSQL server), `.env.example`, `docs/nginx.example.conf`, and any required `./python-scripts` or `./plugins` directories in the transfer bundle.
 
-> **PostgreSQL image OS / collation warning:** `docker-compose.prod.yml` defaults to `postgres:16.16-bookworm` (Debian 12 glibc). For a **brand-new** offline server with an empty database volume, you may set `POSTGRES_IMAGE=postgres:16.16-alpine` to shrink the database image by roughly 150–180 MB (musl libc). **Never** switch an existing `postgres-data` volume between Debian 12 (`bookworm`), Debian 13 (`trixie` — the current floating `postgres:16` tag), and Alpine (`musl`). Different glibc/musl collation versions can silently corrupt indexes; migrate across OS families only with a logical `pg_dump` / `pg_restore`.
+> **PostgreSQL image OS / collation warning:** `docker-compose.prod.yml` defaults to `postgres:16.16-bookworm` (Debian 12 glibc). For a **brand-new** offline server with an empty database volume, you may set `POSTGRES_IMAGE=postgres:16.16-alpine` to shrink the database image by roughly 213 MB (musl libc). **Never** switch an existing `postgres-data` volume between Debian 12 (`bookworm`), Debian 13 (`trixie` — the current floating `postgres:16` tag), and Alpine (`musl`). Different glibc/musl collation versions can silently corrupt indexes; migrate across OS families only with a logical `pg_dump` / `pg_restore`.
 
 ### 3. Load images and start on the offline host
 
-Verify the archive checksum, import the images, create a restricted `.env` file, and start the stack without attempting any build or registry pull:
+Set `RELEASE_TAG` to match the bundle exported in Step 2, verify the archive checksum, import the images, create a restricted `.env` file, and start the stack without attempting any build or registry pull:
 
 ```bash
 cd /opt/taskops
+RELEASE_TAG="2027.01.02"
 sha256sum -c "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz.sha256"
 docker load -i "./offline-bundle/taskops-images-${RELEASE_TAG}.tar.gz"
 
@@ -1309,7 +1310,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env` to set at least:
+Edit `.env` to set all required production keys (`POSTGRES_PASSWORD`, `SECRET_KEY`, `LOCAL_ADMIN_PASSWORD`, `TASKOPS_BACKEND_IMAGE`, `TASKOPS_FRONTEND_IMAGE`, and `POSTGRES_IMAGE`):
 
 ```dotenv
 ENVIRONMENT=production
@@ -1328,7 +1329,7 @@ HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS=0
 HTTP_OPERATOR_ALLOWED_HOSTS=internal-api.corp.local,10.0.0.0/8
 ```
 
-Generate strong values with `openssl rand -hex 32` (for `SECRET_KEY` and passwords). You can also set `DATABASE_URL` in `.env` to point `api` and `worker` at an external DBA-managed PostgreSQL 16 instance instead of the bundled container.
+Generate strong values with `openssl rand -hex 32` (for `SECRET_KEY` and passwords).
 
 Start and verify health:
 
@@ -1340,6 +1341,15 @@ curl -fsS http://127.0.0.1:43123/login > /dev/null && echo "frontend ok"
 ```
 
 All four services (`postgres`, `api`, `worker`, `frontend`) should report `healthy`.
+
+**External PostgreSQL mode:** when `api` and `worker` connect to an external DBA-managed PostgreSQL 16 instance, set `DATABASE_URL` in `.env` (plus `SECRET_KEY`, `LOCAL_ADMIN_PASSWORD`, `TASKOPS_BACKEND_IMAGE`, and `TASKOPS_FRONTEND_IMAGE`; `POSTGRES_PASSWORD` and `POSTGRES_IMAGE` are not required) and add `docker-compose.prod.external-db.yml` so the bundled `postgres` container is not started (requires Docker Compose v2.24+ for `!override`/`!reset`):
+
+```bash
+docker compose -f docker-compose.prod.yml -f docker-compose.prod.external-db.yml up -d --no-build --pull=never
+docker compose -f docker-compose.prod.yml -f docker-compose.prod.external-db.yml ps
+```
+
+In external PostgreSQL mode, the three application services (`api`, `worker`, `frontend`) should report `healthy`.
 
 ### 4. Oracle 11g Instant Client mount (optional)
 

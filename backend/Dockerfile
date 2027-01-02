@@ -11,6 +11,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements-runtime.lock .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --no-deps -r requirements-runtime.lock \
+    && pip check \
     && find /opt/venv -type d \( -name __pycache__ -o -name tests -o -name testing \) -prune -exec rm -rf {} + \
     && find /opt/venv -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete \
     && rm -rf \
