@@ -70,7 +70,6 @@ export function ShortCircuitFields({
   const selectedId = config.upstream_node_id?.trim() ?? "";
   const selectedOption = options.find((option) => option.value === selectedId);
   const selectedUpstream = selectedOption?.upstream === true;
-  const selectedNode = nodes.find((item) => item.id === selectedId) ?? null;
   const xcomComparator: ShortCircuitXcomComparator =
     config.comparator &&
     (SHORT_CIRCUIT_XCOM_COMPARATORS as readonly string[]).includes(config.comparator)
@@ -117,15 +116,6 @@ export function ShortCircuitFields({
               <span className="inspector-callout" data-testid="short-circuit-not-upstream-hint">
                 Connect this node upstream of the Short Circuit so its output is ready before the
                 condition runs.
-              </span>
-            ) : null}
-            {selectedId &&
-            selectedNode &&
-            selectedNode.data.operator !== "start" &&
-            selectedNode.data.passOutput !== true ? (
-              <span className="inspector-callout" data-testid="short-circuit-no-xcom-hint">
-                This node does not share output yet. Turn on &apos;Share output (XCom)&apos; on that
-                node so this condition can read its value.
               </span>
             ) : null}
           </Field>

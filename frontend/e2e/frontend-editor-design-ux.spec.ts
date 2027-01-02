@@ -226,7 +226,8 @@ test("sql_execute turns XCom on when switching between Scalar and First row", as
     const inspector = page.locator("#design-inspector");
     const publish = inspector.locator('[data-field="fetch_mode"] [role="combobox"]');
     await expect(publish).toContainText("Scalar");
-    await expect(inspector.getByTestId("sql-execute-xcom-hint")).toBeVisible();
+    await expect(inspector.getByTestId("sql-execute-xcom-hint")).toHaveCount(0);
+    await expect(inspector.getByTestId("sql-execute-xcom-confirmed")).toBeVisible();
 
     await chooseSelect(publish, "first_row", { by: "value" });
     await expect(publish).toContainText("First row");
@@ -236,7 +237,7 @@ test("sql_execute turns XCom on when switching between Scalar and First row", as
     await inspector.getByRole("tab", { name: "Advanced" }).click();
     await expect(
       inspector.getByRole("switch", { name: "Share output with downstream nodes (XCom)" }),
-    ).toBeChecked();
+    ).toHaveCount(0);
   } finally {
     await deleteTask(page, dagId);
   }

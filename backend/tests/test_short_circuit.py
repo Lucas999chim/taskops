@@ -634,7 +634,7 @@ def test_sql_mode_truthy_and_row_exists(client, pg_target, tmp_path, monkeypatch
                         "check_mode": check_mode,
                         "max_retries": 2,
                     },
-                    pass_output_to_downstream=True,
+                    pass_output_to_downstream=False,
                 ),
                 _node("work", "bash", {"command": f"echo work > {marker}"}),
             ],

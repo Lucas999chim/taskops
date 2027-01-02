@@ -66,8 +66,6 @@ export function SqlExecuteFields({
   config,
   patch,
   connections,
-  passOutput = false,
-  onEnablePassOutput,
   readOnly = false,
   editorNode,
 }: {
@@ -116,7 +114,7 @@ export function SqlExecuteFields({
             <Field
               label="Publish result"
               fieldName="fetch_mode"
-              hint="Off by default. Scalar stores the first column; First row stores a JSON object. Choosing Scalar or First row, or switching between them, automatically turns Share output (XCom) on; Do not publish turns it off."
+              hint="Off by default. Scalar stores the first column; First row stores a JSON object. Published values are stored automatically in XCom."
             >
               <Select<SqlFetchMode>
                 style={{ width: "100%" }}
@@ -128,36 +126,15 @@ export function SqlExecuteFields({
                 ]}
                 onChange={(value) => {
                   const nextFetchMode = value === "none" ? undefined : value;
-                  if (value === "none") {
-                    if (fetchMode !== "none") patch({ fetch_mode: undefined }, false);
-                  } else if (fetchMode === "none" || !passOutput) {
-                    patch({ fetch_mode: nextFetchMode }, true);
-                  } else {
-                    patch({ fetch_mode: nextFetchMode });
-                  }
+                  patch({ fetch_mode: nextFetchMode });
                 }}
               />
             </Field>
           </FieldGrid>
           {fetchMode !== "none" ? (
-            passOutput ? (
-              <span className="inspector-hint" data-testid="sql-execute-xcom-confirmed">
-                Result will be shared with downstream nodes via XCom.
-              </span>
-            ) : (
-              <div className="inspector-callout" data-testid="sql-execute-xcom-hint">
-                <span>
-                  {readOnly
-                    ? "Share output (XCom) is off for this node. Switch back to Draft to enable it in the Advanced tab so downstream nodes can read this result."
-                    : "Enable 'Share output with downstream nodes (XCom)' in the Advanced tab so downstream nodes can read this result"}
-                </span>
-                {!readOnly && onEnablePassOutput ? (
-                  <Button size="small" onClick={onEnablePassOutput}>
-                    Enable XCom
-                  </Button>
-                ) : null}
-              </div>
-            )
+            <span className="inspector-hint" data-testid="sql-execute-xcom-confirmed">
+              Result will be stored automatically in XCom for downstream nodes.
+            </span>
           ) : null}
         </Fields>
         {editorNode}

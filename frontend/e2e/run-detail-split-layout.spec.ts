@@ -565,3 +565,132 @@ test("readers without DAG permission get full-width logs and no layout toggle", 
     await context.close();
   }
 });
+
+test("streamlined run detail keeps console tab across pane click, shows grouped XCom, and hides ineffective split controls", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  await page.evaluate(
+    ([layoutKey]) => window.localStorage.removeItem(layoutKey),
+    [LAYOUT_STORAGE_KEY],
+  );
+  const { runId } = await publishAndRun(page, "streamlined-xcom", {
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        position: { x: 40, y: 120 },
+        pass_output_to_downstream: false,
+      },
+      {
+        id: "extract",
+        display_name: "Extract Data",
+        operator: "bash",
+        config: {
+          command: "echo 'XCOM {\"rows\": 7, \"source\": \"orders.csv\"}'",
+        },
+        position: { x: 280, y: 120 },
+        pass_output_to_downstream: false,
+      },
+      {
+        id: "empty_step",
+        display_name: "Quiet Step",
+        operator: "bash",
+        config: { command: "echo done" },
+        position: { x: 520, y: 120 },
+        pass_output_to_downstream: false,
+      },
+    ],
+    edges: [
+      { source: "start", target: "extract" },
+      { source: "extract", target: "empty_step" },
+    ],
+    variables: [],
+  });
+
+  await page.goto(`/runs/${runId}`);
+  await expect(page.getByTestId("run-status")).toHaveAttribute("data-status", "success", {
+    timeout: 30_000,
+  });
+
+  // Hint is direction-neutral (never says "below").
+  await expect(page.getByTestId("run-canvas-hint")).not.toContainText("below");
+
+  // Stacked mode shows horizontal resize handle and Collapse console button.
+  await expect(page.locator(".run-console__resize")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Collapse console" })).toBeVisible();
+
+  // Switch to Split view: horizontal resize grip and Collapse button disappear, console stays open.
+  await page.getByTestId("run-layout-toggle").click();
+  await expect(page.locator(".run-detail-workspace")).toHaveAttribute("data-layout-mode", "split");
+  await expect(page.locator(".run-console__resize")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Collapse console" })).toHaveCount(0);
+  await expect(page.locator(".run-console__body")).toBeVisible();
+  await expect(page.getByTestId("run-canvas-hint")).not.toContainText("below");
+
+  // Switch back to Stacked view: both controls return.
+  await page.getByTestId("run-layout-toggle").click();
+  await expect(page.locator(".run-detail-workspace")).toHaveAttribute("data-layout-mode", "stacked");
+  await expect(page.locator(".run-console__resize")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Collapse console" })).toBeVisible();
+
+  // Redundant toolbar buttons are absent.
+  await expect(page.getByTestId("canvas-all-nodes")).toHaveCount(0);
+  await expect(page.getByTestId("back-to-all-logs")).toHaveCount(0);
+  await expect(page.locator(".run-detail-canvas__actions").getByRole("button", { name: "Logs" })).toHaveCount(0);
+
+  // Hovering a node does not show a Logs button in the popover.
+  const extractNode = page.getByTestId("snapshot-node-extract");
+  await extractNode.hover();
+  await expect(page.locator(".ant-popover").getByRole("button", { name: "Logs" })).toHaveCount(0);
+
+  // All-run XCom Output groups nodes even when pass_output_to_downstream is false.
+  await page.getByRole("tab", { name: "XCom Output" }).click();
+  const group = page.getByTestId("xcom-group-extract");
+  await expect(group).toBeVisible({ timeout: 15_000 });
+  await expect(group).toContainText("Extract Data");
+  await expect(group).toContainText("orders.csv");
+
+  // Selecting a node preserves the XCom Output tab.
+  await extractNode.click();
+  await expect(page.getByRole("tab", { name: "XCom Output" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.locator(".run-console__body")).toContainText("orders.csv");
+  await expect(page.getByTestId("clear-node-selection")).toBeVisible();
+
+  // Switching to a node without XCom keeps XCom Output active and shows node empty state.
+  await page.getByTestId("snapshot-node-empty_step").click();
+  await expect(page.getByRole("tab", { name: "XCom Output" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.locator(".run-console__body")).toContainText("This node has no XCom.");
+
+  // Clicking empty canvas clears selection and preserves XCom Output tab.
+  const paneBox = await page.locator(".react-flow__pane").boundingBox();
+  expect(paneBox).not.toBeNull();
+  await page.mouse.click(paneBox!.x + 12, paneBox!.y + 12);
+  await expect(page.getByTestId("clear-node-selection")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "XCom Output" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByTestId("xcom-group-extract")).toBeVisible();
+
+  // Clicking × also clears selection while keeping the active tab.
+  await extractNode.click();
+  await expect(page.getByTestId("clear-node-selection")).toBeVisible();
+  await page.getByTestId("clear-node-selection").click();
+  await expect(page.getByTestId("clear-node-selection")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "XCom Output" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByTestId("xcom-group-extract")).toBeVisible();
+});

@@ -27,12 +27,12 @@ export function runCanvasHint({
     canViewXcom ? "XCom" : null,
     canDownloadArtifacts ? "artifacts" : null,
   ].filter((item): item is string => item !== null);
-  const prefix = canViewLogs ? "All logs below." : "Run output below.";
-  if (selected) {
-    return items.length === 0 ? "" : `Click a node to focus its ${joinItems(items)} below.`;
+  if (items.length === 0) {
+    return selected
+      ? "Click empty canvas for all."
+      : "Click a node to inspect it; click empty canvas for all.";
   }
-  if (items.length === 0) return prefix;
-  return `${prefix} Click a node to focus its ${joinItems(items)}.`;
+  return `Click a node to inspect its ${joinItems(items)}; click empty canvas for all.`;
 }
 
 /** Query one node's artifacts server-side so the 200-file cap is per node. */

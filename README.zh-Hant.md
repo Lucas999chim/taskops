@@ -205,7 +205,7 @@ python -m app.worker
 
 此認領機制為 worker 的 job-claim 鎖，不是 API 的 `concurrency` 鎖：worker 不會回傳 409，也不會寫入 `trigger_rejected`。認領會儲存 `worker_id` 與 `heartbeat_at`。run 執行期間，worker 會刷新 `heartbeat_at`。API 啟動時及每次 poll，heartbeat 缺失或早於 `WORKER_STALE_TIMEOUT_SECONDS` 的 `running` run 會被標為 `failed`，`cause=stale_heartbeat`。沒有自動 requeue：已經成功的 node 不會再次執行。`WORKER_STALE_REQUEUE` 會被忽略；仍然設定該變數的舊 `.env` 照樣載入。請使用 Clear 選擇要重試的 node。佇列保留在 PostgreSQL。沒有 Celery，也沒有 Redis。
 
-空圖無法發佈；圖中沒有 node 的 run 會 failed，而不會停留在 `running`。`"operator": "start"` 的 node 會立即成功，沒有上游時最先執行。`pass_output_to_downstream` 預設為 false。當 dag flag 或 node flag 為 true 時，成功的 node 會發佈以 `XCOM ` 開頭、內容為 JSON object 的 log 行。直接下游 node 可以在 `command`、`code` 或 `sql` 中使用 `{{ xcom.<node_id>.<key> }}` 讀取一個 key。詳見 [XCom](#xcom)。
+空圖無法發佈；圖中沒有 node 的 run 會 failed，而不會停留在 `running`。`"operator": "start"` 的 node 會立即成功，沒有上游時最先執行。任何成功執行的節點只要輸出合法的 `XCOM {...}` JSON object 日誌行，系統即會自動將其鍵值存入 `attempt_xcom`。直接下游節點可以在 `command`、`code` 或 `sql` 中使用 `{{ xcom.<node_id>.<key> }}` 讀取一個 key。詳見 [XCom](#xcom)。
 
 node 執行期間的 cancel 為 best-effort，依賴 `CancelWatch`：對 bash、python、ssh、timedelta 的 process group 發送 SIGTERM，並中斷執行中的 `sql_execute`。MySQL、PostgreSQL 與 Oracle 使用 driver 的 statement timeout，連線支援時再呼叫 `cancel()`。
 
@@ -328,7 +328,7 @@ Run 以最新者優先（`id` 倒序）。Audit 亦以最新者優先（`id` 倒
 
 驗證契約：路徑參數與整數 id 查詢參數（`folder_id`、`version_id`、`dag_version_id`）中的正整數資源 id 採用 PostgreSQL INT4 範圍 `1 .. 2,147,483,647`（查詢參數 `offset` 允許 `0 .. 2,147,483,647`）；路徑 id 為 `0`、負數或超過 `2,147,483,647` 時一律回傳 HTTP 422。`GET /runs`、`GET /node-runs`、`POST /node-runs/batch-clear` 的 `started_from`／`started_to` 範圍，以及 `GET /audits`、`GET /audits/facets` 的 `from`／`to` 範圍，於僅提供 `to`、起訖反轉、超過 90 日或極端時區偏移導致 UTC 轉換溢位時，一律回傳 HTTP 422；省略界線時維持各自既有的預設行為。
 
-`pass_output_to_downstream` 預設為 false。Clear 不會讀取它，也不會執行算子。成功 node 的 XCom 值會寫入該 run 的 `attempt_xcom` 表。Clear 會保留其未重新規劃的 node 的 row，因此僅重跑下游時仍然可以讀取已成功的上游 attempt 的 `{{ xcom.<upstream>.<key> }}`。被重新規劃的 node 的 row 會在再次執行之前刪除，因此新的發佈會取代舊值，不再發佈的 key 亦不會殘留。
+Clear 不會讀取 `pass_output_to_downstream`，也不會執行算子。成功節點的 XCom 值會自動寫入該 run 的 `attempt_xcom` 表。Clear 會保留其未重新規劃的節點資料列，因此僅重跑下游時仍然可以讀取已成功上游 attempt 的 `{{ xcom.<upstream>.<key> }}`。被重新規劃的節點資料列會在再次執行之前刪除，因此新的輸出會取代舊值，不再輸出的 key 亦不會殘留。
 
 當狀態為 `queued` 或 `running` 時，Clear 會被拒絕。對話框預設為級聯下游，該選項可以關閉。確認文字必須完全等於 `I understand there is no automatic rollback, and I confirm.`
 
@@ -516,23 +516,23 @@ trigger 上的 `triggered_by` 為已登入的使用者名稱。用戶端提供�
 
 ## XCom
 
-`pass_output_to_downstream` 在 dag 與每個 node 上皆預設為 false。當任一 flag 為 true 且算子成功時，該 node 便會發佈。
+任何成功執行的節點只要輸出合法的 `XCOM {...}` 日誌行，系統即會自動將其鍵值存入 `attempt_xcom`，供下游節點讀取並於 Run 詳情頁的 **XCom Output** 分頁顯示。舊版 `.taskops.json` 匯出檔中的 `pass_output_to_downstream` 欄位在匯入時仍保留相容，無需執行資料庫遷移。
 
-每行印出一個 JSON object，前綴為 `XCOM `：
+每行輸出一個 JSON object，前綴為 `XCOM `：
 
 ```bash
-printf '%s\n' 'XCOM {"token":"secret-token-zz","n":3}'
+echo 'XCOM {"token":"secret-token-zz","n":3}'
 ```
 
-Key 符合 `[A-Za-z_][A-Za-z0-9_]*`。值為字串、boolean 或數字。Template 替換會以字串形式儲存。branch 算子會讀取同一個值的原始 JSON 類型。Object 與 array 會被拒絕。最多 32 個 key，每個值最多 4096 個字元。後續的行會覆寫同一個 key。Attempt log 行 `xcom pushed token,n` 僅會列出 key 名稱。其他 stdout 會保留在該 attempt log。
+Key 須符合 `[A-Za-z_][A-Za-z0-9_]*`。值可為字串、布林值或數字。樣板替換會以字串形式儲存；branch 算子會讀取同一個值的原始 JSON 型別。不接受 object 與 array。每個節點最多 32 個 key，每個值最多 4096 個字元。後續行會覆寫相同 key。Attempt log 中的 `xcom pushed token,n` 僅會列出 key 名稱；其他標準輸出會保留於該 attempt log，不會被解析為 XCom。
 
-直接子 node（由該 node 出發的一條邊）可以在 `command`、`code` 或 `sql` 中讀取一個 key：
+直接子節點（由該節點連出的邊）可以在 `command`、`code` 或 `sql` 中讀取一個 key：
 
 ```text
 echo {{ xcom.up.token }}
 ```
 
-`up` 為上游 node id。Worker 會在算子開始之前替換值，因此 bash、python 或 sql_execute 執行的是替換後的欄位。值不會複製到 `env` 或 stdin。缺少 key 會令該 attempt 失敗，錯誤為 `xcom missing: <node>.<key>`。不是直接父 node 會失敗，錯誤為 `xcom upstream is not a direct parent: <id>`。無效 JSON 會失敗，錯誤為 `xcom json is invalid`。flag 為 false 時，`XCOM` 行會保留在 log 中，不會發佈任何內容。
+`up` 為上游節點 id。Worker 會在算子啟動之前替換該值，因此 bash、python 或 sql_execute 執行的是替換後的內容。該值不會複製到 `env` 或 stdin。缺少 key 會令該 attempt 失敗，錯誤訊息為 `xcom missing: <node>.<key>`。非直接父節點會失敗，錯誤訊息為 `xcom upstream is not a direct parent: <id>`。無效 JSON 會失敗，錯誤訊息為 `xcom json is invalid: <reason> (col <n>)`。
 
 已發佈的值會依 run、node、key 儲存在 `attempt_xcom`，因此它們在執行之後仍然存在。僅重跑下游 node 的 Clear 會讀取其未更動的上游 node 的已儲存值。Clear 重新執行的 node 會在新增 attempt 開始之前刪除其舊 row；其下一次發佈會取代它們，不再發佈的 key 亦不會由先前的 attempt 留下。在此表出現之前建立的 run 完全沒有 row，因此缺少 key 的行為與之前相同。
 

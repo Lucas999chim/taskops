@@ -196,7 +196,8 @@ def _collect_xcom(text: str) -> dict[str, object]:
         try:
             body = json.loads(payload)
         except json.JSONDecodeError as exc:
-            raise XcomError("xcom json is invalid") from exc
+            detail = (exc.msg or "invalid syntax").strip()[:80]
+            raise XcomError(f"xcom json is invalid: {detail} (col {exc.colno})") from exc
         if not isinstance(body, dict):
             raise XcomError("xcom json must be an object")
         for key, value in body.items():

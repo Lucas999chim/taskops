@@ -114,7 +114,8 @@ test("edge delete button, undo, and the 2-tab operator inspector", async ({ page
   await expect(page.getByText("Retries", { exact: true })).toBeVisible();
   await expect(
     page.getByText("Share output (XCom)"),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByTestId("inspector-xcom-hint")).toBeVisible();
   await expect(page.getByText("Delete node")).toBeVisible();
 });
 
@@ -324,6 +325,13 @@ test("Test this node opens the inline test output drawer below the canvas", asyn
   await expect(drawer.locator(".run-console__log")).toContainText("hello-inline-drawer", {
     timeout: 20_000,
   });
+  await expect(drawer.locator(".attempt-log")).toHaveAttribute("data-variant", "default");
+  const drawerBg = await drawer
+    .locator(".run-console__log")
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const rgbMatch = drawerBg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  expect(rgbMatch).not.toBeNull();
+  expect(Math.min(Number(rgbMatch![1]), Number(rgbMatch![2]), Number(rgbMatch![3]))).toBeGreaterThan(200);
   await expect(drawer.getByText("Succeeded")).toBeVisible({ timeout: 20_000 });
 
   await drawer.getByRole("tab", { name: "XCom Output" }).click();

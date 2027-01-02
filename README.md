@@ -207,7 +207,7 @@ Each poll claims at most one `queued` run and moves that run and its current att
 
 That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed` with `cause=stale_heartbeat`. There is no automatic requeue: a node that already succeeded is not run again. `WORKER_STALE_REQUEUE` is ignored; old `.env` files that still set it keep loading. Use Clear to choose the nodes to retry. The queue stays in PostgreSQL. There is no Celery or Redis.
 
-An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
+An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. Any successful node that prints a valid `XCOM {...}` JSON object line automatically stores its keys in `attempt_xcom`. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
 Cancel while a node is running is best-effort via `CancelWatch`: it SIGTERMs the bash, python, ssh, or timedelta process group, and interrupts a running `sql_execute`. MySQL, PostgreSQL, and Oracle use a driver statement timeout and `cancel()` when the connection provides it.
 
@@ -330,7 +330,7 @@ On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_i
 
 Validation contract: positive integer resource ids in path parameters and integer id query parameters (`folder_id`, `version_id`, `dag_version_id`) use the PostgreSQL INT4 range `1 .. 2,147,483,647` (the `offset` query parameter allows `0 .. 2,147,483,647`); a path id of `0`, a negative value, or a value above `2,147,483,647` returns HTTP 422. The `started_from` / `started_to` range on `GET /runs`, `GET /node-runs`, and `POST /node-runs/batch-clear`, and the `from` / `to` range on `GET /audits` and `GET /audits/facets`, return HTTP 422 for a `to`-only or reversed window, a span over 90 days, or an extreme timezone offset that overflows the UTC conversion; omitted bounds keep their documented defaults.
 
-`pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. A successful node's XCom values are written to the `attempt_xcom` table for that run. Clear keeps the rows of nodes it does not re-plan, so a downstream-only retry still reads `{{ xcom.<upstream>.<key> }}` from the upstream attempt that succeeded. Rows of a re-planned node are deleted before it runs again, so a new publish replaces the old values and a dropped key does not linger.
+Clear does not read `pass_output_to_downstream` and does not run operators. A successful node's XCom values are automatically written to the `attempt_xcom` table for that run. Clear keeps the rows of nodes it does not re-plan, so a downstream-only retry still reads `{{ xcom.<upstream>.<key> }}` from the upstream attempt that succeeded. Rows of a re-planned node are deleted before it runs again, so a new publish replaces the old values and a dropped key does not linger.
 
 Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `I understand there is no automatic rollback, and I confirm.`
 
@@ -530,15 +530,15 @@ types, `taskops` SDK, branch plugins, and `_shared/` helpers are documented in
 
 ## XCom
 
-`pass_output_to_downstream` defaults to false on the dag and on each node. A node publishes when either flag is true and the operator succeeds.
+Any successful node that prints a valid `XCOM {...}` line automatically stores its keys in `attempt_xcom` for downstream nodes and the Run Detail **XCom Output** tab. Legacy `pass_output_to_downstream` fields in older `.taskops.json` exports remain accepted on import for backward compatibility, with no database migration required.
 
 Print one JSON object per line, prefixed with `XCOM `:
 
 ```bash
-printf '%s\n' 'XCOM {"token":"secret-token-zz","n":3}'
+echo 'XCOM {"token":"secret-token-zz","n":3}'
 ```
 
-Keys match `[A-Za-z_][A-Za-z0-9_]*`. Values are strings, booleans, or numbers. Template substitution stores them as strings. The branch operator reads the original JSON type of the same value. Objects and arrays are rejected. At most 32 keys, and each value is at most 4096 characters. Later lines override the same key. The attempt log line `xcom pushed token,n` lists key names only. Other stdout stays in that attempt log.
+Keys match `[A-Za-z_][A-Za-z0-9_]*`. Values are strings, booleans, or numbers. Template substitution stores them as strings. The branch operator reads the original JSON type of the same value. Objects and arrays are rejected. At most 32 keys, and each value is at most 4096 characters. Later lines override the same key. The attempt log line `xcom pushed token,n` lists key names only. Other stdout stays in that attempt log and is not parsed as XCom.
 
 A direct child (an edge from that node) can read a key in `command`, `code`, or `sql`:
 
@@ -546,7 +546,7 @@ A direct child (an edge from that node) can read a key in `command`, `code`, or 
 echo {{ xcom.up.token }}
 ```
 
-`up` is the upstream node id. The worker substitutes the value before the operator starts, so the rendered field is what bash, python, or sql_execute runs. The value is not copied into `env` or stdin. A missing key fails that attempt with `xcom missing: <node>.<key>`. A node that is not a direct parent fails with `xcom upstream is not a direct parent: <id>`. Invalid JSON fails with `xcom json is invalid`. When the flag is false, `XCOM` lines are left in the log and nothing is published.
+`up` is the upstream node id. The worker substitutes the value before the operator starts, so the rendered field is what bash, python, or sql_execute runs. The value is not copied into `env` or stdin. A missing key fails that attempt with `xcom missing: <node>.<key>`. A node that is not a direct parent fails with `xcom upstream is not a direct parent: <id>`. Invalid JSON fails with `xcom json is invalid: <reason> (col <n>)`.
 
 Published values are stored per run, node, and key in `attempt_xcom`, so they survive the execution. A Clear that re-runs only downstream nodes reads the stored values of the upstream nodes it did not touch. A node that Clear re-runs has its old rows deleted before the new attempt starts; its next publish replaces them, and a key it no longer publishes is gone instead of being kept from the previous attempt. A run created before this table existed has no rows, so a missing key fails as before.
 

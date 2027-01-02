@@ -554,7 +554,7 @@ export function CanvasRunProvider({
                   />
                 ) : (
                   <div ref={logBodyRef} onScroll={onLogScroll} className="run-console__log">
-                    {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} terminal />}
+                    {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} />}
                   </div>
                 )
               ) : null}

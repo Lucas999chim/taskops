@@ -102,6 +102,7 @@ import {
   GripHorizontal,
   GripVertical,
   Rows2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -310,6 +311,7 @@ export function RunDetailView({
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
   const noDagView = runLoaded && !canViewDag;
   const effectiveSplit = layoutMode === "split" && isWideViewport && !noDagView;
+  const effectiveConsoleOpen = effectiveSplit ? true : consoleOpen;
   const canDownloadArtifacts = permissions.includes("task.download_artifacts");
   const canViewLogs = permissions.includes("task.view_logs");
   const canViewXcom = canViewDag && permissions.includes("task.view_xcom");
@@ -680,8 +682,10 @@ export function RunDetailView({
     setLogView(next);
   }
 
-  function openLog(context: AttemptContext) {
-    switchConsoleTab("logs");
+  function openLog(context: AttemptContext, options?: { switchToLogs?: boolean }) {
+    if (options?.switchToLogs !== false) {
+      switchConsoleTab("logs");
+    }
     const sameTarget =
       context.nodeId === logNodeId && context.attemptId === logAttemptId;
     if (!sameTarget) {
@@ -928,6 +932,13 @@ export function RunDetailView({
   const runningNodes = run?.running_nodes ?? 0;
   const stopping = Boolean(run) && (cancelling || run?.status === "cancelled") && runningNodes > 0;
   const logNodeLabel = logNodeId ? canvasLabel(run?.definition, logNodeId) : "";
+  const nodeLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const node of parseDefinition(run?.definition).nodes) {
+      map[node.id] = snapshotNodeLabel(node.operator, node.display_name);
+    }
+    return map;
+  }, [run?.definition]);
 
   async function performCancel() {
     setCancelling(true);
@@ -1048,18 +1059,17 @@ export function RunDetailView({
     });
   }
 
-  function openNodeAttempts(nodeId: string) {
-    openLog({ nodeId, attemptId: attemptIdForNode(attempts, nodeId) });
+  function openNodeAttempts(nodeId: string, options?: { switchToLogs?: boolean }) {
+    openLog({ nodeId, attemptId: attemptIdForNode(attempts, nodeId) }, options);
   }
 
   function selectNode(nodeId: string) {
     setSelectedNodeId(nodeId);
-    openNodeAttempts(nodeId);
+    openNodeAttempts(nodeId, { switchToLogs: false });
   }
 
   function showAllNodes() {
     setSelectedNodeId(null);
-    setConsoleTab("logs");
     setLogNodeId(null);
     setLogAttemptId(null);
     setLogText("");
@@ -1073,10 +1083,11 @@ export function RunDetailView({
     const params = new URLSearchParams(window.location.search);
     params.delete("node");
     params.delete("attempt");
-    params.set("console", "logs");
     const next = params.toString();
     const current = window.location.search.replace(/^\?/, "");
-    if (next !== current) router.replace(`/runs/${runId}?${next}`, { scroll: false });
+    if (next !== current) {
+      router.replace(next ? `/runs/${runId}?${next}` : `/runs/${runId}`, { scroll: false });
+    }
   }
 
   function toggleConsole() {
@@ -1352,18 +1363,6 @@ export function RunDetailView({
                       {effectiveSplit ? "Stacked view" : "Split view"}
                     </Button>
                   ) : null}
-                  {selectedNodeId !== null ? (
-                    <Button size="small" data-testid="canvas-all-nodes" onClick={showAllNodes}>
-                      All nodes
-                    </Button>
-                  ) : null}
-                  <Button
-                    size="small"
-                    disabled={selectedNodeId === null}
-                    onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}
-                  >
-                    Logs
-                  </Button>
                   <Button
                     size="small"
                     disabled={selectedNodeId === null || !allowReopen}
@@ -1400,7 +1399,7 @@ export function RunDetailView({
                     attempts={attempts}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={selectNode}
-                    onOpenAttempts={openNodeAttempts}
+                    onClearSelection={showAllNodes}
                     className="is-fill"
                     fitToken={fitToken}
                     orientation={effectiveSplit ? "vertical" : "horizontal"}
@@ -1429,11 +1428,11 @@ export function RunDetailView({
             </div>
           ) : null}
           <section
-            className={`run-console${consoleOpen ? " is-open" : " is-collapsed"}`}
+            className={`run-console${effectiveConsoleOpen ? " is-open" : " is-collapsed"}`}
             style={{
               height: effectiveSplit
                 ? "auto"
-                : consoleOpen
+                : effectiveConsoleOpen
                   ? noDagView
                     ? "auto"
                     : consoleHeight
@@ -1441,7 +1440,7 @@ export function RunDetailView({
             }}
             aria-label="Run console"
           >
-            {canViewDag ? (
+            {canViewDag && !effectiveSplit ? (
               <div
                 className="run-console__resize"
                 role="separator"
@@ -1499,12 +1498,22 @@ export function RunDetailView({
               <div className="run-console__title">
                 {effectiveConsoleTab === "artifacts" ? (
                   <>
-                    <span>{selectedNodeId === null ? "Run artifacts" : "Node artifacts"}</span>
+                    <span>{selectedNodeId === null ? "Run artifacts" : logNodeLabel || "Node artifacts"}</span>
                     <span className="run-console__attempt">
                       {visibleArtifacts.length > 0
                         ? `${visibleArtifacts.length} file${visibleArtifacts.length === 1 ? "" : "s"}`
                         : "No files"}
                     </span>
+                    {selectedNodeId !== null ? (
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<X size={14} aria-hidden="true" />}
+                        aria-label="Clear node selection"
+                        data-testid="clear-node-selection"
+                        onClick={showAllNodes}
+                      />
+                    ) : null}
                   </>
                 ) : selectedNodeId !== null && logNodeLabel ? (
                   <>
@@ -1516,6 +1525,14 @@ export function RunDetailView({
                           : ""
                       }`}</span>
                     ) : null}
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<X size={14} aria-hidden="true" />}
+                      aria-label="Clear node selection"
+                      data-testid="clear-node-selection"
+                      onClick={showAllNodes}
+                    />
                   </>
                 ) : effectiveConsoleTab === "logs" ? (
                   <>
@@ -1525,19 +1542,15 @@ export function RunDetailView({
                     </span>
                   </>
                 ) : (
-                  <span className="run-console__attempt">No node selected</span>
+                  <>
+                    <span>All XCom</span>
+                    <span className="run-console__attempt">
+                      {noDagView ? "Run output" : "All nodes"}
+                    </span>
+                  </>
                 )}
               </div>
               <div className="run-console__actions">
-                {selectedNodeId !== null ? (
-                  <Button
-                    size="small"
-                    data-testid="back-to-all-logs"
-                    onClick={showAllNodes}
-                  >
-                    All logs / All artifacts
-                  </Button>
-                ) : null}
                 {selectedNodeId !== null && effectiveConsoleTab !== "artifacts" ? (
                   <>
                     {effectiveConsoleTab === "logs" && canViewTechnicalLogs ? (
@@ -1613,16 +1626,22 @@ export function RunDetailView({
                     </Button>
                   </>
                 ) : null}
-                <Button
-                  size="small"
-                  aria-label={consoleOpen ? "Collapse console" : "Expand console"}
-                  onClick={toggleConsole}
-                >
-                  {consoleOpen ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
-                </Button>
+                {!effectiveSplit ? (
+                  <Button
+                    size="small"
+                    aria-label={effectiveConsoleOpen ? "Collapse console" : "Expand console"}
+                    onClick={toggleConsole}
+                  >
+                    {effectiveConsoleOpen ? (
+                      <ChevronDown aria-hidden="true" />
+                    ) : (
+                      <ChevronUp aria-hidden="true" />
+                    )}
+                  </Button>
+                ) : null}
               </div>
             </div>
-            {consoleOpen ? (
+            {effectiveConsoleOpen ? (
               <div
                 className={
                   effectiveConsoleTab === "logs"
@@ -1762,27 +1781,20 @@ export function RunDetailView({
                     emptyHint={
                       selectedNodeId === null
                         ? undefined
-                        : "Only files last written by the selected node appear here. Switch back to All logs / All artifacts to see every run artifact."
-                    }
-                  />
-                ) : logNodeId === null ? (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={
-                      <EmptyHint
-                        title="Pick a node"
-                        hint="Select any node in the DAG to read its XCom output here."
-                      />
+                        : "Only files last written by the selected node appear here. Click empty canvas or the × button to see every run artifact."
                     }
                   />
                 ) : (
                   <div className="run-console__xcom">
                     <XcomPanel
                       runId={runId}
-                      attemptId={logAttemptId}
+                      attemptId={selectedNodeId === null ? null : logAttemptId}
                       attemptStatus={openAttempt?.status ?? null}
-                      open={consoleOpen && effectiveConsoleTab === "xcom" && canViewXcom}
+                      open={effectiveConsoleOpen && effectiveConsoleTab === "xcom" && canViewXcom}
                       canView={canViewXcom}
+                      selectedNodeId={selectedNodeId}
+                      nodeLabels={nodeLabels}
+                      hideNodeIdentity={noDagView}
                     />
                   </div>
                 )}

@@ -215,7 +215,8 @@ test("inspector guide drawer follows the tab, node selection, plugins, and read-
   await expect(drawer.getByTestId("guide-param-source")).toContainText("data_source");
   await drawer.getByRole("tab", { name: "Advanced" }).click();
   await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For Example Echo");
-  await expect(drawer).toContainText("Share output (XCom)");
+  await expect(drawer).toContainText("XCom");
+  await expect(drawer).not.toContainText("Share output (XCom)");
 
   // Removed plugin degrades to a friendly fallback; the open drawer updates in place.
   await page.getByTestId("operator-node-n_missing").click();

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { logEndNote, runArtifactsPath, runCanvasHint } from "@/lib/runDetail";
 
 describe("run canvas hint", () => {
-  it("names every visible detail for a full-access viewer", () => {
+  it("names every visible detail with direction-neutral copy", () => {
     expect(
       runCanvasHint({
         selected: false,
@@ -11,7 +11,7 @@ describe("run canvas hint", () => {
         canViewXcom: true,
         canDownloadArtifacts: true,
       }),
-    ).toBe("All logs below. Click a node to focus its logs, XCom and artifacts.");
+    ).toBe("Click a node to inspect its logs, XCom and artifacts; click empty canvas for all.");
     expect(
       runCanvasHint({
         selected: true,
@@ -19,7 +19,7 @@ describe("run canvas hint", () => {
         canViewXcom: false,
         canDownloadArtifacts: true,
       }),
-    ).toBe("Click a node to focus its artifacts below.");
+    ).toBe("Click a node to inspect its artifacts; click empty canvas for all.");
   });
 
   it("never mentions XCom or artifacts without permission", () => {
@@ -29,9 +29,10 @@ describe("run canvas hint", () => {
       canViewXcom: false,
       canDownloadArtifacts: false,
     });
-    expect(hint).toBe("All logs below. Click a node to focus its logs.");
+    expect(hint).toBe("Click a node to inspect its logs; click empty canvas for all.");
     expect(hint).not.toContain("XCom");
     expect(hint).not.toContain("artifacts");
+    expect(hint).not.toContain("below");
 
     const artifactsOnly = runCanvasHint({
       selected: false,
@@ -39,7 +40,7 @@ describe("run canvas hint", () => {
       canViewXcom: false,
       canDownloadArtifacts: true,
     });
-    expect(artifactsOnly).toBe("Run output below. Click a node to focus its artifacts.");
+    expect(artifactsOnly).toBe("Click a node to inspect its artifacts; click empty canvas for all.");
     expect(artifactsOnly).not.toContain("logs");
     expect(artifactsOnly).not.toContain("XCom");
 
@@ -50,7 +51,7 @@ describe("run canvas hint", () => {
         canViewXcom: false,
         canDownloadArtifacts: false,
       }),
-    ).toBe("Run output below.");
+    ).toBe("Click a node to inspect it; click empty canvas for all.");
     expect(
       runCanvasHint({
         selected: true,
@@ -58,7 +59,7 @@ describe("run canvas hint", () => {
         canViewXcom: false,
         canDownloadArtifacts: false,
       }),
-    ).toBe("");
+    ).toBe("Click empty canvas for all.");
   });
 
   it("joins two and three items with natural list copy", () => {
@@ -69,7 +70,7 @@ describe("run canvas hint", () => {
         canViewXcom: true,
         canDownloadArtifacts: false,
       }),
-    ).toBe("All logs below. Click a node to focus its logs and XCom.");
+    ).toBe("Click a node to inspect its logs and XCom; click empty canvas for all.");
     expect(
       runCanvasHint({
         selected: true,
@@ -77,7 +78,7 @@ describe("run canvas hint", () => {
         canViewXcom: true,
         canDownloadArtifacts: true,
       }),
-    ).toBe("Click a node to focus its XCom and artifacts below.");
+    ).toBe("Click a node to inspect its XCom and artifacts; click empty canvas for all.");
   });
 });
 

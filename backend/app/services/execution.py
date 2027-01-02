@@ -708,12 +708,7 @@ def _run_node(
         append_log(log_path, "start completed", level="INFO")
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
-    node_pass = bool(node.get("pass_output_to_downstream", False))
-    requested = dag_pass or node_pass
-    if requested:
-        append_log(log_path, "pass_output_to_downstream is true", level="INFO")
-    else:
-        append_log(log_path, "pass_output_to_downstream is false", level="INFO")
+    del dag_pass
     raw = dict(config)
     try:
         sites = expand_sites(operator)
@@ -788,7 +783,6 @@ def _run_node(
         attempt_id=item.id,
         log_path=log_path,
         node_id=item.node_id,
-        requested=requested,
         xcom=xcom,
         typed=typed,
         outcome=outcome,
@@ -801,13 +795,12 @@ def _publish(
     attempt_id: int,
     log_path,
     node_id: str,
-    requested: bool,
     xcom: dict[str, dict[str, str]],
     typed: dict[str, dict[str, object]],
     outcome: OperatorOutcome,
 ) -> OperatorOutcome:
-    """After success, store this node's XCOM lines when the flag is on."""
-    if outcome.status != "success" or not requested:
+    """After success, store any XCOM lines printed by this node."""
+    if outcome.status != "success":
         return outcome
     text = ""
     if log_path.is_file():

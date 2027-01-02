@@ -155,7 +155,7 @@ test("run detail shows run inputs, all logs, node artifact scopes and history ro
   await page.goto(`/runs/${runId}`);
   await expect(page.getByRole("heading", { name: `Run ${runId}` })).toBeVisible();
   await expect(page.getByTestId("run-canvas-hint")).toHaveText(
-    "All logs below. Click a node to focus its logs, XCom and artifacts.",
+    "Click a node to inspect its logs, XCom and artifacts; click empty canvas for all.",
   );
 
   // Run Inputs is a visible strip above the DAG and masks sensitive values.
@@ -222,7 +222,8 @@ test("run detail shows run inputs, all logs, node artifact scopes and history ro
   await expect(artifactsPanel).not.toContainText("summary.csv");
   await expect(artifactsPanel.getByTestId("artifact-producer")).toContainText("Build Report");
 
-  await page.getByTestId("back-to-all-logs").click();
+  await page.getByTestId("clear-node-selection").click();
+  await page.getByRole("tab", { name: "Attempt Logs" }).click();
   await expect(page.locator(".run-console__title")).toContainText("All logs");
   await expect(aggregated).toBeVisible();
   await expect(aggregated).toContainText("USER_OUTPUT_SUMMARIZE");
@@ -509,8 +510,7 @@ test("node-focused artifacts query node_id and ignore a stale response", async (
     await expect(panel).toContainText("summary.csv");
     await expect(panel).not.toContainText("data.csv");
 
-    await page.getByTestId("back-to-all-logs").click();
-    await page.getByRole("tab", { name: "Artifacts" }).click();
+    await page.getByTestId("clear-node-selection").click();
     await expect(panel).toContainText("data.csv");
     await expect(panel).toContainText("summary.csv");
     expect(requestedNodeIds.filter((value) => value === "").length).toBeGreaterThanOrEqual(2);

@@ -226,9 +226,7 @@ test("sql_execute XCom quick enable and branch upstream ordering hints", async (
   await expect(page.getByTestId("branch-not-upstream-hint")).toHaveText(
     "Connect this node upstream of the branch so its output is ready before the condition runs.",
   );
-  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveText(
-    "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value.",
-  );
+  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
 
   await leftField.getByRole("combobox").click();
   const options = page.getByRole("option");
@@ -245,7 +243,7 @@ test("sql_execute XCom quick enable and branch upstream ordering hints", async (
   await page.getByRole("option", { name: "Upstream off (Bash)", exact: true }).click();
   await expect(leftField.getByRole("combobox")).toHaveValue("Upstream off (Bash)");
   await expect(page.getByTestId("branch-not-upstream-hint")).toHaveCount(0);
-  await expect(page.getByTestId("branch-no-xcom-hint")).toBeVisible();
+  await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
 
   await leftField.getByRole("combobox").click();
   await page.getByRole("option", { name: "Start (Start)", exact: true }).click();
@@ -258,27 +256,26 @@ test("sql_execute XCom quick enable and branch upstream ordering hints", async (
   await expect(leftField.getByRole("combobox")).toHaveValue("Upstream on (Bash)");
   await expect(page.getByTestId("branch-no-xcom-hint")).toHaveCount(0);
 
-  // SQL Execute: switching Publish result automatically syncs Share output (XCom).
+  // SQL Execute: Publish result confirms automatic XCom storage without a toggle switch.
   await page.getByTestId("operator-node-n6").click();
   const fetchField = page.locator('#design-inspector [data-field="fetch_mode"]');
   await chooseSelect(fetchField.getByRole("combobox"), "Scalar (first row, first column)");
   await expect(page.getByTestId("sql-execute-xcom-hint")).toHaveCount(0);
   await expect(page.getByTestId("sql-execute-xcom-confirmed")).toHaveText(
-    "Result will be shared with downstream nodes via XCom.",
+    "Result will be stored automatically in XCom for downstream nodes.",
   );
   await page.getByRole("tab", { name: "Advanced" }).click();
   await expect(
     page.getByRole("switch", { name: "Share output with downstream nodes (XCom)" }),
-  ).toHaveAttribute("aria-checked", "true");
+  ).toHaveCount(0);
 
-  // Switching back to Do not publish automatically turns Share output (XCom) off.
   await page.getByRole("tab", { name: "Config" }).click();
   await chooseSelect(fetchField.getByRole("combobox"), "Do not publish");
   await expect(page.getByTestId("sql-execute-xcom-confirmed")).toHaveCount(0);
   await page.getByRole("tab", { name: "Advanced" }).click();
   await expect(
     page.getByRole("switch", { name: "Share output with downstream nodes (XCom)" }),
-  ).toHaveAttribute("aria-checked", "false");
+  ).toHaveCount(0);
 });
 
 test("external task sensor uses unified pickers, keeps saved ids, and falls back to manual input", async ({
