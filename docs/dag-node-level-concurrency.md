@@ -1267,8 +1267,8 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
 
 ### 9.2 Schema migration
 
-`init_db()` already runs `Base.metadata.create_all()` and an idempotent, inspector-based
-`_migrate_schema()` inside one startup transaction. For PostgreSQL:
+`init_db()` runs Alembic upgrades to head inside one startup transaction (unversioned non-empty
+databases fail fast instead of being patched in place). For PostgreSQL:
 
 - `attempts` columns and indexes from §3.2;
 - `runs.node_mode`, `runs.node_max_parallel`, `runs.last_progress_at`, `ix_runs_node_mode`;

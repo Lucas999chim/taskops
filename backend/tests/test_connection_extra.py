@@ -6,11 +6,11 @@ import io
 import os
 from pathlib import Path
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 import pytest
 
-from app.database import _ensure_connection_extra, get_session_factory
+from app.database import get_session_factory
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.schemas import DataSourceUpdate, HostUpdate
@@ -350,21 +350,6 @@ def test_viewer_cannot_write_extra(client):
     headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
     assert client.patch(f"/data-sources/{source_id}", json={"extra": {"note": "x"}}, headers=headers).status_code == 403
     assert client.patch("/hosts/1", json={"extra": {}}, headers=headers).status_code == 403
-
-
-def test_legacy_tables_gain_a_null_extra_column(pg_schema_engine):
-    engine = pg_schema_engine
-    with engine.begin() as connection:
-        connection.execute(text("CREATE TABLE data_sources (id SERIAL PRIMARY KEY, name VARCHAR NOT NULL)"))
-        connection.execute(text("CREATE TABLE hosts (id SERIAL PRIMARY KEY, name VARCHAR NOT NULL)"))
-        connection.execute(text("INSERT INTO data_sources (name) VALUES ('old-db')"))
-        connection.execute(text("INSERT INTO hosts (name) VALUES ('old-host')"))
-        _ensure_connection_extra(connection)
-        _ensure_connection_extra(connection)
-        source = connection.execute(text("SELECT extra FROM data_sources")).one()
-        host = connection.execute(text("SELECT extra FROM hosts")).one()
-    assert source[0] is None
-    assert host[0] is None
 
 
 def test_proxy_jump_shape():

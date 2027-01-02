@@ -47,8 +47,7 @@ class Dag(Base, TimestampMixin):
             name="ck_dags_sla_seconds_min",
         ),
         # One row per non-null example key. Declared on the model so Alembic
-        # and ``create_all`` create the same partial unique index that
-        # ``_ensure_builtin_example_columns`` installs on legacy databases.
+        # creates the same partial unique index as the baseline migration.
         Index(
             "ux_dags_example_key",
             "example_key",
@@ -177,6 +176,5 @@ class Dag(Base, TimestampMixin):
     )
     # Stable seed key ("01-hello-parameters", ...). A renamed example keeps the
     # key, so a restart never creates a duplicate of a task the user edited.
-    # The partial unique index below (also installed by ``init_db`` on legacy
-    # databases) enforces one row per non-null key.
+    # The partial unique index above enforces one row per non-null key.
     example_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
