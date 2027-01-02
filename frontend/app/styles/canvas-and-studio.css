@@ -1,0 +1,718 @@
+.design-canvas {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 360px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.react-flow__controls-button {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-secondary);
+  fill: currentColor;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.react-flow__minimap-mask {
+  fill: color-mix(in srgb, var(--background) 70%, transparent);
+}
+
+.dark .react-flow__attribution {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.react-flow__attribution a {
+  color: inherit;
+}
+
+.dark .react-flow__controls,
+.dark .react-flow__controls-button {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--fg-secondary);
+}
+
+.dark .react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+
+.dark .react-flow__minimap {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.dark .cm-editor {
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.dark .cm-gutters {
+  border-right-color: var(--border);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+
+.dark .cm-activeLine {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dark .cm-activeLineGutter {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dark .cm-selectionBackground,
+.dark .cm-content ::selection {
+  background: rgba(59, 130, 246, 0.28) !important;
+}
+
+.dark .cm-cursor {
+  border-left-color: var(--foreground);
+}
+
+.operator-node {
+  position: relative;
+  min-width: 164px;
+  max-width: 264px;
+  padding: 7px 10px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.operator-node.is-branch {
+  min-height: 76px;
+  padding-right: 40px;
+}
+
+.operator-node__port {
+  position: absolute;
+  right: 14px;
+  transform: translateY(-50%);
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+
+.operator-node.is-start {
+  background: var(--tone-success-bg);
+  border-color: var(--tone-success-border);
+}
+
+.operator-node.is-missing {
+  border-style: dashed;
+  border-color: var(--tone-failed-border);
+  background: var(--tone-failed-bg);
+}
+
+.operator-node.is-missing .operator-node__type {
+  color: var(--tone-failed-text);
+  font-weight: 600;
+}
+
+.operator-node.is-selected {
+  border-color: var(--primary);
+  background: var(--accent-soft);
+  box-shadow:
+    inset 3px 0 0 var(--primary),
+    0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.operator-node.is-start.is-selected {
+  background: var(--tone-success-bg);
+}
+
+.react-flow__node:hover .operator-node:not(.is-selected) {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+}
+
+.operator-node__label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operator-node__type {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--fg-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.operator-node__validation-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.operator-node__validation-badge svg {
+  width: 10px;
+  height: 10px;
+}
+
+.operator-node__validation-badge.is-incomplete {
+  border-color: var(--tone-cancelled-border);
+  background: var(--tone-cancelled-bg);
+  color: var(--tone-cancelled-text);
+}
+
+.operator-node__validation-badge.is-error {
+  border-color: var(--tone-failed-border);
+  background: var(--tone-failed-bg);
+  color: var(--tone-failed-text);
+}
+
+.run-snapshot {
+  height: 360px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.snapshot-node {
+  cursor: pointer;
+}
+
+.canvas-hint {
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-secondary);
+  max-width: 280px;
+}
+
+.canvas-hint__title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--foreground);
+}
+
+.canvas-hint ol {
+  margin: 0;
+  padding-left: 1.15em;
+}
+
+.canvas-hint li + li {
+  margin-top: 2px;
+}
+
+.operator-node.is-run {
+  cursor: pointer;
+}
+
+.react-flow__node .operator-node.is-run-queued {
+  border-color: var(--tone-queued-border);
+}
+
+.react-flow__node .operator-node.is-run-running,
+.react-flow__node .operator-node.is-run-checking,
+.react-flow__node:hover .operator-node.is-run-running,
+.react-flow__node:hover .operator-node.is-run-checking {
+  border-color: var(--tone-running-border);
+}
+
+.react-flow__node .operator-node.is-run-rescheduled,
+.react-flow__node:hover .operator-node.is-run-rescheduled {
+  border-color: var(--tone-rescheduled-border);
+  border-style: dashed;
+}
+
+.react-flow__node .operator-node.is-run-success,
+.react-flow__node:hover .operator-node.is-run-success {
+  border-color: var(--tone-success-border);
+}
+
+/* Manually marked node: dashed green border and ringed green status dot. */
+.react-flow__node .operator-node.is-run-success.is-marked-success,
+.react-flow__node:hover .operator-node.is-run-success.is-marked-success,
+.react-flow__node .operator-node.is-selected.is-run-success.is-marked-success {
+  border-color: var(--tone-success-border);
+  border-style: dashed;
+}
+
+.react-flow__node .operator-node.is-run-failed,
+.react-flow__node .operator-node.is-run-check-failed,
+.react-flow__node:hover .operator-node.is-run-failed,
+.react-flow__node:hover .operator-node.is-run-check-failed {
+  border-color: var(--tone-failed-border);
+}
+
+.react-flow__node .operator-node.is-run-cancelled,
+.react-flow__node:hover .operator-node.is-run-cancelled {
+  border-color: var(--tone-cancelled-border);
+}
+
+.react-flow__node .operator-node.is-run-skipped,
+.react-flow__node:hover .operator-node.is-run-skipped {
+  border-color: var(--tone-skipped-border);
+  background: var(--tone-skipped-bg);
+}
+
+.react-flow__node .operator-node.is-run-checked,
+.react-flow__node:hover .operator-node.is-run-checked,
+.react-flow__node .operator-node.is-start.is-run-checked {
+  background: var(--surface-2);
+  border-color: var(--fg-muted);
+  border-style: dashed;
+}
+
+.react-flow__node .operator-node.is-start.is-run:not(.is-run-checked):not(.is-run-success):not(.is-selected) {
+  background: var(--surface);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-queued {
+  border-color: var(--tone-queued-border);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-muted) 20%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-running,
+.react-flow__node .operator-node.is-selected.is-run-checking {
+  border-color: var(--tone-running-border);
+  background: var(--tone-running-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-rescheduled {
+  border-color: var(--tone-rescheduled-border);
+  background: var(--tone-rescheduled-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-rescheduled-dot) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-success {
+  border-color: var(--tone-success-border);
+  background: var(--tone-success-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-success-dot) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-failed,
+.react-flow__node .operator-node.is-selected.is-run-check-failed {
+  border-color: var(--tone-failed-border);
+  background: var(--tone-failed-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-failed-dot) 16%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-cancelled {
+  border-color: var(--tone-cancelled-border);
+  background: var(--tone-cancelled-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-cancelled-dot) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-skipped {
+  border-color: var(--tone-skipped-border);
+  background: var(--tone-skipped-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-skipped-dot) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-checked,
+.react-flow__node .operator-node.is-start.is-selected.is-run-checked {
+  background: var(--surface-2);
+  border-color: var(--fg-muted);
+  border-style: dashed;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-muted) 16%, transparent);
+}
+
+.operator-node__status {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.operator-node__status:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.operator-node__status.is-run-queued,
+.operator-node__status.is-run-checked {
+  color: var(--fg-secondary);
+}
+
+.operator-node__status.is-run-running,
+.operator-node__status.is-run-checking {
+  color: var(--tone-running-text);
+}
+
+.operator-node__status.is-run-rescheduled {
+  color: var(--tone-rescheduled-text);
+}
+
+.operator-node__status.is-run-success {
+  color: var(--tone-success-text);
+}
+
+.operator-node__status.is-run-failed,
+.operator-node__status.is-run-check-failed {
+  color: var(--tone-failed-text);
+}
+
+.operator-node__status.is-run-cancelled {
+  color: var(--tone-cancelled-text);
+}
+
+.operator-node__status.is-run-skipped {
+  color: var(--tone-skipped-text);
+}
+
+.operator-node__status-icon {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.design-page-header {
+  container-type: inline-size;
+}
+
+/* Inside the /tasks workspace the pane already shows the task name, so the
+   embedded design header keeps only its toolbar. The title stays in the
+   accessibility tree for the page heading. */
+.design-page-header--embedded {
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.design-page-header--embedded > div:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.design-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.design-target-label {
+  color: var(--fg-secondary);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.design-toolbar button {
+  white-space: nowrap;
+}
+
+.design-version-select {
+  width: 216px;
+  flex: 0 0 auto;
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .design-toolbar {
+    gap: 4px;
+  }
+
+  .design-target-label {
+    display: none;
+  }
+
+  .design-version-select {
+    width: 176px;
+  }
+
+  .design-toolbar > button {
+    padding-inline: 12px;
+  }
+}
+
+@container (min-width: 1080px) {
+  .design-toolbar {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 2: DAG Studio & Run Detail                                    */
+/* ------------------------------------------------------------------ */
+
+.design-canvas__frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Desktop inspector stays docked at 360px. Below 1024px it becomes a
+   collapsible bottom sheet so the canvas and its toolbar keep the viewport. */
+.design-workspace {
+  position: relative;
+}
+
+.design-inspector-bar {
+  display: none;
+}
+
+.design-inspector {
+  width: 360px;
+  flex: 0 0 360px;
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+
+/* Keep Design Studio toasts clear of the canvas toolbar on narrow desktops
+   and clear of the bottom-sheet inspector below 1024px. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  body:has(#design-inspector) [data-toast-container] {
+    width: 16.5rem;
+  }
+}
+
+@media (max-width: 1023px) {
+  body:has(#design-inspector) [data-toast-container] {
+    top: 4rem;
+    right: auto;
+    bottom: auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
+/* Phones keep toasts compact and cap the visible stack at two so the top
+   task heading and action controls stay clear even after rapid messages. */
+@media (max-width: 640px) {
+  [data-toast-container] {
+    gap: 0.375rem;
+  }
+
+  body:not(:has(#design-inspector)) [data-toast-container] {
+    right: 0.5rem;
+    bottom: 0.5rem;
+    left: 0.5rem;
+    width: auto;
+  }
+
+  [data-toast-container] > [role="status"] {
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  [data-toast-container] > [role="status"]:nth-last-child(n + 3) {
+    display: none;
+  }
+}
+
+.design-inspector__mobile-header {
+  display: none;
+}
+
+.design-inspector__mobile-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--foreground);
+}
+
+.design-inspector__close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.design-inspector__close:hover {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.design-inspector__close:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.design-inspector__close svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 1023px) {
+  .design-inspector-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 8px;
+  }
+
+  /* The compact layout stacks the wrapped page header above the canvas. Let
+     the canvas shrink instead of pushing its bottom toolbar off-screen. */
+  .design-canvas {
+    min-height: 220px;
+  }
+
+  .design-inspector {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: min(72%, 460px);
+    z-index: 45;
+    padding: 10px 16px 16px;
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    background: var(--surface);
+    box-shadow: 0 -18px 40px color-mix(in srgb, #000 24%, transparent);
+    overscroll-behavior: contain;
+  }
+
+  .design-inspector.is-open {
+    display: block;
+  }
+
+  .design-inspector__mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 639px) {
+  .canvas-toolbar-dock {
+    padding-inline: 8px;
+  }
+
+  .canvas-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+  }
+}
+
+.design-canvas-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Embedded Design tab: use the remaining viewport height instead of a fixed
+   viewport offset so the canvas toolbar stays in the first screen even when
+   the task header wraps or gains controls. Mobile still trims horizontal
+   padding so the 768px canvas keeps its toolbar inside the border. */
+.task-workspace-pane[data-design-active="true"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.task-workspace-pane[data-design-active="true"] > header,
+.task-workspace-pane[data-design-active="true"] > [role="tablist"] {
+  flex: 0 0 auto;
+}
+
+.task-workspace-pane[data-design-active="true"] > .design-embedded-pane {
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 420px;
+}
+
+@media (max-width: 1023px) {
+  .task-workspace-pane[data-design-active="true"] {
+    padding-inline: 8px;
+    padding-bottom: 8px;
+  }
+
+  .task-workspace-pane[data-design-active="true"] > .design-embedded-pane {
+    min-height: 220px;
+  }
+}
+
