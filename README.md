@@ -13,6 +13,7 @@ PostgreSQL 16 is the database. There is no Celery.
 - `backend/` — FastAPI, SQLAlchemy models, worker loop
 - `frontend/` — Next.js, Ant Design, React Flow placeholder
 - `docker-compose.yml` — Docker Desktop one-command stack. No nginx container
+- `docker-compose.prod.yml` — prebuilt-image stack for production and air-gapped offline hosts (see [Air-gapped / Offline Ubuntu deployment](docs/deployment.md#air-gapped--offline-ubuntu-deployment))
 - `docker-compose.live-sql.yml`. Test-only MySQL 8.4 and PostgreSQL 16. `docker compose up` does not start it.
 - `examples/demo-db/` — optional `--profile demo-db` sandbox PostgreSQL seed SQL and importable SQL operators demo task JSON
 - `docs/nginx.example.conf` — optional reverse-proxy example, not used by the apps
@@ -38,6 +39,8 @@ Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser and sign in a
 `bash`, `python`, `python_branch`, `timedelta`, and `ssh` nodes run in a dedicated unprivileged `taskrunner` account (uid 10001), not as the api or worker process. `OPERATOR_RUN_AS_USER` selects that account and the compose stack defaults to `taskrunner`. The operator gets the account's uid, its primary gid, and no supplementary groups, so it cannot read the root-owned `/app/data/credential.key` (created atomically with mode `0600`) or the api/worker `/proc/<pid>/environ`, which holds `DATABASE_URL`, `SECRET_KEY`, and `CREDENTIAL_KEY`. Each run's work directory is handed to the operator account before the child starts; the mounted `PYTHON_SCRIPTS_DIR` stays read-only. Leave `OPERATOR_RUN_AS_USER` empty for local development outside Docker.
 
 ## Production PostgreSQL
+
+For production and air-gapped Ubuntu deployments using prebuilt images (restart policy, log rotation, pinned runtime dependencies, and offline packaging), use `docker-compose.prod.yml` and follow [Air-gapped / Offline Ubuntu deployment](docs/deployment.md#air-gapped--offline-ubuntu-deployment).
 
 The app database is PostgreSQL 16, set by `DATABASE_URL`, for example `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`. On startup `init_db` creates the schema and applies idempotent column and index migrations in place, so an existing database is upgraded without a reset. Alembic owns the schema; the revision chain runs from `0001_baseline` through `0012_simplify_acls` (`0010_service_account_role_id` binds API clients to RBAC roles, `0011_mark_success_metadata` records manual Mark Success actors and times, and `0012_simplify_acls` makes Folder and Task ACLs allow-only with one role per subject). Every API and Next.js response carries the baseline HTTP security headers `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`, including unhandled 500 responses; integer path parameters and id fields are bounded to PostgreSQL INT4 (`1..2147483647`), and `0`, negative, or out-of-range values are rejected with 422; the scheduled session-retention sweep also deletes expired service tokens and stale login-failure counters. A transaction-scoped advisory lock serialises the critical sections (claim, trigger, heartbeat, clear, design lock, retention, schedule). The pool uses `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT` (30 seconds), and `DB_POOL_RECYCLE_SECONDS` (1800).
 

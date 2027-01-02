@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -64,7 +65,7 @@ def test_compose_declares_opt_in_demo_db_profile() -> None:
     assert "demo-db:" in compose_text
     assert 'profiles: ["demo-db"]' in compose_text
     assert "./examples/demo-db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro" in compose_text
-    assert "postgres:16-alpine" in compose_text
+    assert re.search(r"postgres:16(?:\.\d+)?-alpine", compose_text)
 
 
 def test_init_sql_applies_cleanly_on_postgres_16(client) -> None:
