@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
 
-import { applyPrivateNoStore, backendBase, clientIp } from "@/lib/bff";
+import {
+  DEFAULT_AUTH_PROBE_TIMEOUT_MS,
+  applyPrivateNoStore,
+  backendBase,
+  clientIp,
+  upstreamErrorResponse,
+  upstreamFetch,
+  upstreamTimeoutMs,
+} from "@/lib/bff";
 import { isPublishedOperation, isSafePathSegments } from "@/lib/apiDocs";
 
 const FORWARDED_REQUEST_HEADERS = ["accept", "accept-language", "content-type"] as const;
@@ -43,13 +51,23 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   headers.set("x-real-ip", clientIp(request));
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  const upstream = await fetch(`${backendBase()}${backendPath}${url.search}`, {
-    method: request.method,
-    headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-    cache: "no-store",
-    redirect: "manual",
-  });
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+  let upstream: Response;
+  try {
+    upstream = await upstreamFetch(
+      `${backendBase()}${backendPath}${url.search}`,
+      {
+        method: request.method,
+        headers,
+        body,
+        cache: "no-store",
+        redirect: "manual",
+      },
+      { signal: request.signal },
+    );
+  } catch (error) {
+    return upstreamErrorResponse(error);
+  }
 
   const responseHeaders = new Headers();
   for (const name of FORWARDED_RESPONSE_HEADERS) {
@@ -69,11 +87,15 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
  */
 async function fetchPublishedSpec(): Promise<unknown> {
   try {
-    const upstream = await fetch(`${backendBase()}/openapi.json`, {
-      headers: { accept: "application/json" },
-      cache: "no-store",
-      redirect: "manual",
-    });
+    const upstream = await upstreamFetch(
+      `${backendBase()}/openapi.json`,
+      {
+        headers: { accept: "application/json" },
+        cache: "no-store",
+        redirect: "manual",
+      },
+      { timeoutMs: upstreamTimeoutMs(DEFAULT_AUTH_PROBE_TIMEOUT_MS) },
+    );
     if (!upstream.ok) return null;
     return await upstream.json();
   } catch {

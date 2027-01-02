@@ -7,6 +7,8 @@ import {
   clientIp,
   isSameOrigin,
   sessionCookieOptions,
+  upstreamErrorResponse,
+  upstreamFetch,
 } from "@/lib/bff";
 
 export async function POST(request: Request) {
@@ -19,15 +21,24 @@ export async function POST(request: Request) {
     return response;
   }
   const body = await request.text();
-  const upstream = await fetch(`${backendBase()}/auth/login`, {
-    method: "POST",
-    headers: {
-      "content-type": request.headers.get("content-type") ?? "application/json",
-      "x-real-ip": clientIp(request),
-    },
-    body,
-    cache: "no-store",
-  });
+  let upstream: Response;
+  try {
+    upstream = await upstreamFetch(
+      `${backendBase()}/auth/login`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": request.headers.get("content-type") ?? "application/json",
+          "x-real-ip": clientIp(request),
+        },
+        body,
+        cache: "no-store",
+      },
+      { signal: request.signal },
+    );
+  } catch (error) {
+    return upstreamErrorResponse(error);
+  }
   const payload: unknown = await upstream.json().catch(() => null);
   if (!upstream.ok) {
     const response = NextResponse.json(

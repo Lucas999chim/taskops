@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,10 +8,18 @@ import { apiFetch } from "@/lib/api";
 import { clearQueryCache } from "@/lib/queryCache";
 import type { SessionUser } from "@/lib/session";
 
+const lifecycle = vi.hoisted(() => ({ taskRunsMounts: 0, taskRunsUnmounts: 0 }));
+
 vi.mock("@/components/TaskRunsView", () => ({
-  TaskRunsView: ({ tasks }: { tasks: { id: number }[] }) => (
-    <div data-testid="task-runs-view">{tasks.map((task) => task.id).join(",")}</div>
-  ),
+  TaskRunsView: ({ tasks }: { tasks: { id: number }[] }) => {
+    useEffect(() => {
+      lifecycle.taskRunsMounts += 1;
+      return () => {
+        lifecycle.taskRunsUnmounts += 1;
+      };
+    }, []);
+    return <div data-testid="task-runs-view">{tasks.map((task) => task.id).join(",")}</div>;
+  },
 }));
 
 vi.mock("@/components/NodeRunsView", () => ({
@@ -98,6 +106,8 @@ const adminSession: SessionUser = {
 describe("RunsView Node Runs tab visibility", () => {
   beforeEach(() => {
     clearQueryCache();
+    lifecycle.taskRunsMounts = 0;
+    lifecycle.taskRunsUnmounts = 0;
     session.me = viewerSession;
     apiFetchMock.mockReset();
     window.history.replaceState(null, "", "/runs");
@@ -176,7 +186,7 @@ describe("RunsView Node Runs tab visibility", () => {
     ).toBe("7");
   });
 
-  it("shows both tabs once /dags confirms one task grants task.view_node_runs", async () => {
+  it("shows both tabs once /dags confirms one task grants task.view_node_runs without remounting TaskRunsView", async () => {
     let resolveFetch: ((value: Response) => void) | null = null;
     apiFetchMock.mockReturnValue(
       new Promise<Response>((resolve) => {
@@ -186,6 +196,8 @@ describe("RunsView Node Runs tab visibility", () => {
     render();
     // A permitted non-admin still starts hidden until /dags confirms access.
     expect(tablist()).toBeNull();
+    expect(lifecycle.taskRunsMounts).toBe(1);
+    expect(lifecycle.taskRunsUnmounts).toBe(0);
     act(() => {
       resolveFetch?.(
         jsonResponse([
@@ -197,6 +209,8 @@ describe("RunsView Node Runs tab visibility", () => {
     await flush();
 
     expect(tabs()).toEqual(["Task Runs", "Node Runs"]);
+    expect(lifecycle.taskRunsMounts).toBe(1);
+    expect(lifecycle.taskRunsUnmounts).toBe(0);
     expect(
       container?.querySelector('[data-testid="node-runs-view"]')?.textContent,
     ).toBe("1");
