@@ -636,8 +636,18 @@ def _strip_and_resize(data: bytes) -> Image.Image:
         clean = Image.new(target_mode, converted.size)
         clean.paste(converted)
     if clean.width > MAX_BRAND_ICON_DIMENSION or clean.height > MAX_BRAND_ICON_DIMENSION:
-        clean.thumbnail(
-            (MAX_BRAND_ICON_DIMENSION, MAX_BRAND_ICON_DIMENSION),
+        scale = min(
+            MAX_BRAND_ICON_DIMENSION / clean.width,
+            MAX_BRAND_ICON_DIMENSION / clean.height,
+        )
+        target_width = max(
+            1, min(MAX_BRAND_ICON_DIMENSION, round(clean.width * scale))
+        )
+        target_height = max(
+            1, min(MAX_BRAND_ICON_DIMENSION, round(clean.height * scale))
+        )
+        clean = clean.resize(
+            (target_width, target_height),
             Image.Resampling.LANCZOS,
         )
     return clean
