@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,9 @@ from app.api.deps import (
 from app.config import get_settings
 from app.database import get_db
 from app.models.access import (
+    FolderAcl,
     LocalUser,
+    TaskAcl,
     Team,
     TeamMember,
 )
@@ -416,6 +418,19 @@ def delete_local_user(
         )
     session.delete(row)
     _revoke_user_sessions(session, username)
+    session.execute(delete(TeamMember).where(TeamMember.username == username))
+    session.execute(
+        delete(FolderAcl).where(
+            FolderAcl.subject_type == "user",
+            FolderAcl.subject_id == username,
+        )
+    )
+    session.execute(
+        delete(TaskAcl).where(
+            TaskAcl.subject_type == "user",
+            TaskAcl.subject_id == username,
+        )
+    )
     if row_identity is not None and row_identity.auth_source == "local":
         session.delete(row_identity)
     append_audit(

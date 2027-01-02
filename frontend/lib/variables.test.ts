@@ -5,6 +5,7 @@ import {
   facetedVariables,
   matchVariable,
   matchVariableScope,
+  parseVariableReferences,
   parseVariableTeams,
   parseVariables,
   scopeFilterValue,
@@ -85,6 +86,39 @@ describe("variable parsing", () => {
       { id: 4, name: "Data", is_team_admin: false },
     ]);
     expect(parseVariableTeams([{ id: "3", name: "Ops" }])).toBeNull();
+  });
+
+  it("parses variable reference summaries and rejects invalid shapes", () => {
+    expect(
+      parseVariableReferences({
+        variable_id: 9,
+        key: "SHARED_REF",
+        tasks: [{ id: 1, name: "Daily ETL" }],
+        hidden_count: 2,
+      }),
+    ).toEqual({
+      variable_id: 9,
+      key: "SHARED_REF",
+      tasks: [{ id: 1, name: "Daily ETL" }],
+      hidden_count: 2,
+    });
+    expect(parseVariableReferences(null)).toBeNull();
+    expect(
+      parseVariableReferences({
+        variable_id: 9,
+        key: "SHARED_REF",
+        tasks: [{ id: "1", name: "Bad" }],
+        hidden_count: 0,
+      }),
+    ).toBeNull();
+    expect(
+      parseVariableReferences({
+        variable_id: 9,
+        key: "SHARED_REF",
+        tasks: [],
+        hidden_count: -1,
+      }),
+    ).toBeNull();
   });
 });
 

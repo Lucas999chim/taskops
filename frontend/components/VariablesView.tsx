@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
@@ -50,6 +50,7 @@ import {
 import {
   emptyVariableDraft,
   facetedVariables,
+  parseVariableReferences,
   parseVariableTeams,
   parseVariables,
   variableCreateBody,
@@ -62,6 +63,7 @@ import {
   variableScopeLabel,
   variableScopeValue,
   type VariableDraft,
+  type VariableReferences,
   type VariableRow,
   type VariableTeamOption,
 } from "@/lib/variables";
@@ -92,6 +94,49 @@ export function VariablesView() {
   const [deleteTarget, setDeleteTarget] = useState<VariableRow | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteRefs, setDeleteRefs] = useState<VariableReferences | null>(null);
+  const [deleteRefsLoading, setDeleteRefsLoading] = useState(false);
+  const [deleteRefsFailed, setDeleteRefsFailed] = useState(false);
+  const deleteRefsSeq = useRef(0);
+
+  const openDelete = useCallback((row: VariableRow) => {
+    const seq = deleteRefsSeq.current + 1;
+    deleteRefsSeq.current = seq;
+    setDeleteError(null);
+    setDeleteRefs(null);
+    setDeleteRefsFailed(false);
+    setDeleteRefsLoading(true);
+    setDeleteTarget(row);
+    void apiFetch(`/variables/${row.id}/references`)
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null);
+        if (deleteRefsSeq.current !== seq) return;
+        if (!response.ok) {
+          setDeleteRefsFailed(true);
+          return;
+        }
+        const parsed = parseVariableReferences(body);
+        if (!parsed) {
+          setDeleteRefsFailed(true);
+          return;
+        }
+        setDeleteRefs(parsed);
+      })
+      .catch(() => {
+        if (deleteRefsSeq.current === seq) setDeleteRefsFailed(true);
+      })
+      .finally(() => {
+        if (deleteRefsSeq.current === seq) setDeleteRefsLoading(false);
+      });
+  }, []);
+
+  const closeDelete = useCallback(() => {
+    deleteRefsSeq.current += 1;
+    setDeleteTarget(null);
+    setDeleteRefs(null);
+    setDeleteRefsLoading(false);
+    setDeleteRefsFailed(false);
+  }, []);
 
   const allowed = canReadVariables(me);
   const manageAll = canManageAllVariables(me);
@@ -328,7 +373,7 @@ export function VariablesView() {
         return;
       }
       message.success(`Variable ${deleteTarget.key} deleted`);
-      setDeleteTarget(null);
+      closeDelete();
       await loadVariables();
     } catch (cause: unknown) {
       setDeleteError(cause instanceof Error ? cause.message : "Request failed");
@@ -422,10 +467,7 @@ export function VariablesView() {
                 key: "delete",
                 label: "Delete",
                 danger: true,
-                onSelect: () => {
-                  setDeleteError(null);
-                  setDeleteTarget(row);
-                },
+                onSelect: () => openDelete(row),
               },
             ]}
           />
@@ -600,10 +642,7 @@ export function VariablesView() {
                           danger
                           size="small"
                           style={{ paddingInline: 0 }}
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget(row);
-                          }}
+                          onClick={() => openDelete(row)}
                         >
                           Delete
                         </Button>
@@ -757,7 +796,7 @@ export function VariablesView() {
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={(next) => {
-          if (!next && !deleting) setDeleteTarget(null);
+          if (!next && !deleting) closeDelete();
         }}
       >
         <DialogContent>
@@ -769,13 +808,63 @@ export function VariablesView() {
               value is created. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
-          {deleteError ? (
-            <DialogBody>
+          <DialogBody className="flex flex-col gap-3">
+            {deleteRefsLoading ? (
+              <p data-testid="variable-refs-loading" className="text-xs text-fg-muted">
+                Checking task references…
+              </p>
+            ) : deleteRefsFailed ? (
+              <Alert
+                type="warning"
+                showIcon
+                title="Could not check task references"
+                description="You can still delete this variable if you are sure it is unused."
+              />
+            ) : deleteRefs && (deleteRefs.tasks.length > 0 || deleteRefs.hidden_count > 0) ? (
+              <div data-testid="variable-refs-warning">
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={
+                    (() => {
+                      const total = deleteRefs.tasks.length + deleteRefs.hidden_count;
+                      return `Referenced by ${total} ${total === 1 ? "task" : "tasks"}`;
+                    })()
+                  }
+                  description={
+                    <div className="flex flex-col gap-1.5 text-xs">
+                      {deleteRefs.tasks.length > 0 ? (
+                        <ul className="max-h-40 list-disc space-y-0.5 overflow-y-auto pl-4">
+                          {deleteRefs.tasks.map((task) => (
+                            <li key={task.id} className="break-words">
+                              {task.name}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {deleteRefs.hidden_count > 0 ? (
+                        <p className="text-fg-secondary">
+                          {deleteRefs.tasks.length > 0 ? "Also referenced by " : "Referenced by "}
+                          {deleteRefs.hidden_count}{" "}
+                          {deleteRefs.hidden_count === 1 ? "other task" : "other tasks"} you cannot
+                          view.
+                        </p>
+                      ) : null}
+                    </div>
+                  }
+                />
+              </div>
+            ) : deleteRefs ? (
+              <p data-testid="variable-refs-empty" className="text-xs text-fg-muted">
+                No tasks currently reference this variable.
+              </p>
+            ) : null}
+            {deleteError ? (
               <Alert type="error" showIcon title="Could not delete variable" description={deleteError} />
-            </DialogBody>
-          ) : null}
+            ) : null}
+          </DialogBody>
           <DialogFooter>
-            <Button onClick={() => setDeleteTarget(null)} disabled={deleting}>
+            <Button onClick={closeDelete} disabled={deleting}>
               Cancel
             </Button>
             <Button danger loading={deleting} onClick={() => void confirmDelete()}>

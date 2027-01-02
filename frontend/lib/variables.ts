@@ -225,3 +225,43 @@ export function variableError(body: unknown, status: number): string {
   }
   return `Request failed (${status})`;
 }
+
+export type VariableReferenceTask = {
+  id: number;
+  name: string;
+};
+
+export type VariableReferences = {
+  variable_id: number;
+  key: string;
+  tasks: VariableReferenceTask[];
+  hidden_count: number;
+};
+
+export function parseVariableReferences(body: unknown): VariableReferences | null {
+  if (!body || typeof body !== "object") return null;
+  const row = body as Record<string, unknown>;
+  if (
+    typeof row.variable_id !== "number" ||
+    typeof row.key !== "string" ||
+    !Array.isArray(row.tasks) ||
+    typeof row.hidden_count !== "number" ||
+    !Number.isInteger(row.hidden_count) ||
+    row.hidden_count < 0
+  ) {
+    return null;
+  }
+  const tasks: VariableReferenceTask[] = [];
+  for (const item of row.tasks) {
+    if (!item || typeof item !== "object") return null;
+    const task = item as Record<string, unknown>;
+    if (typeof task.id !== "number" || typeof task.name !== "string") return null;
+    tasks.push({ id: task.id, name: task.name });
+  }
+  return {
+    variable_id: row.variable_id,
+    key: row.key,
+    tasks,
+    hidden_count: row.hidden_count,
+  };
+}

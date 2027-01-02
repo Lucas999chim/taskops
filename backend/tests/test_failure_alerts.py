@@ -1485,7 +1485,7 @@ def test_export_import_clone_alert_team_scope(client):
     partial_warnings = partial.json()["warnings"]["missing_connections"]
     assert [item["field"] for item in partial_warnings] == ["http_connection"]
 
-    # Team B cloning a visible source cannot keep hidden Team A bindings.
+    # Team B without task.edit on the source cannot copy or read alert settings.
     cloned_b = client.post(
         f"/dags/{source_id}/clone",
         headers=headers_b,
@@ -1497,14 +1497,54 @@ def test_export_import_clone_alert_team_scope(client):
     )
     assert cloned_b.status_code == 201, cloned_b.text
     clone_body = cloned_b.json()
-    assert [item["field"] for item in clone_body["warnings"]["missing_connections"]] == [
+    assert clone_body["warnings"]["missing_connections"] == []
+    assert clone_body["failure_alerts"] == {
+        "alert_on_failure": False,
+        "smtp_connection_id": None,
+        "email_enabled": False,
+        "email_to": [],
+        "email_cc": [],
+        "email_bcc": [],
+        "http_connection_id": None,
+        "webhook_enabled": False,
+        "webhook_path": "",
+        "sla_seconds": None,
+        "alert_smtp_connection_id": None,
+        "alert_http_connection_id": None,
+        "alert_config": {
+            "email_enabled": False,
+            "email_to": [],
+            "email_cc": [],
+            "email_bcc": [],
+            "webhook_enabled": False,
+            "webhook_path": "",
+        },
+    }
+    assert "Team A Portable" not in cloned_b.text
+    assert "ops@example.com" not in cloned_b.text
+    assert "/team-a" not in cloned_b.text
+
+    # Team B with task.edit on the source still clears out-of-scope Team A connections.
+    grant_folder_acl(client, source_folder, "alerts-port-b", "Editor")
+    editor_clone_b = client.post(
+        f"/dags/{source_id}/clone",
+        headers=headers_b,
+        json={
+            "name": "Team B Editor Scoped Clone",
+            "folder_id": folder_b,
+            "source": "active",
+        },
+    )
+    assert editor_clone_b.status_code == 201, editor_clone_b.text
+    editor_clone_body = editor_clone_b.json()
+    assert [item["field"] for item in editor_clone_body["warnings"]["missing_connections"]] == [
         "smtp_connection",
         "http_connection",
     ]
-    assert clone_body["failure_alerts"]["alert_on_failure"] is False
-    assert clone_body["failure_alerts"]["email_enabled"] is False
-    assert clone_body["failure_alerts"]["webhook_enabled"] is False
-    assert "Team A Portable" not in cloned_b.text
+    assert editor_clone_body["failure_alerts"]["alert_on_failure"] is False
+    assert editor_clone_body["failure_alerts"]["email_enabled"] is False
+    assert editor_clone_body["failure_alerts"]["webhook_enabled"] is False
+    assert "Team A Portable" not in editor_clone_b.text
 
     admin_clone = client.post(
         f"/dags/{source_id}/clone",

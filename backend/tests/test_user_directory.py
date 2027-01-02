@@ -294,3 +294,57 @@ def test_deleting_a_local_user_removes_the_directory_row_and_session(client):
     assert deleted.status_code == 204, deleted.text
     assert all(row["username"] != "deleted-local" for row in client.get("/users").json())
     assert client.get("/auth/me", headers=headers).status_code == 401
+
+
+def test_deleting_local_user_clears_team_memberships_and_acls(client):
+    from app.models.access import FolderAcl, TaskAcl, TeamMember
+    from tests.rbac_helpers import create_folder, grant_folder_acl, grant_task_acl
+
+    user_id = create_local_user(client, "orphan-local")
+    team_id = create_team(client, "Orphan Cleanup Team")
+    add_team_member(client, team_id, "orphan-local")
+
+    folder_id = create_folder(client, "Orphan Cleanup Folder")
+    grant_folder_acl(client, folder_id, "orphan-local", "Viewer")
+    task = client.post("/dags", json={"name": "Orphan Cleanup Task", "concurrency": 1})
+    assert task.status_code == 201, task.text
+    dag_id = int(task.json()["id"])
+    grant_task_acl(client, dag_id, "orphan-local", "Editor")
+
+    deleted = client.delete(f"/local-users/{user_id}")
+    assert deleted.status_code == 204, deleted.text
+
+    with get_session_factory()() as session:
+        assert (
+            session.scalars(
+                select(TeamMember).where(TeamMember.username == "orphan-local")
+            ).all()
+            == []
+        )
+        assert (
+            session.scalars(
+                select(FolderAcl).where(
+                    FolderAcl.subject_type == "user",
+                    FolderAcl.subject_id == "orphan-local",
+                )
+            ).all()
+            == []
+        )
+        assert (
+            session.scalars(
+                select(TaskAcl).where(
+                    TaskAcl.subject_type == "user",
+                    TaskAcl.subject_id == "orphan-local",
+                )
+            ).all()
+            == []
+        )
+
+    # Recreating the same username must not inherit any old ACL or team membership.
+    create_local_user(client, "orphan-local")
+    logged = _login(client, "orphan-local")
+    assert logged.status_code == 200, logged.text
+    headers = {"Authorization": f"Bearer {logged.json()['token']}"}
+    assert client.get("/dags", headers=headers).json() == []
+    assert client.get(f"/dags/{dag_id}", headers=headers).status_code == 403
+    assert client.get("/teams", headers=headers).json() == []

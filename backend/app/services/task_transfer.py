@@ -33,6 +33,7 @@ from app.models.smtp_connection import SmtpConnection
 from app.models.variable import Variable
 from app.schemas import INT4_MAX
 from app.services.access import (
+    is_global_admin,
     task_permissions,
     visible_connection_team_ids,
     visible_dag_ids,
@@ -511,7 +512,10 @@ def build_export_document(
     clean = sanitized if isinstance(sanitized, dict) else {"nodes": [], "edges": []}
     allowed = visible_connection_team_ids(session, actor) if actor is not None else None
     _redact_out_of_scope_connection_names(session, clean, allowed)
-    return {
+    can_include_alerts = True
+    if actor is not None and not is_global_admin(actor):
+        can_include_alerts = "task.edit" in task_permissions(session, actor, dag)
+    document = {
         "schema_version": EXPORT_SCHEMA_VERSION,
         "exported_at": datetime.now(timezone.utc)
         .replace(microsecond=0)
@@ -521,8 +525,10 @@ def build_export_document(
         "definition": clean,
         "connection_refs": export_connection_refs(session, clean, allowed=allowed),
         "task_refs": export_task_refs(session, clean, actor=actor),
-        "failure_alerts": export_failure_alerts(session, dag, allowed=allowed),
     }
+    if can_include_alerts:
+        document["failure_alerts"] = export_failure_alerts(session, dag, allowed=allowed)
+    return document
 
 
 def ensure_name_available(session: Session, name: str) -> None:
@@ -1257,6 +1263,19 @@ def bind_imported_failure_alerts(
         missing_connections=missing,
         matched_connections=matched,
         sla_seconds=sla_seconds,
+    )
+
+
+def disabled_failure_alerts() -> PreparedFailureAlerts:
+    """Default disabled failure alert settings with no connection bindings."""
+    return PreparedFailureAlerts(
+        alert_on_failure=False,
+        smtp_connection_id=None,
+        http_connection_id=None,
+        config=default_alert_config(),
+        missing_connections=[],
+        matched_connections=0,
+        sla_seconds=None,
     )
 
 

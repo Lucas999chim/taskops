@@ -463,25 +463,30 @@ test("split layout resizes, persists, falls back on narrow screens and lays out 
     Number(await page.evaluate(([key]) => window.localStorage.getItem(key), [RATIO_STORAGE_KEY])),
   ).toBeCloseTo(persistedRatio, 5);
 
-  // Narrow viewport falls back to stacked without overwriting the desktop preference.
-  await page.setViewportSize({ width: 900, height: 900 });
-  await expect(workspace).toHaveAttribute("data-layout-mode", "stacked");
-  await expect(page.getByTestId("run-layout-toggle")).toHaveCount(0);
-  await expect(page.getByTestId("run-layout-splitter")).toHaveCount(0);
-  await expect
-    .poll(async () => {
-      const current = await boxes(page);
-      return Boolean(current.canvas && current.console && current.canvas.bottom < current.console.y);
-    })
-    .toBe(true);
-  const overflow = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
-  expect(
-    await page.evaluate(([key]) => window.localStorage.getItem(key), [LAYOUT_STORAGE_KEY]),
-  ).toBe("split");
+  // Narrow viewports fall back to stacked without overwriting the desktop preference.
+  for (const width of [900, 768, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(workspace, `width ${width}`).toHaveAttribute("data-layout-mode", "stacked");
+    await expect(page.getByTestId("run-layout-toggle"), `width ${width}`).toHaveCount(0);
+    await expect(page.getByTestId("run-layout-splitter"), `width ${width}`).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const current = await boxes(page);
+        return Boolean(current.canvas && current.console && current.canvas.bottom < current.console.y);
+      })
+      .toBe(true);
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(overflow.scrollWidth, `width ${width} overflow`).toBeLessThanOrEqual(
+      overflow.clientWidth + 1,
+    );
+    expect(
+      await page.evaluate(([key]) => window.localStorage.getItem(key), [LAYOUT_STORAGE_KEY]),
+      `width ${width} stored layout`,
+    ).toBe("split");
+  }
 
   // Returning to a wide viewport restores split view and vertical DAG layout.
   await page.setViewportSize({ width: 1440, height: 900 });

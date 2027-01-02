@@ -831,6 +831,54 @@ test("Task header uses unified lightweight metadata across themes and widths", a
   expect(errors).toEqual([]);
 });
 
+test("Task header wraps a 150+ char spaceless title cleanly at 1024px", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watchErrors(page);
+  await signIn(page);
+  const suffix = `${Date.now()}`;
+  const folder = (await json(
+    await page.request.post("/api/folders", {
+      data: { name: `E2E Long Title Folder ${suffix}` },
+    }),
+  )) as { id: number; name: string };
+  const task = await seedTask(page, suffix, folder.id);
+  const spacelessTitle = `E2E_${suffix}_${"VeryLongContinuousTaskTitleSegment".repeat(5)}`;
+  expect(spacelessTitle.length).toBeGreaterThanOrEqual(150);
+  expect(spacelessTitle).not.toMatch(/\s/);
+  await json(
+    await page.request.patch(`/api/dags/${task.dagId}`, {
+      data: { name: spacelessTitle },
+    }),
+  );
+
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto(`/tasks/${task.dagId}`);
+  await expect(page.getByRole("heading", { name: spacelessTitle })).toBeVisible({
+    timeout: 20_000,
+  });
+
+  const metrics = await page.evaluate(() => {
+    const pane = document.querySelector(".task-workspace-pane");
+    const tags = document.querySelector('[data-testid="task-header-tags"]');
+    const header = tags?.closest("header");
+    if (!(pane instanceof HTMLElement) || !(header instanceof HTMLElement)) {
+      throw new Error("workspace header missing");
+    }
+    const headerRect = header.getBoundingClientRect();
+    return {
+      docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      paneOverflow: pane.scrollWidth - pane.clientWidth,
+      headerRight: headerRect.right,
+      viewportWidth: window.innerWidth,
+    };
+  });
+  expect(metrics.docOverflow).toBeLessThanOrEqual(1);
+  expect(metrics.paneOverflow).toBeLessThanOrEqual(1);
+  expect(metrics.headerRight).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+
+  expect(errors).toEqual([]);
+});
+
 test("Task settings separates General and Schedule and warns before discarding unsaved edits", async ({
   page,
 }) => {

@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.access import Team
+from app.models.dag import Dag
 from app.models.variable import Variable
 from app.services.secrets import CredentialError, decrypt_secret, encrypt_secret
 
@@ -178,6 +179,68 @@ def _walk_strings(value: object, found: set[str]) -> None:
     if isinstance(value, (list, tuple)):
         for item in value:
             _walk_strings(item, found)
+
+
+def _safe_local_variable_keys(definition: object) -> set[str]:
+    """Extract task-local Start variable names without failing on malformed defs."""
+    if not isinstance(definition, dict):
+        return set()
+    raw = definition.get("variables")
+    if not isinstance(raw, list):
+        return set()
+    names: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if isinstance(name, str) and name:
+            names.add(name)
+    return names
+
+
+def _definition_references_variable(definition: object, key: str) -> bool:
+    if not isinstance(definition, dict):
+        return False
+    if key not in referenced_variable_keys(definition):
+        return False
+    return key not in _safe_local_variable_keys(definition)
+
+
+def variable_references(
+    session: Session,
+    actor,
+    row: Variable,
+) -> dict[str, object]:
+    """Find tasks whose draft or active version references ``row.key``.
+
+    Tasks overridden by a task-local Start variable of the same name are
+    excluded. Only tasks visible to ``actor`` are listed; inaccessible matches
+    are counted under ``hidden_count`` so their names never leak.
+    """
+    from app.services.access import is_global_admin, visible_dag_ids
+    from app.services.trigger import resolve_active_version
+
+    visible_dags = None if is_global_admin(actor) else visible_dag_ids(session, actor)
+    dags = session.scalars(select(Dag).order_by(Dag.name.asc(), Dag.id.asc())).all()
+    tasks: list[dict[str, object]] = []
+    hidden_count = 0
+    for dag in dags:
+        definitions: list[object] = [dag.draft_definition]
+        active = resolve_active_version(session, dag)
+        if active is not None:
+            definitions.append(active.definition)
+        if not any(_definition_references_variable(defn, row.key) for defn in definitions):
+            continue
+        if visible_dags is None or dag.id in visible_dags:
+            tasks.append({"id": int(dag.id), "name": dag.name})
+        else:
+            hidden_count += 1
+    return {
+        "variable_id": int(row.id),
+        "key": row.key,
+        "tasks": tasks,
+        "hidden_count": hidden_count,
+    }
 
 
 def team_variable_bindings(session: Session, team_id: int) -> list[dict]:

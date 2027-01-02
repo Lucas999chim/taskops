@@ -350,83 +350,90 @@ export function TaskAccessDialog({
             </p>
           </div>
 
-          {loading ? <span className="text-xs text-fg-muted">Loading…</span> : null}
-          {!loading && acls.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-fg-muted">
-              {isFolder ? "No folder entries. Default deny." : "No task entries. Folder access still applies."}
-            </div>
-          ) : null}
-          {!loading && acls.length > 0 ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  aria-label="Search access entries"
-                  className="h-8 min-w-0 flex-1 text-xs"
-                  placeholder="Search by user, team, or role"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                />
-                <span
-                  data-testid="access-entry-count"
-                  className="text-xs tabular-nums text-fg-muted"
+          <div
+            data-testid="access-entries-region"
+            className="flex min-h-[168px] flex-col gap-3"
+          >
+            {loading ? (
+              <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-fg-muted">
+                Loading…
+              </div>
+            ) : acls.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-fg-muted">
+                {isFolder ? "No folder entries. Default deny." : "No task entries. Folder access still applies."}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    aria-label="Search access entries"
+                    className="h-8 min-w-0 flex-1 text-xs"
+                    placeholder="Search by user, team, or role"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                  />
+                  <span
+                    data-testid="access-entry-count"
+                    className="text-xs tabular-nums text-fg-muted"
+                  >
+                    {entryCountLabel}
+                  </span>
+                </div>
+                <div
+                  data-testid="access-entry-list"
+                  className="flex min-h-[124px] max-h-72 flex-1 flex-col gap-1 overflow-y-auto rounded-lg border border-border p-1.5"
                 >
-                  {entryCountLabel}
-                </span>
-              </div>
-              <div
-                data-testid="access-entry-list"
-                className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-lg border border-border p-1.5"
-              >
-                {filteredAcls.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-xs text-fg-muted">
-                    No matching entries
-                  </div>
-                ) : (
-                  filteredAcls.map((entry) => {
-                    const label = entryLabel(entry, teams);
-                    return (
-                      <div
-                        key={`${entry.subject_type}:${entry.subject_id}`}
-                        data-testid="access-entry-row"
-                        className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-surface-2"
-                      >
-                        <Tag className="shrink-0">
-                          {entry.subject_type === "team" ? "Team" : "User"}
-                        </Tag>
-                        <span
-                          className="min-w-0 flex-1 truncate font-medium text-foreground"
-                          title={label}
+                  {filteredAcls.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center px-3 py-6 text-center text-xs text-fg-muted">
+                      No matching entries
+                    </div>
+                  ) : (
+                    filteredAcls.map((entry) => {
+                      const label = entryLabel(entry, teams);
+                      return (
+                        <div
+                          key={`${entry.subject_type}:${entry.subject_id}`}
+                          data-testid="access-entry-row"
+                          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-surface-2"
                         >
-                          {label}
-                        </span>
-                        <Select<number>
-                          aria-label={`Role for ${label}`}
-                          loading={loading}
-                          value={entry.role_id}
-                          options={roles.map((role) => ({
-                            value: role.id,
-                            label: role.name,
-                          }))}
-                          onChange={(value: number) => updateRole(entry, value)}
-                          style={{ width: 140 }}
-                        />
-                        <Button
-                          type="link"
-                          danger
-                          size="small"
-                          className="shrink-0 whitespace-nowrap px-0"
-                          aria-label={`Remove ${label}`}
-                          onClick={() => removeEntry(entry)}
-                        >
-                          Remove
-                        </Button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </>
-          ) : null}
+                          <Tag className="shrink-0">
+                            {entry.subject_type === "team" ? "Team" : "User"}
+                          </Tag>
+                          <span
+                            className="min-w-0 flex-1 truncate font-medium text-foreground"
+                            title={label}
+                          >
+                            {label}
+                          </span>
+                          <Select<number>
+                            aria-label={`Role for ${label}`}
+                            loading={loading}
+                            value={entry.role_id}
+                            options={roles.map((role) => ({
+                              value: role.id,
+                              label: role.name,
+                            }))}
+                            onChange={(value: number) => updateRole(entry, value)}
+                            style={{ width: 140 }}
+                          />
+                          <Button
+                            type="link"
+                            danger
+                            size="small"
+                            className="shrink-0 whitespace-nowrap px-0"
+                            aria-label={`Remove ${label}`}
+                            onClick={() => removeEntry(entry)}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </DialogBody>
         <DialogFooter>
           <Button type="default" onClick={() => onOpenChange(false)} disabled={saving}>

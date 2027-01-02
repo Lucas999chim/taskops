@@ -31,6 +31,7 @@ from app.services.variables import (
     revealed_value,
     stored_value,
     variable_payload,
+    variable_references,
 )
 
 router = APIRouter()
@@ -105,6 +106,22 @@ def list_variables(request: Request, session: Session = Depends(get_db)) -> list
             query = query.where(Variable.team_id.is_(None))
     rows = session.scalars(query).all()
     return [variable_payload(row) for row in rows]
+
+
+@router.get("/variables/{variable_id}/references")
+def get_variable_references(
+    variable_id: Int4Id,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = _require_reader(request, session)
+    row = session.get(Variable, variable_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="variable not found")
+    team_ids = visible_connection_team_ids(session, actor)
+    if team_ids is not None and row.team_id is not None and row.team_id not in team_ids:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return variable_references(session, actor, row)
 
 
 @router.post("/variables", status_code=201)

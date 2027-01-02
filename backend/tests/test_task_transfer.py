@@ -632,8 +632,9 @@ def test_export_redacts_out_of_scope_connection_names_for_team_b_viewer(client):
     assert response.status_code == 200, response.text
     exported = response.json()
     assert "Team A Private" not in response.text
-    assert exported["failure_alerts"]["smtp_connection"] is None
-    assert exported["failure_alerts"]["http_connection"] is None
+    assert "ops@example.com" not in response.text
+    assert "/hook" not in response.text
+    assert "failure_alerts" not in exported
     assert {"kind": "data_source", "name": global_db["name"]} in exported[
         "connection_refs"
     ].values()
@@ -645,6 +646,101 @@ def test_export_redacts_out_of_scope_connection_names_for_team_b_viewer(client):
     assert nodes["a-db"]["config"]["data_source"] == str(team_a_db["id"])
     assert nodes["a-db-by-name"]["config"]["data_source"] is None
     assert nodes["global-db"]["config"]["data_source"] == str(global_db["id"])
+
+
+def test_operator_export_and_clone_strip_failure_alerts(client):
+    smtp = _smtp(client, "Alert Guard SMTP")
+    http = _http(client, "Alert Guard Hook")
+    source_folder = create_folder(client, "Alert Guard Source")
+    target_folder = create_folder(client, "Alert Guard Target")
+    dag_id = _create_task(client, "Alert Guard Task", folder_id=source_folder)
+    _publish(client, dag_id, _definition(_sql_node(None, "n1")))
+    saved = client.put(
+        f"/dags/{dag_id}/failure-alerts",
+        json={
+            "alert_on_failure": True,
+            "email_enabled": True,
+            "email_to": ["pager@example.com"],
+            "email_cc": ["lead@example.com"],
+            "email_bcc": ["audit@example.com"],
+            "webhook_enabled": True,
+            "webhook_path": "/secret-alert-hook",
+            "smtp_connection_id": smtp["id"],
+            "http_connection_id": http["id"],
+            "sla_seconds": 300,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    create_local_user(client, "alert-guard-operator")
+    create_local_user(client, "alert-guard-editor")
+    grant_folder_acl(client, source_folder, "alert-guard-operator", "Operator")
+    grant_folder_acl(client, target_folder, "alert-guard-operator", "Editor")
+    grant_folder_acl(client, source_folder, "alert-guard-editor", "Editor")
+    grant_folder_acl(client, target_folder, "alert-guard-editor", "Editor")
+    op_headers = login(client, "alert-guard-operator")
+    ed_headers = login(client, "alert-guard-editor")
+
+    op_export = client.get(f"/dags/{dag_id}/export", headers=op_headers)
+    assert op_export.status_code == 200, op_export.text
+    assert "failure_alerts" not in op_export.json()
+    for secret in ("pager@example.com", "lead@example.com", "audit@example.com", "/secret-alert-hook", "Alert Guard SMTP", "Alert Guard Hook"):
+        assert secret not in op_export.text
+
+    op_clone = client.post(
+        f"/dags/{dag_id}/clone",
+        headers=op_headers,
+        json={"name": "Operator Clone No Alerts", "folder_id": target_folder, "source": "active"},
+    )
+    assert op_clone.status_code == 201, op_clone.text
+    op_clone_body = op_clone.json()
+    assert op_clone_body["warnings"]["missing_connections"] == []
+    assert op_clone_body["failure_alerts"] == {
+        "alert_on_failure": False,
+        "smtp_connection_id": None,
+        "email_enabled": False,
+        "email_to": [],
+        "email_cc": [],
+        "email_bcc": [],
+        "http_connection_id": None,
+        "webhook_enabled": False,
+        "webhook_path": "",
+        "sla_seconds": None,
+        "alert_smtp_connection_id": None,
+        "alert_http_connection_id": None,
+        "alert_config": {
+            "email_enabled": False,
+            "email_to": [],
+            "email_cc": [],
+            "email_bcc": [],
+            "webhook_enabled": False,
+            "webhook_path": "",
+        },
+    }
+    for secret in ("pager@example.com", "lead@example.com", "audit@example.com", "/secret-alert-hook"):
+        assert secret not in op_clone.text
+    op_clone_alerts = client.get(
+        f"/dags/{int(op_clone_body['id'])}/failure-alerts", headers=op_headers
+    ).json()
+    assert op_clone_alerts == op_clone_body["failure_alerts"]
+
+    # Editors with task.edit keep full alert portability.
+    ed_export = client.get(f"/dags/{dag_id}/export", headers=ed_headers)
+    assert ed_export.status_code == 200, ed_export.text
+    assert ed_export.json()["failure_alerts"]["email_to"] == ["pager@example.com"]
+    assert ed_export.json()["failure_alerts"]["webhook_path"] == "/secret-alert-hook"
+    assert ed_export.json()["failure_alerts"]["sla_seconds"] == 300
+
+    ed_clone = client.post(
+        f"/dags/{dag_id}/clone",
+        headers=ed_headers,
+        json={"name": "Editor Clone With Alerts", "folder_id": target_folder, "source": "active"},
+    )
+    assert ed_clone.status_code == 201, ed_clone.text
+    assert ed_clone.json()["failure_alerts"]["alert_on_failure"] is True
+    assert ed_clone.json()["failure_alerts"]["email_to"] == ["pager@example.com"]
+    assert ed_clone.json()["failure_alerts"]["webhook_path"] == "/secret-alert-hook"
+    assert ed_clone.json()["failure_alerts"]["sla_seconds"] == 300
 
 
 def test_import_team_scope_missing_connections_and_no_leak(client):
