@@ -6,7 +6,7 @@ pydantic-settings>=2.16.4
 cryptography>=51.0.1
 paramiko>=3.4
 ldap3>=2.9
-pymysql>=1.1
+pymysql>=1.2.4
 psycopg[binary]>=3.2
 oracledb>=2.2
 # Runtime HTTP client for the http operator.
