@@ -22,9 +22,9 @@ pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 CHAIN = {
     "nodes": [
-        {"id": "extract", "display_name": "extract"},
-        {"id": "transform", "display_name": "transform"},
-        {"id": "load", "display_name": "load"},
+        {"id": "extract", "display_name": "extract", "operator": "empty"},
+        {"id": "transform", "display_name": "transform", "operator": "empty"},
+        {"id": "load", "display_name": "load", "operator": "empty"},
     ],
     "edges": [
         {"source": "extract", "target": "transform"},
@@ -308,7 +308,7 @@ def test_cycle_rejects_the_whole_clear_and_audits(client):
 
 
 def test_dangling_edge_rejects_without_changing_attempts(client):
-    definition = {"nodes": [{"id": "a", "display_name": "a"}], "edges": [{"source": "a", "target": "missing"}]}
+    definition = {"nodes": [{"id": "a", "display_name": "a", "operator": "empty"}], "edges": [{"source": "a", "target": "missing"}]}
     dag_id = _dag(client, "dangling", definition)
     run_id = _finish(client, dag_id)["id"]
     rejected = _clear(client, run_id, cascade=False)

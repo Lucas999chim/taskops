@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 
 import { chooseSelect } from "./select";
+
+const PLUGINS_DIR =
+  process.env.E2E_PLUGINS_DIR ?? path.resolve(process.cwd(), "..", "plugins");
 
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
@@ -162,16 +167,47 @@ test("a removed plugin degrades to a read-only missing node instead of a blank p
   await signIn(page);
 
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const missingOperator = "removed_plugin_x";
+  const missingOperator = `removed_plugin_${suffix.replaceAll("-", "_")}`;
+  const pluginFile = path.join(PLUGINS_DIR, `${missingOperator}.py`);
+  const pluginSource = `MANIFEST = {
+    "id": "${missingOperator}",
+    "label": "Removed Plugin",
+    "category": "Examples",
+    "description": "Temporary plugin removed after publish by E2E.",
+    "kind": "standard",
+    "params": [
+        {"name": "legacy_mode", "label": "Legacy mode", "type": "string"},
+        {"name": "threshold", "label": "Threshold", "type": "number"},
+    ],
+}
+
+
+def run(params, ctx):
+    return {"status": "ok"}
+`;
   const definition = customDefinition(missingOperator, {
     legacy_mode: "strict",
     threshold: 5,
   });
-  const dagId = await createTask(page, `E2E missing plugin ${suffix}`);
-  await saveDraft(page, dagId, definition);
-  // Publish before opening Design: publishing needs the design lease, which
-  // the open designer would hold for this same admin session.
-  await publish(page, dagId, definition);
+
+  await mkdir(PLUGINS_DIR, { recursive: true });
+  await writeFile(pluginFile, pluginSource, "utf8");
+  let dagId: number;
+  try {
+    const loaded = await page.request.post("/api/admin/plugins/reload");
+    expect(loaded.status()).toBe(200);
+
+    dagId = await createTask(page, `E2E missing plugin ${suffix}`);
+    await saveDraft(page, dagId, definition);
+    // Publish before opening Design: publishing needs the design lease, which
+    // the open designer would hold for this same admin session.
+    await publish(page, dagId, definition);
+  } finally {
+    await rm(pluginFile, { force: true });
+    await page.request
+      .post("/api/admin/plugins/reload")
+      .catch(() => undefined);
+  }
 
   await page.goto(`/tasks/${dagId}/design`);
   const missingNode = page.getByTestId("operator-node-n2");

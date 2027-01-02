@@ -847,9 +847,6 @@ def create_dag_version(dag_id: Int4Id, body: DagVersionCreate, request: Request)
         problem = cycle_error(body.definition)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
-        problem = unknown_operator_error(body.definition)
-        if problem:
-            raise HTTPException(status_code=422, detail=problem)
         problem = external_task_error(
             session,
             actor,
@@ -871,6 +868,9 @@ def create_dag_version(dag_id: Int4Id, body: DagVersionCreate, request: Request)
         problem = connection_scope_error(session, actor, dag_id, body.definition)
         if problem:
             raise HTTPException(status_code=403, detail=problem)
+        problem = unknown_operator_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
         dag = session.get(Dag, dag_id)
         assert dag is not None
         previous_active = resolve_active_version(session, dag)
